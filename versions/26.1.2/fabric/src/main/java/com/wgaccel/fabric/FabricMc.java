@@ -29,7 +29,28 @@ final class FabricMc {
       ServerChunkEvents.CHUNK_LOAD.register(LAST, (level, chunk, generated) -> last.accept(level));
    }
 
-   /** The Voxy LOD channel (PROTOTYPE): 1.21.1 only so far. */
+   /** The Voxy LOD channel's payload (PROTOTYPE, platform/LodNet): bytes, each way. */
+   record LodPayload(byte[] data) implements net.minecraft.network.protocol.common.custom.CustomPacketPayload {
+      static final Type<LodPayload> TYPE = new Type<>(Identifier.fromNamespaceAndPath(WorldgenAccelerator.MOD_ID, "lod"));
+      static final net.minecraft.network.codec.StreamCodec<net.minecraft.network.FriendlyByteBuf, LodPayload> CODEC = net.minecraft.network.codec.StreamCodec.of(
+         (buf, payload) -> buf.writeByteArray(payload.data()), buf -> new LodPayload(buf.readByteArray(2 << 20)));
+
+      @Override
+      public Type<? extends net.minecraft.network.protocol.common.custom.CustomPacketPayload> type() {
+         return TYPE;
+      }
+   }
+
+   /** Whether the main entry point registered the channel (the client's side needs it). */
+   static volatile boolean lodChannel;
+
+   /** The channel registered both ways; the server's side passed to RemoteLods. */
    static void registerLodChannel() {
+      lodChannel = true;
+      net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry.serverboundPlay().register(LodPayload.TYPE, LodPayload.CODEC);
+      net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry.clientboundPlay().register(LodPayload.TYPE, LodPayload.CODEC);
+      net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.registerGlobalReceiver(LodPayload.TYPE,
+         (payload, context) -> com.wgaccel.gen.RemoteLods.receive(context.player(), payload.data()));
+      com.wgaccel.platform.LodNet.toPlayer((player, data) -> net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player, new LodPayload(data)));
    }
 }

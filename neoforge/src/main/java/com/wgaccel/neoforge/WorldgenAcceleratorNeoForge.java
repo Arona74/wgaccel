@@ -24,8 +24,15 @@ public final class WorldgenAcceleratorNeoForge {
          return;
       }
 
+      // The Voxy LOD channel (PROTOTYPE): registered on the mod's bus, both sides.
+      net.neoforged.bus.api.IEventBus modBus = container.getEventBus();
+      if (modBus != null) {
+         NeoLodNet.register(modBus);
+      }
+
       if (NeoMc.dist().isClient()) {
          ClientSetup.register(container);
+         ClientSetup.registerLodClient(modBus);
       }
 
       NeoForge.EVENT_BUS.addListener((LevelEvent.Load event) -> {

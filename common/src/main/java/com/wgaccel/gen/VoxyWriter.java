@@ -144,10 +144,45 @@ public final class VoxyWriter {
       public final int[] layers = new int[COUNT * LodBuilder.GROUND_DEPTH];
       /** The chunks the test took (those the game is to write). */
       public int chunks;
+      /** A tile with features: what they put on each chunk made from the samples (none for most chunks; empty when bare). */
+      public final List<Overlay> overlays = new ArrayList<>();
    }
 
-   /** Far tile (tx, tz) at the stride: its samples only, nothing written (null: none of its chunks to write). */
-   public Samples farSamples(LodBuilder.Worker worker, int tx, int tz, int stride, ChunkTest test) {
+   /**
+    * What the features (trees, a far ring's terrain features...) put on a chunk made from a far tile's samples, as the
+    * sender made it: the columns they changed and their blocks over the ground (ids as the writer's target gives them).
+    */
+   public static final class Overlay {
+      public static final int FIELDS = 6 + LodBuilder.GROUND_DEPTH;
+      public int cx;
+      public int cz;
+      /** The highest tree or feature block (Integer.MIN_VALUE none), and the chunk's highest column after them. */
+      public int treeTop = Integer.MIN_VALUE;
+      public int highest;
+      /**
+       * Columns changed (z << 4 | x), each FIELDS values: ground, surface, fluid, biome, below, snow 1 | ice 2, layers; and
+       * which of them changed (masks: bit f for field f, bit 6 + k for layer k): only those are sent and laid on.
+       */
+      public int[] columns = new int[0];
+      public int[] values = new int[0];
+      public long[] masks = new long[0];
+      /** Blocks over the ground by section y: each entry id << 12 | (y & 15) << 8 | z << 4 | x, by index. */
+      public final java.util.TreeMap<Integer, long[]> sections = new java.util.TreeMap<>();
+
+      public boolean isEmpty() {
+         return this.columns.length == 0 && this.sections.isEmpty();
+      }
+   }
+
+   /**
+    * Far tile (tx, tz) at the stride: its samples, nothing written (null: none of its chunks to write). Features on it
+    * (not {@link #bareFar}): its chunks made as {@link #farTile} makes them, but kept as overlays instead of written.
+    */
+   public Samples farSamples(LodBuilder.Worker worker, int tx, int tz, int stride, boolean lastRing, ChunkTest test) {
+      Work settings = this.work();
+      settings.lastRing = lastRing;
+      settings.dither = Config.VOXY_HEIGHT_DITHER.get();
+      settings.stepSidesOn = Config.VOXY_STEP_SIDES.get();
       Work work = this.launchFar(worker, tx, tz, stride, test);
       if (work == null) {
          return null;
@@ -169,11 +204,22 @@ public final class VoxyWriter {
          System.arraycopy(c.layers, 0, samples.layers, i * LodBuilder.GROUND_DEPTH, LodBuilder.GROUND_DEPTH);
       }
 
-      int unit = unit(stride);
-      for (int cx = tx * unit; cx < (tx + 1) * unit; cx++) {
-         for (int cz = tz * unit; cz < (tz + 1) * unit; cz++) {
-            samples.chunks += test.write(cx, cz) ? 1 : 0;
+      if (bareFar(lastRing)) {
+         int unit = unit(stride);
+         for (int cx = tx * unit; cx < (tx + 1) * unit; cx++) {
+            for (int cz = tz * unit; cz < (tz + 1) * unit; cz++) {
+               samples.chunks += test.write(cx, cz) ? 1 : 0;
+            }
          }
+
+         return samples;
+      }
+
+      work.capture = samples;
+      try {
+         samples.chunks = this.expandFar(work, tx, tz, stride, test);
+      } finally {
+         work.capture = null;
       }
 
       return samples;
@@ -212,9 +258,15 @@ public final class VoxyWriter {
          }
 
          work.count = Samples.COUNT;
+         work.overlays.clear();
+         for (Overlay overlay : samples.overlays) {
+            work.overlays.put(Mc.key(overlay.cx, overlay.cz), overlay);
+         }
+
          return this.expandFar(work, tx, tz, stride, test);
       } finally {
          work.bare = false;
+         work.overlays.clear();
          this.unpinAll(work);
       }
    }
@@ -724,8 +776,13 @@ public final class VoxyWriter {
       boolean lastRing;
       /** Far tiles: the chunks between two sample columns (the ring's stride / 16). */
       int farStep = 1;
-      /** {@link #farFromSamples}: the terrain only (no features, no level). */
+      /** {@link #farFromSamples}: the terrain only (no features, no level), with the sender's overlays laid on. */
       boolean bare;
+      final Map<Long, Overlay> overlays = new HashMap<>();
+      /** {@link #farSamples} with features: each chunk's overlay kept here, nothing written. */
+      Samples capture;
+      /** The chunk's columns before the features (capture), to find what they changed. */
+      final ChunkColumns before = new ChunkColumns();
       /** voxyHeightDither and voxyStepSides for this tile (the sender's for {@link #farFromSamples}). */
       Config.VoxyDither dither = Config.VoxyDither.FAR;
       boolean stepSidesOn;
@@ -888,13 +945,28 @@ public final class VoxyWriter {
       int cx = Mc.x(chunk.pos);
       int cz = Mc.z(chunk.pos);
       shape(chunk, work);
+      if (work.capture != null) {
+         keep(chunk, work.before);
+      }
+
       long trees = System.nanoTime();
       this.plant(work, chunk);
-      if (work.treeTop != Integer.MIN_VALUE) {
+      if (work.bare) {
+         lay(work, chunk, work.overlays.get(Mc.key(cx, cz)));
+      } else if (work.treeTop != Integer.MIN_VALUE) {
          this.snowOnTrees(work, chunk);
       }
 
       this.treeNanos.add(System.nanoTime() - trees);
+      if (work.capture != null) {
+         Overlay overlay = overlay(work, chunk, cx, cz);
+         if (!overlay.isEmpty()) {
+            work.capture.overlays.add(overlay);
+         }
+
+         return 0;
+      }
+
       int topSection = (this.minY + this.height - 1) >> 4;
       int from = Math.max(this.minY, lowest - UNDER) >> 4;
       int to = Math.min(topSection, (Math.max(Math.max(highest, chunk.highest), work.treeTop) >> 4) + 1);
@@ -1508,6 +1580,145 @@ public final class VoxyWriter {
       }
 
       return nonAir;
+   }
+
+   /** The columns fill reads, copied (before the features: {@link #overlay} finds what they changed). */
+   private static void keep(ChunkColumns from, ChunkColumns into) {
+      System.arraycopy(from.ground, 0, into.ground, 0, 256);
+      System.arraycopy(from.surface, 0, into.surface, 0, 256);
+      System.arraycopy(from.fluid, 0, into.fluid, 0, 256);
+      System.arraycopy(from.biome, 0, into.biome, 0, 256);
+      System.arraycopy(from.below, 0, into.below, 0, 256);
+      System.arraycopy(from.snow, 0, into.snow, 0, 256);
+      System.arraycopy(from.ice, 0, into.ice, 0, 256);
+      System.arraycopy(from.layers, 0, into.layers, 0, from.layers.length);
+   }
+
+   /** What the features put on the chunk: the columns they changed, their blocks over the ground. */
+   private static Overlay overlay(Work work, ChunkColumns chunk, int cx, int cz) {
+      Overlay overlay = new Overlay();
+      overlay.cx = cx;
+      overlay.cz = cz;
+      overlay.treeTop = work.treeTop;
+      overlay.highest = chunk.highest;
+      ChunkColumns before = work.before;
+      int depth = LodBuilder.GROUND_DEPTH;
+      int changed = 0;
+      int[] columns = new int[256];
+      long[] masks = new long[256];
+      for (int col = 0; col < 256; col++) {
+         long mask = (chunk.ground[col] != before.ground[col] ? 1L : 0L) | (chunk.surface[col] != before.surface[col] ? 2L : 0L)
+            | (chunk.fluid[col] != before.fluid[col] ? 4L : 0L) | (chunk.biome[col] != before.biome[col] ? 8L : 0L)
+            | (chunk.below[col] != before.below[col] ? 16L : 0L)
+            | (chunk.snow[col] != before.snow[col] || chunk.ice[col] != before.ice[col] ? 32L : 0L);
+         for (int k = 0; k < depth; k++) {
+            if (chunk.layers[col * depth + k] != before.layers[col * depth + k]) {
+               mask |= 1L << (6 + k);
+            }
+         }
+
+         if (mask != 0) {
+            masks[changed] = mask;
+            columns[changed++] = col;
+         }
+      }
+
+      if (changed > 0) {
+         overlay.columns = Arrays.copyOf(columns, changed);
+         overlay.masks = Arrays.copyOf(masks, changed);
+         overlay.values = new int[changed * Overlay.FIELDS];
+         for (int i = 0; i < changed; i++) {
+            int col = overlay.columns[i];
+            int at = i * Overlay.FIELDS;
+            overlay.values[at] = chunk.ground[col];
+            overlay.values[at + 1] = chunk.surface[col];
+            overlay.values[at + 2] = chunk.fluid[col];
+            overlay.values[at + 3] = chunk.biome[col];
+            overlay.values[at + 4] = chunk.below[col];
+            overlay.values[at + 5] = (chunk.snow[col] ? 1 : 0) | (chunk.ice[col] ? 2 : 0);
+            System.arraycopy(chunk.layers, col * depth, overlay.values, at + 6, depth);
+         }
+      }
+
+      for (Map.Entry<Integer, int[]> entry : work.trees.entrySet()) {
+         int[] blocks = entry.getValue();
+         int count = 0;
+         for (int id : blocks) {
+            count += id != 0 ? 1 : 0;
+         }
+
+         if (count == 0) {
+            continue;
+         }
+
+         long[] entries = new long[count];
+         int n = 0;
+         for (int i = 0; i < blocks.length; i++) {
+            if (blocks[i] != 0) {
+               entries[n++] = (long)blocks[i] << 12 | i;
+            }
+         }
+
+         overlay.sections.put(entry.getKey(), entries);
+      }
+
+      return overlay;
+   }
+
+   /** The sender's overlay (null none) laid on a chunk made from samples: its changed columns, its blocks over the ground. */
+   private static void lay(Work work, ChunkColumns chunk, Overlay overlay) {
+      if (overlay == null) {
+         return;
+      }
+
+      int depth = LodBuilder.GROUND_DEPTH;
+      for (int i = 0; i < overlay.columns.length; i++) {
+         int col = overlay.columns[i];
+         int at = i * Overlay.FIELDS;
+         long mask = overlay.masks[i];
+         if ((mask & 1L) != 0) {
+            chunk.ground[col] = overlay.values[at];
+         }
+
+         if ((mask & 2L) != 0) {
+            chunk.surface[col] = overlay.values[at + 1];
+         }
+
+         if ((mask & 4L) != 0) {
+            chunk.fluid[col] = overlay.values[at + 2];
+         }
+
+         if ((mask & 8L) != 0) {
+            chunk.biome[col] = overlay.values[at + 3];
+         }
+
+         if ((mask & 16L) != 0) {
+            chunk.below[col] = overlay.values[at + 4];
+         }
+
+         if ((mask & 32L) != 0) {
+            chunk.snow[col] = (overlay.values[at + 5] & 1) != 0;
+            chunk.ice[col] = (overlay.values[at + 5] & 2) != 0;
+         }
+
+         for (int k = 0; k < depth; k++) {
+            if ((mask & 1L << (6 + k)) != 0) {
+               chunk.layers[col * depth + k] = overlay.values[at + 6 + k];
+            }
+         }
+      }
+
+      for (Map.Entry<Integer, long[]> entry : overlay.sections.entrySet()) {
+         int[] section = work.spare.isEmpty() ? new int[4096] : work.spare.poll();
+         for (long packed : entry.getValue()) {
+            section[(int)(packed & 0xFFF)] = (int)(packed >>> 12);
+         }
+
+         work.trees.put(entry.getKey(), section);
+      }
+
+      work.treeTop = overlay.treeTop;
+      chunk.highest = Math.max(chunk.highest, overlay.highest);
    }
 
    /** A number in [0, 1) from the block column (the same each run). */

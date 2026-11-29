@@ -23,8 +23,10 @@ import java.util.zip.InflaterInputStream;
  * has not at that detail yet, {@link #wanted}).
  *
  * <p>Server to client: WELCOME (version, the rings, min y, height, threads); REFUSED (why); PART (id, a deflated batch of
- * sections); SAMPLES (id, a far tile's 8 x 8 sample columns deflated: a far tile with no features, the client makes its
- * chunks from them as the server would, {@link VoxyWriter#farFromSamples}); DONE (id, chunks written, ok).
+ * sections); SAMPLES (id, a far tile's 8 x 8 sample columns deflated, then what its features put on each chunk, {@link
+ * VoxyWriter.Overlay}, sent before it in OVERLAYS: the client makes its chunks from them as the server would, {@link
+ * VoxyWriter#farFromSamples});
+ * DONE (id, chunks written, ok).
  *
  * <p>A PART's sections as {@link VoxyWriter} made them: Voxy's id layout ({@link VoxyAccess#id}: light, biome, block) with
  * Minecraft's own block state ids (the same on both sides: the same mods) and the sender's biome ids, named in the PART
@@ -32,7 +34,12 @@ import java.util.zip.InflaterInputStream;
  * section's 4,096 as palette indices (a byte each up to 256 ids, two up to 65,536, else four).
  */
 public final class LodWire {
-   public static final int VERSION = 3;
+   public static final int VERSION = 5;
+   /** Raw bytes (before deflate) of the overlays written so far: their tree blocks, their changed columns; for reports. */
+   public static final java.util.concurrent.atomic.LongAdder OVERLAY_TREE_BYTES = new java.util.concurrent.atomic.LongAdder();
+   public static final java.util.concurrent.atomic.LongAdder OVERLAY_COLUMN_BYTES = new java.util.concurrent.atomic.LongAdder();
+   public static final java.util.concurrent.atomic.LongAdder OVERLAY_SENT_BYTES = new java.util.concurrent.atomic.LongAdder();
+   public static final java.util.concurrent.atomic.LongAdder OVERLAY_CHUNKS = new java.util.concurrent.atomic.LongAdder();
    public static final byte HELLO = 0;
    public static final byte TILE = 1;
    public static final byte WELCOME = 10;
@@ -40,6 +47,7 @@ public final class LodWire {
    public static final byte PART = 12;
    public static final byte DONE = 13;
    public static final byte SAMPLES = 14;
+   public static final byte OVERLAYS = 15;
    /** Sections per PART (raw 32 KB each before deflate; a payload stays well under Minecraft's 1 MB). */
    public static final int SECTIONS_PER_PART = 48;
 
@@ -160,12 +168,36 @@ public final class LodWire {
       return bytes.toByteArray();
    }
 
+   /** Raw bytes per OVERLAYS at most (before deflate: a payload stays under Minecraft's 1 MB whatever it deflates to). */
+   private static final int OVERLAY_BYTES = 768 * 1024;
+
    /**
-    * A SAMPLES: the request's id, then deflated: the tile (x, z, stride), the sender's voxyHeightDither (ordinal) and
-    * voxyStepSides, the names of the biome ids the samples use, and the samples (Minecraft's block state ids).
+    * A far tile's messages: its overlays in OVERLAYS (as many as their size needs), then its SAMPLES. A SAMPLES: the
+    * request's id, then deflated: the tile (x, z, stride), the sender's voxyHeightDither (ordinal) and voxyStepSides, the
+    * names of the biome ids the samples use, and the samples (Minecraft's block state ids). An OVERLAYS: the request's id,
+    * then deflated: the names of the biome ids its columns use, and the overlays ({@link VoxyWriter.Overlay}).
     */
-   public static byte[] samples(int id, int tx, int tz, int stride, int dither, boolean stepSides, VoxyWriter.Samples samples,
+   public static List<byte[]> samples(int id, int tx, int tz, int stride, int dither, boolean stepSides, VoxyWriter.Samples samples,
       Map<Integer, String> biomeNames) throws IOException {
+      List<byte[]> messages = new ArrayList<>();
+      List<VoxyWriter.Overlay> batch = new ArrayList<>();
+      int size = 0;
+      for (VoxyWriter.Overlay overlay : samples.overlays) {
+         int bytes = rawSize(overlay);
+         if (!batch.isEmpty() && size + bytes > OVERLAY_BYTES) {
+            messages.add(overlays(id, batch, biomeNames));
+            batch.clear();
+            size = 0;
+         }
+
+         batch.add(overlay);
+         size += bytes;
+      }
+
+      if (!batch.isEmpty()) {
+         messages.add(overlays(id, batch, biomeNames));
+      }
+
       ByteArrayOutputStream bytes = new ByteArrayOutputStream();
       DataOutputStream head = writer(bytes, SAMPLES);
       head.writeInt(id);
@@ -182,12 +214,7 @@ public final class LodWire {
             biomes.putIfAbsent(biome, biomeNames.getOrDefault(biome, "minecraft:plains"));
          }
 
-         out.writeInt(biomes.size());
-         for (Map.Entry<Integer, String> biome : biomes.entrySet()) {
-            out.writeShort(biome.getKey());
-            out.writeUTF(biome.getValue());
-         }
-
+         writeBiomes(out, biomes);
          out.writeInt(VoxyWriter.Samples.COUNT);
          for (int i = 0; i < VoxyWriter.Samples.COUNT; i++) {
             out.writeInt(samples.ground[i]);
@@ -205,7 +232,175 @@ public final class LodWire {
          deflater.end();
       }
 
+      messages.add(bytes.toByteArray());
+      return messages;
+   }
+
+   /** An overlay's raw size as {@link #overlays} writes it. */
+   private static int rawSize(VoxyWriter.Overlay overlay) {
+      // At most (the old layout's size): every field, a 4-byte id per block.
+      int size = 16 + 2 + overlay.columns.length * (1 + 1 + 4 + 4 * 4 + 2 + 1 + 4 * LodBuilder.GROUND_DEPTH) + 2;
+      for (long[] entries : overlay.sections.values()) {
+         size += 6 + entries.length * 9;
+      }
+
+      return size;
+   }
+
+   private static byte[] overlays(int id, List<VoxyWriter.Overlay> overlays, Map<Integer, String> biomeNames) throws IOException {
+      ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+      DataOutputStream head = writer(bytes, OVERLAYS);
+      head.writeInt(id);
+      head.flush();
+      Deflater deflater = new Deflater(Deflater.BEST_SPEED);
+      try (DataOutputStream out = new DataOutputStream(new java.io.BufferedOutputStream(new DeflaterOutputStream(bytes, deflater, 1 << 16), 1 << 16))) {
+         Map<Integer, String> biomes = new HashMap<>();
+         for (VoxyWriter.Overlay overlay : overlays) {
+            for (int i = 0; i < overlay.columns.length; i++) {
+               int biome = overlay.values[i * VoxyWriter.Overlay.FIELDS + 3];
+               biomes.putIfAbsent(biome, biomeNames.getOrDefault(biome, "minecraft:plains"));
+            }
+         }
+
+         writeBiomes(out, biomes);
+         out.writeInt(overlays.size());
+         for (VoxyWriter.Overlay overlay : overlays) {
+            out.writeInt(overlay.cx);
+            out.writeInt(overlay.cz);
+            out.writeInt(overlay.treeTop);
+            out.writeInt(overlay.highest);
+            int start = out.size();
+            out.writeShort(overlay.columns.length);
+            for (int i = 0; i < overlay.columns.length; i++) {
+               // Only what changed: its fields (a byte, bit 6: some layers too, then which), then their values.
+               int at = i * VoxyWriter.Overlay.FIELDS;
+               long mask = overlay.masks[i];
+               int layers = (int)(mask >>> 6);
+               out.writeByte(overlay.columns[i]);
+               out.writeByte((int)(mask & 0x3F) | (layers != 0 ? 0x40 : 0));
+               if (layers != 0) {
+                  out.writeInt(layers);
+               }
+
+               if ((mask & 1L) != 0) {
+                  out.writeInt(overlay.values[at]);
+               }
+
+               if ((mask & 2L) != 0) {
+                  out.writeInt(overlay.values[at + 1]);
+               }
+
+               if ((mask & 4L) != 0) {
+                  out.writeInt(overlay.values[at + 2]);
+               }
+
+               if ((mask & 8L) != 0) {
+                  out.writeShort(overlay.values[at + 3]);
+               }
+
+               if ((mask & 16L) != 0) {
+                  out.writeInt(overlay.values[at + 4]);
+               }
+
+               if ((mask & 32L) != 0) {
+                  out.writeByte(overlay.values[at + 5]);
+               }
+
+               for (int k = 0; k < LodBuilder.GROUND_DEPTH; k++) {
+                  if ((layers >>> k & 1) != 0) {
+                     out.writeInt(overlay.values[at + 6 + k]);
+                  }
+               }
+            }
+
+            int trees = out.size();
+            OVERLAY_COLUMN_BYTES.add(trees - start);
+            out.writeShort(overlay.sections.size());
+            for (Map.Entry<Integer, long[]> section : overlay.sections.entrySet()) {
+               // Its blocks' ids once (a palette), then each block: how far past the last one (a varint), its palette index.
+               long[] entries = section.getValue();
+               it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap index = new it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap();
+               index.defaultReturnValue(-1);
+               it.unimi.dsi.fastutil.ints.IntArrayList palette = new it.unimi.dsi.fastutil.ints.IntArrayList();
+               for (long entry : entries) {
+                  int block = (int)(entry >>> 12);
+                  if (index.putIfAbsent(block, palette.size()) == -1) {
+                     palette.add(block);
+                  }
+               }
+
+               out.writeShort(section.getKey());
+               out.writeShort(palette.size());
+               for (int p = 0; p < palette.size(); p++) {
+                  out.writeInt(palette.getInt(p));
+               }
+
+               out.writeShort(entries.length);
+               int last = -1;
+               boolean wide = palette.size() > 256;
+               for (long entry : entries) {
+                  int at = (int)(entry & 0xFFF);
+                  writeVarInt(out, at - last - 1);
+                  last = at;
+                  int p = index.get((int)(entry >>> 12));
+                  if (wide) {
+                     out.writeShort(p);
+                  } else {
+                     out.writeByte(p);
+                  }
+               }
+            }
+
+            OVERLAY_TREE_BYTES.add(out.size() - trees);
+            OVERLAY_CHUNKS.increment();
+         }
+      } finally {
+         deflater.end();
+      }
+
+      OVERLAY_SENT_BYTES.add(bytes.size());
       return bytes.toByteArray();
+   }
+
+   private static void writeVarInt(DataOutputStream out, int value) throws IOException {
+      while ((value & ~0x7F) != 0) {
+         out.writeByte(value & 0x7F | 0x80);
+         value >>>= 7;
+      }
+
+      out.writeByte(value);
+   }
+
+   private static int readVarInt(DataInputStream in) throws IOException {
+      int value = 0;
+      for (int shift = 0; shift < 32; shift += 7) {
+         int b = in.readByte();
+         value |= (b & 0x7F) << shift;
+         if ((b & 0x80) == 0) {
+            return value;
+         }
+      }
+
+      throw new IOException("a varint too long");
+   }
+
+   private static void writeBiomes(DataOutputStream out, Map<Integer, String> biomes) throws IOException {
+      out.writeInt(biomes.size());
+      for (Map.Entry<Integer, String> biome : biomes.entrySet()) {
+         out.writeShort(biome.getKey());
+         out.writeUTF(biome.getValue());
+      }
+   }
+
+   private static Map<Integer, String> readBiomes(DataInputStream data) throws IOException {
+      Map<Integer, String> biomes = new HashMap<>();
+      int count = data.readInt();
+      for (int i = 0; i < count; i++) {
+         int biome = data.readShort() & 0xFFFF;
+         biomes.put(biome, data.readUTF());
+      }
+
+      return biomes;
    }
 
    /** A SAMPLES as read (after its kind and id): the sender's ids, the biomes by their sender's id. */
@@ -220,13 +415,7 @@ public final class LodWire {
          int stride = data.readInt();
          int dither = data.readByte();
          boolean stepSides = data.readBoolean();
-         Map<Integer, String> biomes = new HashMap<>();
-         int biomeCount = data.readInt();
-         for (int i = 0; i < biomeCount; i++) {
-            int biome = data.readShort() & 0xFFFF;
-            biomes.put(biome, data.readUTF());
-         }
-
+         Map<Integer, String> biomes = readBiomes(data);
          int count = data.readInt();
          if (count != VoxyWriter.Samples.COUNT) {
             throw new IOException("a tile of " + count + " samples");
@@ -251,6 +440,105 @@ public final class LodWire {
          }
 
          return new SampleTile(tx, tz, stride, dither, stepSides, samples, biomes);
+      }
+   }
+
+   /** An OVERLAYS as read (after its kind and id): the sender's ids, the biomes by their sender's id. */
+   public record OverlayBatch(List<VoxyWriter.Overlay> overlays, Map<Integer, String> biomes) {
+   }
+
+   public static OverlayBatch readOverlays(DataInputStream in) throws IOException {
+      byte[] rest = in.readAllBytes();
+      try (DataInputStream data = new DataInputStream(new java.io.BufferedInputStream(new InflaterInputStream(new ByteArrayInputStream(rest)), 1 << 16))) {
+         Map<Integer, String> biomes = readBiomes(data);
+         int count = data.readInt();
+         if (count < 0 || count > 1 << 16) {
+            throw new IOException("a batch of " + count + " overlays");
+         }
+
+         List<VoxyWriter.Overlay> overlays = new ArrayList<>(count);
+         for (int o = 0; o < count; o++) {
+            VoxyWriter.Overlay overlay = new VoxyWriter.Overlay();
+            overlay.cx = data.readInt();
+            overlay.cz = data.readInt();
+            overlay.treeTop = data.readInt();
+            overlay.highest = data.readInt();
+            int columns = data.readShort() & 0xFFFF;
+            if (columns > 256) {
+               throw new IOException("an overlay of " + columns + " columns");
+            }
+
+            overlay.columns = new int[columns];
+            overlay.masks = new long[columns];
+            overlay.values = new int[columns * VoxyWriter.Overlay.FIELDS];
+            for (int i = 0; i < columns; i++) {
+               int at = i * VoxyWriter.Overlay.FIELDS;
+               overlay.columns[i] = data.readByte() & 0xFF;
+               int fields = data.readByte() & 0xFF;
+               int layers = (fields & 0x40) != 0 ? data.readInt() : 0;
+               long mask = fields & 0x3F | (layers & 0xFFFFFFFFL) << 6;
+               overlay.masks[i] = mask;
+               if ((mask & 1L) != 0) {
+                  overlay.values[at] = data.readInt();
+               }
+
+               if ((mask & 2L) != 0) {
+                  overlay.values[at + 1] = data.readInt();
+               }
+
+               if ((mask & 4L) != 0) {
+                  overlay.values[at + 2] = data.readInt();
+               }
+
+               if ((mask & 8L) != 0) {
+                  overlay.values[at + 3] = data.readShort() & 0xFFFF;
+               }
+
+               if ((mask & 16L) != 0) {
+                  overlay.values[at + 4] = data.readInt();
+               }
+
+               if ((mask & 32L) != 0) {
+                  overlay.values[at + 5] = data.readByte();
+               }
+
+               for (int k = 0; k < LodBuilder.GROUND_DEPTH; k++) {
+                  if ((layers >>> k & 1) != 0) {
+                     overlay.values[at + 6 + k] = data.readInt();
+                  }
+               }
+            }
+
+            int sections = data.readShort() & 0xFFFF;
+            for (int n = 0; n < sections; n++) {
+               int y = data.readShort();
+               int[] palette = new int[data.readShort() & 0xFFFF];
+               for (int p = 0; p < palette.length; p++) {
+                  palette[p] = data.readInt();
+               }
+
+               int entryCount = data.readShort() & 0xFFFF;
+               long[] entries = new long[entryCount];
+               boolean wide = palette.length > 256;
+               int last = -1;
+               for (int i = 0; i < entryCount; i++) {
+                  int at = last + 1 + readVarInt(data);
+                  if (at > 0xFFF) {
+                     throw new IOException("a block past its section");
+                  }
+
+                  last = at;
+                  int p = wide ? data.readShort() & 0xFFFF : data.readByte() & 0xFF;
+                  entries[i] = (palette[p] & 0xFFFFFFFFL) << 12 | at;
+               }
+
+               overlay.sections.put(y, entries);
+            }
+
+            overlays.add(overlay);
+         }
+
+         return new OverlayBatch(overlays, biomes);
       }
    }
 

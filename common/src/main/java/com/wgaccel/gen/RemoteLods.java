@@ -478,13 +478,16 @@ public final class RemoteLods {
                return d > job.inner && d <= job.radius && d > job.skip && LodWire.wanted(job.wanted, unit, job.tx, job.tz, x, z);
             };
             try {
-               if (job.stride > 16 && VoxyWriter.bareFar(lastRing)) {
-                  // The terrain only: its 64 samples sent, the game makes the chunks from them (a few KB a tile, not ~2 KB a chunk).
-                  VoxyWriter.Samples samples = this.writer.farSamples(worker, job.tx, job.tz, job.stride, test);
+               if (job.stride > 16) {
+                  // Its 64 samples sent and what the features put on each chunk (trees...): the game makes the chunks from them
+                  // (a few KB a tile, not ~2 KB a chunk).
+                  VoxyWriter.Samples samples = this.writer.farSamples(worker, job.tx, job.tz, job.stride, lastRing, test);
                   if (samples != null) {
                      sink.chunks = samples.chunks;
-                     this.send(job.player, LodWire.samples(job.id, job.tx, job.tz, job.stride, Config.VOXY_HEIGHT_DITHER.get().ordinal(),
-                        Config.VOXY_STEP_SIDES.get(), samples, this.target.names));
+                     for (byte[] message : LodWire.samples(job.id, job.tx, job.tz, job.stride, Config.VOXY_HEIGHT_DITHER.get().ordinal(),
+                        Config.VOXY_STEP_SIDES.get(), samples, this.target.names)) {
+                        this.send(job.player, message);
+                     }
                      this.sampleTiles.increment();
                   }
                } else {
@@ -580,9 +583,12 @@ public final class RemoteLods {
          if (tilesNow != lastTiles) {
             lastTiles = tilesNow;
             WorldgenAccelerator.LOG.info(LevelLogger.ALWAYS, String.format(Locale.ROOT, "WGA server LODs: %,d tiles (%,d as samples), %,d chunks sent (%,.1f MB, %,.2f KB a chunk); %,d failed;"
-               + " %d waiting; %d players; %,d requests refused; chunks by stride %s%s", tilesNow, this.sampleTiles.sum(), this.chunks.sum(),
+               + " %d waiting; %d players; %,d requests refused; chunks by stride %s; trees and features on %,d chunks: %,.1f MB sent"
+               + " (raw %,.1f MB of tree blocks, %,.1f MB of changed columns)%s", tilesNow, this.sampleTiles.sum(), this.chunks.sum(),
                this.bytes.sum() / 1048576.0, this.chunks.sum() == 0 ? 0.0 : this.bytes.sum() / 1024.0 / this.chunks.sum(), this.failed.sum(),
-               this.queue.size(), this.players.size(), this.refused.sum(), this.byStride, this.held.isEmpty() ? "" : "; " + this.held));
+               this.queue.size(), this.players.size(), this.refused.sum(), this.byStride, LodWire.OVERLAY_CHUNKS.sum(),
+               LodWire.OVERLAY_SENT_BYTES.sum() / 1048576.0, LodWire.OVERLAY_TREE_BYTES.sum() / 1048576.0,
+               LodWire.OVERLAY_COLUMN_BYTES.sum() / 1048576.0, this.held.isEmpty() ? "" : "; " + this.held));
          }
       }
    }

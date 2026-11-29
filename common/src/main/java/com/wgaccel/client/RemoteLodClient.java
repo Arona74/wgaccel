@@ -49,6 +49,8 @@ public final class RemoteLodClient {
    private static final Map<Integer, Integer> strideOf = new ConcurrentHashMap<>();
    /** Each asked tile's ring test (stride, centre x, z, inner, radius, skip), for its samples (written after the answer too). */
    private static final Map<Integer, int[]> testOf = new ConcurrentHashMap<>();
+   /** Each far tile's overlays (its OVERLAYS, ids already ours), until its SAMPLES (the same writer thread, after them). */
+   private static final Map<Integer, List<VoxyWriter.Overlay>> overlaysOf = new ConcurrentHashMap<>();
    /** The server's level height (its welcome), for the chunks made from samples. */
    private static int minY = -64;
    private static int height = 384;
@@ -197,6 +199,7 @@ public final class RemoteLodClient {
       asked.clear();
       strideOf.clear();
       testOf.clear();
+      overlaysOf.clear();
       farWriter = null;
       backlog.set(0);
       biomeIds.clear();
@@ -287,16 +290,33 @@ public final class RemoteLodClient {
                   });
                }
             }
+            case LodWire.OVERLAYS -> {
+               int id = in.readInt();
+               ExecutorService[] all = writers;
+               if (all != null && testOf.containsKey(id)) {
+                  backlog.incrementAndGet();
+                  // The same writer as the tile's SAMPLES (id % WRITERS), which runs after it.
+                  all[Math.floorMod(id, all.length)].execute(() -> {
+                     try {
+                        readOverlays(id, in);
+                     } finally {
+                        backlog.decrementAndGet();
+                     }
+                  });
+               }
+            }
             case LodWire.SAMPLES -> {
                int id = in.readInt();
                // Taken here: the tile's DONE comes after its SAMPLES and lets go of what is left.
                int[] test = testOf.remove(id);
                ExecutorService[] all = writers;
-               if (all != null && test != null) {
+               if (all == null || test == null) {
+                  overlaysOf.remove(id);
+               } else {
                   backlog.incrementAndGet();
                   all[Math.floorMod(id, all.length)].execute(() -> {
                      try {
-                        writeSamples(test, in);
+                        writeSamples(id, test, in);
                      } finally {
                         backlog.decrementAndGet();
                      }
@@ -723,7 +743,52 @@ public final class RemoteLodClient {
    }
 
    /** A far tile's samples made into its chunks in Voxy (the writer thread), as the server would have made them. */
-   private static void writeSamples(int[] test, DataInputStream in) {
+   /** A far tile's OVERLAYS read and its ids made ours (the writer thread), kept for its SAMPLES. */
+   private static void readOverlays(int id, DataInputStream in) {
+      if (writers == null || Thread.currentThread().isInterrupted()) {
+         return;
+      }
+
+      try {
+         Minecraft minecraft = Minecraft.getInstance();
+         VoxyAccess.Target into = voxy();
+         if (into == null || minecraft.level == null) {
+            return;
+         }
+
+         LodWire.OverlayBatch batch = LodWire.readOverlays(in);
+         Registry<Biome> biomes = Mc.registry(minecraft.level.registryAccess(), Registries.BIOME);
+         for (VoxyWriter.Overlay overlay : batch.overlays()) {
+            for (int i = 0; i < overlay.columns.length; i++) {
+               int at = i * VoxyWriter.Overlay.FIELDS;
+               overlay.values[at + 2] = blockId(into, overlay.values[at + 2]);
+               overlay.values[at + 3] = biomeId(into, biomes, batch.biomes().getOrDefault(overlay.values[at + 3], "minecraft:plains"));
+               overlay.values[at + 4] = blockId(into, overlay.values[at + 4]);
+               for (int k = 0; k < com.wgaccel.gen.LodBuilder.GROUND_DEPTH; k++) {
+                  overlay.values[at + 6 + k] = blockId(into, overlay.values[at + 6 + k]);
+               }
+            }
+
+            for (long[] entries : overlay.sections.values()) {
+               for (int i = 0; i < entries.length; i++) {
+                  int block = blockId(into, (int)(entries[i] >>> 12));
+                  entries[i] = (long)block << 12 | entries[i] & 0xFFF;
+               }
+            }
+         }
+
+         overlaysOf.computeIfAbsent(id, key -> new ArrayList<>()).addAll(batch.overlays());
+      } catch (IOException | RuntimeException failure) {
+         if (writers == null || Thread.currentThread().isInterrupted()) {
+            return;
+         }
+
+         WorldgenAccelerator.LOG.warn("WGA LODs from the server: a far tile's trees not read", failure);
+      }
+   }
+
+   private static void writeSamples(int id, int[] test, DataInputStream in) {
+      List<VoxyWriter.Overlay> overlays = overlaysOf.remove(id);
       if (writers == null || Thread.currentThread().isInterrupted()) {
          return;
       }
@@ -758,6 +823,10 @@ public final class RemoteLodClient {
 
          for (int i = 0; i < samples.layers.length; i++) {
             samples.layers[i] = blockId(into, samples.layers[i]);
+         }
+
+         if (overlays != null) {
+            samples.overlays.addAll(overlays);
          }
 
          int stride = test[0];
@@ -821,6 +890,10 @@ public final class RemoteLodClient {
 
    private static void tileDone(int id, int chunks, boolean ok) {
       testOf.remove(id);
+      if (!ok) {
+         overlaysOf.remove(id);
+      }
+
       Job job = asked.remove(id);
       if (job == null) {
          return;
