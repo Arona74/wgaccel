@@ -193,6 +193,7 @@ public final class WorldgenAccelerator {
       com.wgaccel.stats.MemoryWatch.reset();
       com.wgaccel.gen.VoxyAuto.start(started);
       com.wgaccel.gen.VssLods.start(started);
+      com.wgaccel.gen.RemoteLods.start(started);
       if (Config.GPU_MODE.get() != Config.GpuMode.OFF && !com.wgaccel.gpu.Lwjgl.PRESENT) {
          LOG.warn("WGA GPU unavailable: {}; everything runs on the CPU", com.wgaccel.gpu.Lwjgl.MISSING);
       } else if (Config.GPU_MODE.get() != Config.GpuMode.OFF) {
@@ -219,6 +220,7 @@ public final class WorldgenAccelerator {
       // First: its workers use the GPU fill, released below.
       com.wgaccel.gen.VoxyAuto.stop();
       com.wgaccel.gen.VssLods.stop();
+      com.wgaccel.gen.RemoteLods.stop();
       Reporter.stop();
       GpuNoiseFill.stopLookAhead();
       com.wgaccel.gen.BiomesAhead.shutdown();

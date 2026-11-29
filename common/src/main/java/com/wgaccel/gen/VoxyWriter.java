@@ -100,6 +100,125 @@ public final class VoxyWriter {
       this.structures = new LodStructures(level, new FeatureSandbox(level));
    }
 
+   /**
+    * The game's side of the server's LODs ({@link com.wgaccel.client.RemoteLodClient}): only {@link #farFromSamples}, no
+    * level (no builder, no features).
+    */
+   public VoxyWriter(LodTarget target, int minY, int height) {
+      this.level = null;
+      this.target = target;
+      this.minY = minY;
+      this.height = height;
+      this.builder = null;
+      this.trees = null;
+      this.layers = null;
+      this.structures = null;
+   }
+
+   /**
+    * A far tile here (outermost ring or not) draws the terrain only, none of the features on (as {@link #features} and
+    * {@link #plant} decide it): its 8 x 8 samples are all it is ({@link #farSamples}).
+    */
+   public static boolean bareFar(boolean lastRing) {
+      return !Config.VOXY_TREES.get().on(true, lastRing) && !Config.VOXY_LITHOS.get().on(true, lastRing)
+         && !Config.VOXY_PLANTS.get().on(true, lastRing) && !(Config.VOXY_ARONA_LAYERS.get().on(true, lastRing) && LodLayers.available())
+         && !Config.VOXY_TERRAIN_FEATURES.get().on(true, lastRing);
+   }
+
+   /**
+    * A far tile's 8 x 8 sample columns (index a * 8 + b), what its chunks are made from: ids as the writer's target gives
+    * them (the server's: block state ids, its own biome ids), layers[i * GROUND_DEPTH + k] the block k under the ground.
+    */
+   public static final class Samples {
+      public static final int COUNT = (CELLS + 1) * (CELLS + 1);
+      public final int[] ground = new int[COUNT];
+      public final int[] surface = new int[COUNT];
+      public final int[] fluid = new int[COUNT];
+      public final int[] biome = new int[COUNT];
+      public final int[] below = new int[COUNT];
+      public final int[] highest = new int[COUNT];
+      public final boolean[] soil = new boolean[COUNT];
+      public final boolean[] snow = new boolean[COUNT];
+      public final boolean[] ice = new boolean[COUNT];
+      public final boolean[] rough = new boolean[COUNT];
+      public final int[] layers = new int[COUNT * LodBuilder.GROUND_DEPTH];
+      /** The chunks the test took (those the game is to write). */
+      public int chunks;
+   }
+
+   /** Far tile (tx, tz) at the stride: its samples only, nothing written (null: none of its chunks to write). */
+   public Samples farSamples(LodBuilder.Worker worker, int tx, int tz, int stride, ChunkTest test) {
+      Work work = this.launchFar(worker, tx, tz, stride, test);
+      if (work == null) {
+         return null;
+      }
+
+      Samples samples = new Samples();
+      for (int i = 0; i < Samples.COUNT; i++) {
+         ChunkColumns c = work.columns[i];
+         samples.ground[i] = c.ground[0];
+         samples.surface[i] = c.surface[0];
+         samples.fluid[i] = c.fluid[0];
+         samples.biome[i] = c.biome[0];
+         samples.below[i] = c.below[0];
+         samples.highest[i] = c.highest;
+         samples.soil[i] = c.soil[0];
+         samples.snow[i] = c.snow[0];
+         samples.ice[i] = c.ice[0];
+         samples.rough[i] = c.rough;
+         System.arraycopy(c.layers, 0, samples.layers, i * LodBuilder.GROUND_DEPTH, LodBuilder.GROUND_DEPTH);
+      }
+
+      int unit = unit(stride);
+      for (int cx = tx * unit; cx < (tx + 1) * unit; cx++) {
+         for (int cz = tz * unit; cz < (tz + 1) * unit; cz++) {
+            samples.chunks += test.write(cx, cz) ? 1 : 0;
+         }
+      }
+
+      return samples;
+   }
+
+   /**
+    * Far tile (tx, tz)'s chunks the test takes made from its samples (ids already this writer's target's) and written, as
+    * {@link #farTile} makes them, with the sender's voxyHeightDither and voxyStepSides; no features. Returns how many.
+    */
+   public int farFromSamples(Samples samples, int tx, int tz, int stride, Config.VoxyDither dither, boolean stepSides, ChunkTest test) {
+      Work work = this.work();
+      work.bare = true;
+      work.lastRing = false;
+      work.dither = dither;
+      work.stepSidesOn = stepSides;
+      work.stride = 16;
+      work.farStep = stride / 16;
+      try {
+         for (int i = 0; i < Samples.COUNT; i++) {
+            ChunkColumns c = work.columns[i];
+            c.ground[0] = samples.ground[i];
+            c.surface[0] = samples.surface[i];
+            c.fluid[0] = samples.fluid[i];
+            c.biome[0] = samples.biome[i];
+            c.biomes[0] = null;
+            c.below[0] = samples.below[i];
+            c.soil[0] = samples.soil[i];
+            c.snow[0] = samples.snow[i];
+            c.ice[0] = samples.ice[i];
+            c.highest = samples.highest[i];
+            c.rough = samples.rough[i];
+            System.arraycopy(samples.layers, i * LodBuilder.GROUND_DEPTH, c.layers, 0, LodBuilder.GROUND_DEPTH);
+            Arrays.fill(c.layerStates, 0, LodBuilder.GROUND_DEPTH, null);
+            c.belowState[0] = null;
+            c.fluidState[0] = null;
+         }
+
+         work.count = Samples.COUNT;
+         return this.expandFar(work, tx, tz, stride, test);
+      } finally {
+         work.bare = false;
+         this.unpinAll(work);
+      }
+   }
+
    public void maxWriters(int writers) {
       this.maxWriters = Math.max(1, writers);
       synchronized (this.gate) {
@@ -195,7 +314,10 @@ public final class VoxyWriter {
 
    /** As {@link #tile}, the tile in the outermost ring or not (voxyTrees and the others at FAR leave that one out). */
    public int tile(LodBuilder.Worker worker, int tx, int tz, int stride, boolean lastRing, ChunkTest test) {
-      this.work().lastRing = lastRing;
+      Work settings = this.work();
+      settings.lastRing = lastRing;
+      settings.dither = Config.VOXY_HEIGHT_DITHER.get();
+      settings.stepSidesOn = Config.VOXY_STEP_SIDES.get();
       try {
          return stride > 16 ? this.farTile(worker, tx, tz, stride, test) : this.nearTile(worker, tx, tz, stride, test);
       } finally {
@@ -370,6 +492,12 @@ public final class VoxyWriter {
    }
 
    private int farTile(LodBuilder.Worker worker, int tx, int tz, int stride, ChunkTest test) {
+      Work work = this.launchFar(worker, tx, tz, stride, test);
+      return work == null ? 0 : this.expandFar(work, tx, tz, stride, test);
+   }
+
+   /** A far tile's samples worked out into work.columns (null: none of its chunks to write). */
+   private Work launchFar(LodBuilder.Worker worker, int tx, int tz, int stride, ChunkTest test) {
       int step = stride / 16;
       int unit = CELLS * step;
       boolean any = false;
@@ -380,7 +508,7 @@ public final class VoxyWriter {
       }
 
       if (!any) {
-         return 0;
+         return null;
       }
 
       Work work = this.work();
@@ -412,6 +540,15 @@ public final class VoxyWriter {
       }
 
       this.columnNanos.add(System.nanoTime() - start);
+      return work;
+   }
+
+   /** A far tile's chunks the test takes interpolated from its samples (work.columns) and written; returns how many. */
+   private int expandFar(Work work, int tx, int tz, int stride, ChunkTest test) {
+      int step = stride / 16;
+      int unit = CELLS * step;
+      int sample0X = tx * CELLS;
+      int sample0Z = tz * CELLS;
       // work.columns[a * 8 + b]: sample (a, b), its value in column 0 (the sample's whole chunk was filled with it).
       long writeStart = System.nanoTime();
       long insertNanos = 0;
@@ -587,6 +724,11 @@ public final class VoxyWriter {
       boolean lastRing;
       /** Far tiles: the chunks between two sample columns (the ring's stride / 16). */
       int farStep = 1;
+      /** {@link #farFromSamples}: the terrain only (no features, no level). */
+      boolean bare;
+      /** voxyHeightDither and voxyStepSides for this tile (the sender's for {@link #farFromSamples}). */
+      Config.VoxyDither dither = Config.VoxyDither.FAR;
+      boolean stepSidesOn;
       ChunkColumns current;
 
       Work() {
@@ -789,7 +931,7 @@ public final class VoxyWriter {
     * chunk; at its edge the column's own) for {@link #fill}.
     */
    private static void shape(ChunkColumns chunk, Work work) {
-      Config.VoxyDither dither = Config.VOXY_HEIGHT_DITHER.get();
+      Config.VoxyDither dither = work.dither;
       if (dither == Config.VoxyDither.ALL || dither == Config.VoxyDither.FAR && work.stride >= 16 && chunk == work.out) {
          int x0 = Mc.x(chunk.pos) * 16;
          int z0 = Mc.z(chunk.pos) * 16;
@@ -804,7 +946,7 @@ public final class VoxyWriter {
          }
       }
 
-      work.stepSides = Config.VOXY_STEP_SIDES.get();
+      work.stepSides = work.stepSidesOn;
       if (work.stepSides) {
          for (int col = 0; col < 256; col++) {
             int x = col & 15;
@@ -835,6 +977,10 @@ public final class VoxyWriter {
       work.treeTop = Integer.MIN_VALUE;
       Arrays.fill(work.leafTop, Integer.MIN_VALUE);
       Arrays.fill(work.layerTop, Integer.MIN_VALUE);
+      if (work.bare) {
+         return;
+      }
+
       Config.VoxyFeature mode = Config.VOXY_TREES.get();
       if (!mode.on(chunk == work.out, work.lastRing)) {
          // Lithos may still be on.

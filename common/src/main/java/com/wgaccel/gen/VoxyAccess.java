@@ -176,6 +176,27 @@ public final class VoxyAccess {
       }
    }
 
+   /**
+    * The folder of a level's Voxy world on this game (the client's: VoxyClientInstance.getStorageBasePath, per server,
+    * then WorldIdentifier.getWorldId, from the seed and dimension), or null (no such method: another Voxy, or a server).
+    * What is kept there goes with Voxy's own world: deleted with it, another one for another world.
+    */
+   public java.nio.file.Path folder(Level level) {
+      try {
+         Object voxy = this.getInstance.invoke();
+         if (voxy == null) {
+            return null;
+         }
+
+         Object base = voxy.getClass().getMethod("getStorageBasePath").invoke(voxy);
+         Object id = this.worldIdOf.invoke(level);
+         Object name = id.getClass().getMethod("getWorldId").invoke(id);
+         return base instanceof java.nio.file.Path path && name instanceof String world ? path.resolve(world) : null;
+      } catch (Throwable missing) {
+         return null;
+      }
+   }
+
    /** A level's Voxy world (its engine and mapper, a reference held until {@link Target#release}), or null. */
    public Target target(Level level) {
       try {

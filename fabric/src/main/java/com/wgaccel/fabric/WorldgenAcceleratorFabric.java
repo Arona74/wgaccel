@@ -17,6 +17,7 @@ public final class WorldgenAcceleratorFabric implements ModInitializer {
       }
 
       FabricMc.onLevelLoad(WorldgenAccelerator::onLevelLoad);
+      FabricMc.registerLodChannel();
       ServerLifecycleEvents.SERVER_STARTED.register(WorldgenAccelerator::onServerStarted);
       ServerLifecycleEvents.SERVER_STOPPING.register(server -> WorldgenAccelerator.onServerStopping());
       ServerLifecycleEvents.SERVER_STOPPED.register(server -> WorldgenAccelerator.onServerStopped());

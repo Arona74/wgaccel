@@ -28,4 +28,8 @@ final class FabricMc {
       ServerChunkEvents.CHUNK_LOAD.register(FIRST, (level, chunk, generated) -> first.accept(level));
       ServerChunkEvents.CHUNK_LOAD.register(LAST, (level, chunk, generated) -> last.accept(level));
    }
+
+   /** The Voxy LOD channel (PROTOTYPE): 1.21.1 only so far. */
+   static void registerLodChannel() {
+   }
 }

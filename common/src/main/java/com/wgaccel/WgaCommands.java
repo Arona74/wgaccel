@@ -17,6 +17,28 @@ public final class WgaCommands {
    private WgaCommands() {
    }
 
+   /** {@code /wgaccel serverlods [status|pause|resume|threads n]} (operators): the Voxy LODs this server sends its players. */
+   private static int serverLods(CommandContext<CommandSourceStack> context, String action, int count) {
+      com.wgaccel.gen.RemoteLods lods = com.wgaccel.gen.RemoteLods.get();
+      if (lods == null) {
+         context.getSource().sendFailure(Component.literal("Server LODs are off (voxyServerLods, a dedicated server without Voxy Server Side)"));
+         return 0;
+      }
+
+      if ("pause".equals(action)) {
+         lods.paused(true);
+      } else if ("resume".equals(action)) {
+         lods.paused(false);
+      } else if ("threads".equals(action)) {
+         lods.threads(count);
+      }
+
+      String line = "Server LODs: " + lods.status();
+      WorldgenAccelerator.LOG.info(LevelLogger.ALWAYS, "WGA " + line);
+      context.getSource().sendSuccess(() -> Component.literal(line), false);
+      return 1;
+   }
+
    public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
       dispatcher.register(Commands.literal("wgaccel")
          .executes(context -> show(context, Reporter.summary()))
@@ -26,6 +48,13 @@ public final class WgaCommands {
             context.getSource().sendSuccess(() -> Component.literal("Worldgen Accelerator: new measurement started (the last one is in the log)"), false);
             return 1;
          }))
+         .then(Commands.literal("serverlods").requires(com.wgaccel.platform.Mc::isOp)
+            .executes(context -> serverLods(context, null, 0))
+            .then(Commands.literal("status").executes(context -> serverLods(context, null, 0)))
+            .then(Commands.literal("pause").executes(context -> serverLods(context, "pause", 0)))
+            .then(Commands.literal("resume").executes(context -> serverLods(context, "resume", 0)))
+            .then(Commands.literal("threads").then(Commands.argument("count", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 64))
+               .executes(context -> serverLods(context, "threads", com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "count"))))))
          .then(Commands.literal("profile")
             .executes(context -> profile(context, 60))
             .then(Commands.argument("seconds", com.mojang.brigadier.arguments.IntegerArgumentType.integer(5, 600))

@@ -67,6 +67,11 @@ public final class Config {
    public static final Setting<Boolean> VOXY_FOR_VSS;
    public static final Setting<Integer> VOXY_VSS_REAL_RADIUS;
    public static final Setting<java.util.List<? extends String>> VOXY_VSS_RINGS;
+   public static final Setting<Boolean> VOXY_SERVER_LODS;
+   public static final Setting<java.util.List<? extends String>> VOXY_SERVER_RINGS;
+   public static final Setting<Boolean> VOXY_FROM_SERVER;
+   public static final Setting<Integer> VOXY_SERVER_PLAYER_KBPS;
+   public static final Setting<Integer> VOXY_SERVER_TOTAL_KBPS;
    public static final Setting<Integer> VOXY_PAUSE_ABOVE_MSPT;
    public static final Setting<VoxyProgressDisplay> VOXY_PROGRESS;
    public static final Setting<VoxyOverlayCorner> VOXY_OVERLAY_CORNER;
@@ -1030,6 +1035,26 @@ public final class Config {
             "default: VSS sends a column once and keeps it (the client is not sent it again when the player comes closer), so a",
             "coarse far column would stay coarse; VSS's own pace (a few hundred columns a second) is well under full detail's.")
          .defineListAllowEmpty("voxyVssRings", java.util.List.of("2048:1"), () -> "2048:1", value -> value instanceof String));
+      VOXY_SERVER_LODS = Setting.custom(builder
+         .comment("PROTOTYPE. On a dedicated server without Voxy Server Side: players whose game has this mod and Voxy are sent Voxy LODs",
+            "made from the GPU columns, ring by ring as voxyServerRings sets (the same tiles as the generator above in",
+            "singleplayer). Overworld only; needs the GPU noise fill. Off by default while it is a prototype.")
+         .define("voxyServerLods", false));
+      VOXY_SERVER_RINGS = Setting.custom(builder
+         .comment("voxyServerLods: the rings sent to players, as voxyRings (\"radius:stride\", chunks from the player).")
+         .defineListAllowEmpty("voxyServerRings", java.util.List.of("64:1", "192:32", "512:64"), () -> "512:64", value -> value instanceof String));
+      VOXY_SERVER_PLAYER_KBPS = Setting.custom(builder
+         .comment("voxyServerLods: the most each player is sent, in KB a second (0: no cap). A player's first LODs are a few hundred MB",
+            "with the default rings (the trees' ring is sent whole; the outermost only as samples): 4096 (about 32 Mbit/s) takes",
+            "a minute or two. The LOD threads wait for it, so a capped player costs the server no more than that.")
+         .defineInRange("voxyServerPlayerKBps", 4096, 0, 1_000_000));
+      VOXY_SERVER_TOTAL_KBPS = Setting.custom(builder
+         .comment("voxyServerLods: the most sent to all players together, in KB a second (0: no cap): the server's upload kept for the",
+            "game itself.")
+         .defineInRange("voxyServerTotalKBps", 0, 0, 1_000_000));
+      VOXY_FROM_SERVER = Setting.custom(builder
+         .comment("In the game, on a server that offers it (voxyServerLods): take its Voxy LODs into Voxy.")
+         .define("voxyFromServer", true));
       VOXY_PROGRESS = Setting.custom(builder
          .comment("Where the generator's progress shows in the game: OVERLAY a panel in a corner of the screen (rings, chunks/s, time",
             "left), F3 lines in the debug screen, BOTH, or OFF. In the game only (on a dedicated server, the log).")

@@ -11,6 +11,9 @@
     "main": [
       "com.wgaccel.fabric.WorldgenAcceleratorFabric"
     ],
+    "client": [
+      "com.wgaccel.fabric.WorldgenAcceleratorFabricClient"
+    ],
     "modmenu": [
       "com.wgaccel.fabric.WgaModMenu"
     ]

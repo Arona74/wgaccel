@@ -420,4 +420,9 @@ public final class Mc {
    public static net.minecraft.world.level.StructureManager structureManager(net.minecraft.world.level.LevelAccessor level, ServerLevel real) {
       return new net.minecraft.world.level.StructureManager(level, real.getServer().getWorldData().worldGenOptions(), null);
    }
+
+   /** Whether the command's sender is an operator (permission level 2: game masters). */
+   public static boolean isOp(net.minecraft.commands.CommandSourceStack source) {
+      return source.hasPermission(2);
+   }
 }

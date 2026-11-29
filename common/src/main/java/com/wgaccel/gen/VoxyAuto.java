@@ -662,7 +662,7 @@ public final class VoxyAuto {
    }
 
    /** "radius:stride" entries, checked: radii increasing, strides powers of two 1-256. Bad entries are left out (logged). */
-   static List<int[]> rings(String text) {
+   public static List<int[]> rings(String text) {
       List<int[]> rings = new ArrayList<>();
       int last = -1;
       for (String entry : text.split(",")) {
