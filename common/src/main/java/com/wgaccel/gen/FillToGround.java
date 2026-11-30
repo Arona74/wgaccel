@@ -43,6 +43,8 @@ public final class FillToGround {
    public static final LongAdder TOUCHED = new LongAdder();
    /** Chunks that held blocks before their fill, not checked. */
    public static final LongAdder PREFILLED = new LongAdder();
+   /** Chunks reaching the top cell of FreeTerraForged's own fill height (its wrapDoFill), not of this mod's cut. */
+   public static final LongAdder FTF_TOP = new LongAdder();
    private static final AtomicInteger WARNINGS = new AtomicInteger();
 
    /** The full noise settings of the noise chunk being made, when trim cut it: its aquifer keeps the full height. */
@@ -177,8 +179,14 @@ public final class FillToGround {
     * that held blocks before its fill is not judged: its highest block may be its own from before (Distant Horizons'
     * Surface Only generation fills again chunks it read from the save; a tree on a peak reached the top cell of the
     * cut, 25 Oct 2026). The fill sets no air, so those blocks stay whatever the cut.
+    *
+    * <p>{@code ftfCells} is the height FreeTerraForged's own {@code wrapDoFill} fills to ({@code Integer.MAX_VALUE}
+    * without one). Where it is at or under this mod's cut, the fill stops at FTF's height whatever the cut: a chunk
+    * reaching its top is FTF's own trim (with or without this mod), counted in {@link #FTF_TOP} and not warned of. On
+    * FTF 1.0.0013 and later that is every chunk (this mod's cut keeps a cell more); 17 such chunks warned in the chat of
+    * a server and turned fill-to-ground off, 29 Nov 2026.
     */
-   public static void check(ChunkPos pos, int cellsFilled, int fullCells, int cellsNeeded, boolean prefilled) {
+   public static void check(ChunkPos pos, int cellsFilled, int fullCells, int cellsNeeded, int ftfCells, boolean prefilled) {
       World current = world;
       Integer predicted = PROBATION.remove(Mc.key(pos));
       if (prefilled) {
@@ -186,8 +194,13 @@ public final class FillToGround {
          return;
       }
 
+      boolean ftfTop = cellsFilled < fullCells && cellsNeeded >= cellsFilled && cellsFilled >= ftfCells;
+      if (ftfTop) {
+         FTF_TOP.increment();
+      }
+
       if (predicted != null && current != null && !current.off) {
-         if (cellsNeeded >= predicted) {
+         if (cellsNeeded >= predicted && predicted < ftfCells) {
             current.off = true;
             com.wgaccel.WgaChat.warnOff("WGA fill-to-ground off for this world: chunk {}'s terrain reaches cell {} of {}, its cut would have kept {} (this"
                + " world's terrain rises above FreeTerraForged's ground: a preset's or datapack's own density); the whole height is filled", pos,
@@ -198,7 +211,7 @@ public final class FillToGround {
          }
       }
 
-      if (cellsFilled < fullCells && cellsNeeded >= cellsFilled) {
+      if (!ftfTop && cellsFilled < fullCells && cellsNeeded >= cellsFilled) {
          TOUCHED.increment();
          if (current != null && !current.off) {
             current.off = true;

@@ -51,9 +51,9 @@ public abstract class NoiseBasedChunkGeneratorMixin {
       NoiseBasedChunkGeneratorInvoker self = (NoiseBasedChunkGeneratorInvoker)this;
       NoiseSettings full = selfGen.generatorSettings().value().noiseSettings().clampToHeightAccessor(chunk);
       NoiseChunk noise = chunk.getOrCreateNoiseChunk(c -> self.wgaccel$createNoiseChunk(c, structures, blender, random));
-      int cells = com.wgaccel.ftf.FtfCellsGround.clampWrapCells(
-         Math.min(cellCountY, ((NoiseChunkAccessor)noise).wgaccel$cellCountY()),
-         random, chunk, selfGen.getSeaLevel(), full);
+      // FTF's own trim, kept apart: a chunk reaching its top is FTF's cut, not fill-to-ground's (FillToGround.check).
+      int ftfCells = com.wgaccel.ftf.FtfCellsGround.wrapCells(random, chunk, selfGen.getSeaLevel(), full);
+      int cells = Math.min(Math.min(cellCountY, ((NoiseChunkAccessor)noise).wgaccel$cellCountY()), ftfCells);
       // Blocks before the fill: Distant Horizons filling again a chunk it read from the save, trees and all.
       boolean prefilled = chunk.getHighestFilledSectionIndex() >= 0;
       // GPU step G2.5: the chunk from the GPU (ON), or worked out on the GPU and compared with the CPU's fill (CHECK).
@@ -93,7 +93,7 @@ public abstract class NoiseBasedChunkGeneratorMixin {
       int cellHeight = full.getCellHeight();
       int needed = neededLayers(filled, minCellY * cellHeight, cellHeight, cellCountY);
       Stats.noiseLayers(cells, needed);
-      FillToGround.check(chunk.getPos(), cells, cellCountY, needed, prefilled);
+      FillToGround.check(chunk.getPos(), cells, cellCountY, needed, ftfCells, prefilled);
       return filled;
    }
 

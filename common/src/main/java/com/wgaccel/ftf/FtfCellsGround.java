@@ -101,13 +101,18 @@ public final class FtfCellsGround {
 
    /** Clamps {@code cells} to the exact cell count FTF's {@code wrapDoFill} uses when FTF cells apply. */
    public static int clampWrapCells(int cells, RandomState random, ChunkAccess chunk, int seaLevel, NoiseSettings full) {
+      return Math.min(cells, wrapCells(random, chunk, seaLevel, full));
+   }
+
+   /** The cell count FTF's {@code wrapDoFill} fills this chunk to, or {@code Integer.MAX_VALUE} when it does not trim it. */
+   public static int wrapCells(RandomState random, ChunkAccess chunk, int seaLevel, NoiseSettings full) {
       if (!available(chunk)) {
-         return cells;
+         return Integer.MAX_VALUE;
       }
 
       int cellHeight = full.getCellHeight();
       int fullCells = Math.floorDiv(full.height(), cellHeight);
-      return Math.min(cells, ftfWrapCells(random, chunk, seaLevel, full.minY(), cellHeight, fullCells));
+      return ftfWrapCells(random, chunk, seaLevel, full.minY(), cellHeight, fullCells);
    }
 
    private static Method method(ChunkAccess chunk) {
