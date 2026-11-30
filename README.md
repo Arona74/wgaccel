@@ -1,4 +1,4 @@
-# Worldgen Accelerator (`0.70.13`)
+# Worldgen Accelerator (`0.70.15`)
 
 > [!NOTE]
 > **Attribution:** Originally created by **`agneht26-dotcom`** (`v0.9.78`–`v0.11.5`), expanded by **Arona** up through `0.63.3` / `0.63.4`, continued by **`agneht26-dotcom`** from `0.63.4-lab.1` through **`0.64.1`** for **Minecraft 1.21.1 (NeoForge)** with **FreeTerraForged** (`1.0.0010`–`1.0.0032`), **C2ME**, and **OpenCL** as the default GPU backend, then merged back into Arona's line from **`0.64.2`**, which builds for **Minecraft 1.21.1 and 26.1.2 on NeoForge and Fabric** again.
@@ -6,7 +6,7 @@
 Faster chunk generation for **Minecraft 1.21.1 and 26.1.2 (NeoForge and Fabric)** — built primarily for **FreeTerraForged** (and **Conquest ReTerraForged** on Fabric 26.1.2) and popular worldgen/biome mods, plus GPU-made distant terrain for **Voxy**. Worlds generate **block-for-block identical** to vanilla/FreeTerraForged: every acceleration runs periodic live checks against the standard path and automatically disables any component that differs.
 
 > [!WARNING]
-> **AI-generated mod & authorship:** Worldgen Accelerator was originally created by **`agneht26-dotcom`** with **Claude** (`v0.9.78`–`v0.11.5`), later expanded by **Arona** up through **`0.63.3` / `0.63.4`**, continued by **`agneht26-dotcom`** from **`0.63.4-lab.1`** through **`0.64.1`** using **Claude and Gemini**, and by **Arona** from **`0.64.2`** to the current **`0.70.13`** using **Claude**.
+> **AI-generated mod & authorship:** Worldgen Accelerator was originally created by **`agneht26-dotcom`** with **Claude** (`v0.9.78`–`v0.11.5`), later expanded by **Arona** up through **`0.63.3` / `0.63.4`**, continued by **`agneht26-dotcom`** from **`0.63.4-lab.1`** through **`0.64.1`** using **Claude and Gemini**, and by **Arona** from **`0.64.2`** to the current **`0.70.15`** using **Claude**.
 >
 > **What it is and does:** An OpenCL-default build for **Minecraft 1.21.1 and 26.1.2 (NeoForge and Fabric)**, for **FreeTerraForged** (`1.0.0010`–`1.0.0034`) and **Conquest ReTerraForged** with **C2ME**. It accelerates biome selection, 3D noise fill, surface rules, ores/disks/carvers, and Chunky pregeneration on GPU and CPU while staying block-for-block identical via live self-checks, and builds **Voxy** LODs (and **Voxy Server Side** LODs on dedicated servers) from its GPU columns instead of generated chunks. Always **back up your worlds** before testing, try it on a copy first, and include `logs/latest.log` with any bug reports.
 
@@ -60,6 +60,8 @@ Generating a chunk runs through several stages: biomes, 3D noise fill (stone, aq
 - **GPU surface:** Oh The Biomes We've Gone's surface rules and TerraBlender's namespaced rules run on the GPU (`0.70.1`).
 - **Mod support:** FreeTerraForged up to `1.0.0034`, Still Life FTF up to `0.3.8-ftf`, Lifeforged (Still Life x FTF bridge) `5.5.0`, `5.6.0` and `6.0.0`, Still Life: Naturalized `1.3.2-ftf`; Conquest ReTerraForged keeps Arborea's forest cells and Lithos's rock types (`0.70.11`).
 - **Servers & Linux:** a server-only LWJGL jar turns the GPU on for dedicated servers without editing launch files (`0.70.13`); README steps for AMD GPUs on Linux through ROCm (`0.70.9`).
+- **`0.70.14`:** GPU noise fill and surface with **Exotic Worlds** (normal worlds; looped worlds stay on the CPU, their noises repeat with the loop); on a server with **Voxy Server Side**, the Voxy LOD panel shows VSS's status in the game (receiving, up to date, waiting, columns waiting, answer time and ping).
+- **Server LODs (`0.70.15`, prototype):** a dedicated server sends Voxy LODs to its players over Worldgen Accelerator's own channel, without Voxy Server Side. See [Server LODs](#server-lods-without-voxy-server-side).
 
 ## What runs on the CPU and what on the GPU
 
@@ -108,6 +110,7 @@ WGAccel includes `[version_support]` checks (`warnUnsupportedVersions = true` by
 | **Biomes O' Plenty + TerraBlender** | `21.1.0.14` / `4.1.0.8` | Exact parity |
 | **Regions Unexplored** | `0.6.2` – `0.6.3` | Exact parity |
 | **Oh The Biomes We've Gone** | `2.6.3` | Surface rules on the GPU |
+| **Exotic Worlds** | `1.4.6` | Exact parity in normal worlds; looped worlds fill on the CPU (their noises repeat with the loop) |
 | **WWOO (William Wythers')** | `2.6.7` | Exact parity |
 | **Nature's Spirit + Lithostitched** | `2.3.1`–`2.3.2` / `1.8.0`–`1.8.1` | Exact parity (`NaturesSpiritPillars` accelerates pillar biomes) |
 | **No Man's Land + Biolith** | `1.6.2` / `3.0.14` | Exact parity |
@@ -132,8 +135,34 @@ With **Voxy** installed, Worldgen Accelerator builds Voxy's distant terrain from
 - **What the LODs show:** ground, surface blocks, water, snow and ice, plus trees, structures, terrain features and plants, and modded ground (Arborea forests, Lithos rock, AronaLayers layers, Lifeforged ground cover). Each can be turned off in `[voxy.features]`.
 - **Real chunks win:** chunks already generated are never written over, and a chunk players generate later replaces its LOD. Overworld only; needs the GPU noise fill.
 - **Commands:** `/wgaccel lod voxy [radius] [threads] [stride] [from]` runs it once by hand, `/wgaccel lod voxy stop` stops it, `/wgaccel lod voxy reset` makes the automatic generator do its rings again (e.g. after changing `[voxy.features]`).
+- **Dedicated servers without Voxy Server Side:** the server can send the LODs itself, see [Server LODs](#server-lods-without-voxy-server-side) below.
 - **Dedicated servers with Voxy Server Side:** with `voxyForVss` (and VSS's own generation on), the chunks VSS would generate for its players' LODs are made from the GPU columns instead, at full detail by default (`voxyVssRings`; `voxyVssRealRadius` keeps real generation near the players). Needs the [server-only LWJGL jar](#dedicated-server).
 - **Distant Horizons:** an experimental generator (`distantHorizonsGenerator`, off by default): ground heights, water and biomes only, the ground shows as stone.
+
+### Server LODs (without Voxy Server Side)
+
+> [!NOTE]
+> **Prototype, off by default.** Tested on Fabric `1.21.1`, NeoForge `1.21.1` (FreeTerraForged) and Fabric `26.1.2` (Conquest Reforged); NeoForge `26.1.2` builds but is untested. Overworld only.
+
+A dedicated server with Worldgen Accelerator makes the Voxy LODs from its GPU columns and sends them to players who have **Worldgen Accelerator and Voxy**, ring by ring around each player, over its own network channel (`wgaccel:lod`). Players without the mod still join normally; they just get no LODs.
+
+**Setup:**
+1. **Server:** set `voxyServerLods = true` in `config/wgaccel-common.toml` and add the [server-only LWJGL jar](#dedicated-server) (the GPU noise fill is needed). Voxy Server Side must **not** be installed: with it, this is off and `voxyForVss` serves its LODs instead.
+2. **Players:** Worldgen Accelerator and Voxy in their `mods/` (the same Worldgen Accelerator version as the server, and the same block mods: blocks are sent by their ids). `voxyFromServer` (on by default) lets a player turn it off.
+3. Join: the Voxy LOD panel shows the server's rings and progress (source "server").
+
+**What is sent:**
+- **Rings** (`voxyServerRings`, default `64:1`, `192:32`, `512:64`, as `voxyRings`): full detail to 64 chunks, coarser further out. The chunks the player's game loads for real are left to Voxy itself and never written over.
+- **Full detail** is sent as Voxy sections (about 1–1.5 KB a chunk). **Far rings** are sent as their sample columns only, plus the blocks of their trees and features; the player's game builds the chunks from them the way the server would. The outermost ring costs a few bytes a chunk, the trees' ring about 0.2 KB.
+- A fresh area with the default rings is about **50 MB** per player on FreeTerraForged (more on Conquest, whose features change more of the far ground).
+- **What is done is remembered** per server and world, in Voxy's own folder for it (`.voxy/saves/<server>/<world>/wgaccel-server-lods.bin`): the next join only asks for what is missing (after moving, the new edges of the rings). Deleting Voxy's world for that server forgets it too, and everything is sent again.
+
+**Server controls** (live, no restart):
+- `voxyServerPlayerKBps` (default `4096`, about 32 Mbit/s) caps what each player is sent; `voxyServerTotalKBps` (default `0`: none) caps all players together. A capped player costs the server no more work than the cap allows.
+- `voxyPauseAboveMspt` (default `40`): the LOD threads wait while the server's ticks are slower than that.
+- Players are served in turn (one player crossing new ground does not hold the others up). Requests are checked against the server's rings and each player's real position, and each player's queue is capped.
+- `voxyThreads` / `voxyPerformance` set how many threads make LODs.
+- `/wgaccel serverlods` (operators): `status`, `pause`, `resume`, `threads <1-64>`. A report line goes to the log every minute while LODs are sent.
 
 ## Installation
 
@@ -213,9 +242,9 @@ Generated at `config/wgaccel-common.toml`:
 - `[version_support]`: `warnUnsupportedVersions` (`true` by default).
 - `[cpu]` & `[gpu]`: Master switches (`cpuImprovements`, `gpuImprovements`) plus per-pass toggles (`fillToGround`, `tileCacheTiles`, `fasterBiomeChoice`, `fastClimateSearch`, `fastClimateColumns`, `fastOres`, `fastSurfaceReads`, `fastBlockPredicates`, `gpuBackend`, `gpuNoiseFill`, `gpuLookAhead`, `gpuSurface`, etc.). GPU steps accept `OFF`, `CHECK` (runs GPU + CPU and compares every chunk), or `ON` (uses GPU, checks every 64th chunk).
 - `[gpu.tuning]`: Queue limits, batch sizes, threads, and check frequencies (`gpuFillCheckEvery = 64`).
-- `[voxy]`: the Voxy LOD generator (`voxyGenerator`, `voxyRings`, `voxyPerformance`, `voxyThreads`, Voxy World Gen V2 and Chunky hand-offs, Voxy Server Side: `voxyForVss`, `voxyVssRings`, `voxyVssRealRadius`, progress panel); `[voxy.visuals]` and `[voxy.features]` for how the LODs look and what they include.
+- `[voxy]`: the Voxy LOD generator (`voxyGenerator`, `voxyRings`, `voxyPerformance`, `voxyThreads`, Voxy World Gen V2 and Chunky hand-offs, Voxy Server Side: `voxyForVss`, `voxyVssRings`, `voxyVssRealRadius`, server LODs: `voxyServerLods`, `voxyServerRings`, `voxyServerPlayerKBps`, `voxyServerTotalKBps`, `voxyFromServer`, progress panel); `[voxy.visuals]` and `[voxy.features]` for how the LODs look and what they include.
 
-In-game commands: `/wgaccel` (summary, step timings, CPS, GPU check counts), `/wgaccel reset` (starts a new measurement), `/wgaccel profile [seconds]` (60s thread sampler), and `/wgaccel lod voxy ...` (see [Distant terrain](#distant-terrain-voxy-lods)).
+In-game commands: `/wgaccel` (summary, step timings, CPS, GPU check counts), `/wgaccel reset` (starts a new measurement), `/wgaccel profile [seconds]` (60s thread sampler), `/wgaccel lod voxy ...` (see [Distant terrain](#distant-terrain-voxy-lods)), and `/wgaccel serverlods ...` (operators, see [Server LODs](#server-lods-without-voxy-server-side)).
 
 ## Building from source
 
