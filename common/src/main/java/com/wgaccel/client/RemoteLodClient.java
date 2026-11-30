@@ -166,6 +166,13 @@ public final class RemoteLodClient {
    private RemoteLodClient() {
    }
 
+   /** A real chunk Voxy took from the game (VoxyClientIngest): kept as REAL, never asked for as a LOD again. */
+   public static void real(int x, int z) {
+      if (finest.put(Mc.key(x, z), REAL) != REAL) {
+         dirty = true;
+      }
+   }
+
    /** Joined a world: on a server, hello. */
    public static synchronized void onJoin() {
       reset();
@@ -187,6 +194,7 @@ public final class RemoteLodClient {
 
    /** Left the world. */
    public static synchronized void onLeave() {
+      VoxyClientIngest.onLeave();
       reset();
    }
 
@@ -369,6 +377,7 @@ public final class RemoteLodClient {
    /** The game's tick: the plan kept around the player, tiles asked for, the progress published. */
    public static synchronized void tick() {
       Minecraft minecraft = Minecraft.getInstance();
+      VoxyClientIngest.tick();
       if (!welcomed || minecraft.player == null || minecraft.level == null || !minecraft.level.dimension().equals(net.minecraft.world.level.Level.OVERWORLD)) {
          return;
       }
@@ -381,7 +390,7 @@ public final class RemoteLodClient {
       int px = minecraft.player.getBlockX() >> 4;
       int pz = minecraft.player.getBlockZ() >> 4;
       if (jobs.isEmpty() && totals.length == 0 || Math.max(Math.abs(px - centreX), Math.abs(pz - centreZ)) > REPLAN) {
-         plan(px, pz, minecraft.options.getEffectiveRenderDistance() + 1);
+         plan(px, pz, minecraft.options.getEffectiveRenderDistance());
       }
 
       while (asked.size() < inFlight && backlog.get() < MAX_BACKLOG && next < jobs.size()) {
@@ -466,7 +475,7 @@ public final class RemoteLodClient {
          for (int cx = job.tx * unit; cx < (job.tx + 1) * unit; cx++) {
             for (int cz = job.tz * unit; cz < (job.tz + 1) * unit; cz++) {
                int d = Math.max(Math.abs(cx - centreX), Math.abs(cz - centreZ));
-               if (d <= job.radius && d > job.inner && d > skip && finest.get(Mc.key(cx, cz)) > job.stride) {
+               if (d <= job.radius && d > job.inner && !LodWire.real(cx - centreX, cz - centreZ, skip) && finest.get(Mc.key(cx, cz)) > job.stride) {
                   int i = (cx - job.tx * unit) * unit + (cz - job.tz * unit);
                   bits[i >> 6] |= 1L << (i & 63);
                   any = true;
@@ -478,20 +487,15 @@ public final class RemoteLodClient {
       return any ? bits : null;
    }
 
-   /** The rings' tiles around (x, z), nearest ring first, nearest tile first; the chunks within skip left to the game's own. */
-   private static void plan(int x, int z, int skipRadius) {
+   /**
+    * The rings' tiles around (x, z), nearest ring first, nearest tile first; the chunks the server sends for real at this
+    * view distance ({@link LodWire#real}) left to the game's own (marked REAL once Voxy took them, {@link #real}).
+    */
+   private static void plan(int x, int z, int viewDistance) {
       centreX = x;
       centreZ = z;
-      skip = skipRadius;
+      skip = viewDistance;
       List<Job> made = new ArrayList<>();
-      // The chunks the game has for real now: Voxy takes them from the game itself.
-      for (int cx = x - skipRadius; cx <= x + skipRadius; cx++) {
-         for (int cz = z - skipRadius; cz <= z + skipRadius; cz++) {
-            if (finest.put(Mc.key(cx, cz), REAL) != REAL) {
-               dirty = true;
-            }
-         }
-      }
 
       totals = new long[rings.size()];
       done = new LongAdder[rings.size()];
@@ -508,7 +512,7 @@ public final class RemoteLodClient {
                for (int cx = tx * unit; cx < (tx + 1) * unit; cx++) {
                   for (int cz = tz * unit; cz < (tz + 1) * unit; cz++) {
                      int d = Math.max(Math.abs(cx - x), Math.abs(cz - z));
-                     if (d <= radius && d > inner && d > skipRadius) {
+                     if (d <= radius && d > inner && !LodWire.real(cx - x, cz - z, viewDistance)) {
                         chunks++;
                         if (finest.get(Mc.key(cx, cz)) > stride) {
                            needed++;
@@ -834,7 +838,7 @@ public final class RemoteLodClient {
          Config.VoxyDither dither = dithers[Math.clamp(tile.dither(), 0, dithers.length - 1)];
          writer.farFromSamples(samples, tile.tx(), tile.tz(), tile.stride(), dither, tile.stepSides(), (x, z) -> {
             int d = Math.max(Math.abs(x - test[1]), Math.abs(z - test[2]));
-            if (d <= test[3] || d > test[4] || d <= test[5]) {
+            if (d <= test[3] || d > test[4] || LodWire.real(x - test[1], z - test[2], test[5])) {
                return false;
             }
 

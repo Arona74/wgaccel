@@ -475,7 +475,7 @@ public final class RemoteLods {
             // In the ring, and one the game has not at this detail yet (its bits).
             VoxyWriter.ChunkTest test = (x, z) -> {
                int d = Math.max(Math.abs(x - job.cx), Math.abs(z - job.cz));
-               return d > job.inner && d <= job.radius && d > job.skip && LodWire.wanted(job.wanted, unit, job.tx, job.tz, x, z);
+               return d > job.inner && d <= job.radius && !LodWire.real(x - job.cx, z - job.cz, job.skip) && LodWire.wanted(job.wanted, unit, job.tx, job.tz, x, z);
             };
             try {
                if (job.stride > 16) {

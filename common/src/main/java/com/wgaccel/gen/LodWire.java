@@ -18,7 +18,7 @@ import java.util.zip.InflaterInputStream;
  * Every message starts with its kind (a byte).
  *
  * <p>Client to server: HELLO (version); TILE (id, stride, tile x, z, ring centre x, z, inner radius: chunks at or within
- * it are left out, skip radius: chunks within it around the centre too, the ones the player has for real; then the
+ * it are left out, skip: the player's view distance, the chunks the server sends for real ({@link #real}) left out too; then the
  * chunks wanted: a count of longs and their bits, bit (cx - tx * unit) * unit + (cz - tz * unit) for each chunk the game
  * has not at that detail yet, {@link #wanted}).
  *
@@ -56,6 +56,19 @@ public final class LodWire {
 
    /** One section as sent: its position, non-air count and 4,096 ids (Voxy's layout, the sender's block and biome ids). */
    public record Section(int x, int y, int z, int nonAir, long[] ids) {
+   }
+
+   /**
+    * Whether the chunk (dx, dz) from the player's chunk is one the server sends for real at this view distance: vanilla's
+    * ChunkTrackingView.isWithinDistance with the outer border (a circle, not a square: the square's corners never come
+    * as real chunks and need LODs). View distance 10: 453 chunks, as the game loads.
+    */
+   public static boolean real(int dx, int dz, int viewDistance) {
+      long i = Math.max(0, Math.abs(dx) - 1);
+      long j = Math.max(0, Math.abs(dz) - 1);
+      long far = Math.max(0, Math.max(i, j) - 1);
+      long near = Math.min(i, j);
+      return far * far + near * near < (long)viewDistance * viewDistance;
    }
 
    /** Chunk (cx, cz) of tile (tx, tz) wanted by the TILE's bits (unit: the tile's chunks per side). */

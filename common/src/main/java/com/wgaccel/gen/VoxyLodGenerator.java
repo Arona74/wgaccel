@@ -17,7 +17,7 @@ import net.minecraft.util.Mth;
  * Chunks the server has loaded are left out (handed to Voxy's own ingest instead); chunks generated before but not
  * loaded are written over. The automatic generator is {@link VoxyAuto}.
  *
- * <p>Also Voxy's spawn re-ingest ({@link #onPlayerLoggedIn}).
+ * <p>Voxy's spawn/teleport re-ingest of the client's chunks: {@code client.VoxyClientIngest}.
  */
 public final class VoxyLodGenerator {
    private static final AtomicReference<VoxyLodGenerator> RUNNING = new AtomicReference<>();
@@ -117,7 +117,7 @@ public final class VoxyLodGenerator {
    /**
     * The chunks the server has loaded in the square, handed to Voxy's own ingest again (on the server thread). Voxy
     * ingests a chunk when the client shows it, and gives up when its light is not there yet: on a world's first load the
-    * spawn area's chunks come before their light, so Voxy misses them until they leave the view (or /voxy import).
+    * spawn area's chunks come before their light, so Voxy misses them until they leave the view (or /voxy import; see client.VoxyClientIngest).
     *
     * @return {taken, not taken}
     */
@@ -143,42 +143,6 @@ public final class VoxyLodGenerator {
       }
 
       return counts;
-   }
-
-   /**
-    * When a player joins with Voxy installed: the loaded chunks around them handed to Voxy again 10 s and 30 s later (the
-    * spawn area Voxy misses on a world's first load, see {@link #ingestLoaded}).
-    */
-   public static void onPlayerLoggedIn(net.minecraft.server.level.ServerPlayer player) {
-      if (!com.wgaccel.platform.Platform.get().isModLoaded("voxy") || VoxyAccess.get() == null) {
-         return;
-      }
-
-      Thread thread = new Thread(() -> {
-         for (long delay : new long[]{10_000L, 20_000L}) {
-            try {
-               Thread.sleep(delay);
-            } catch (InterruptedException interrupted) {
-               return;
-            }
-
-            net.minecraft.server.MinecraftServer server = ((ServerLevel)player.level()).getServer();
-            if (!server.isRunning() || player.hasDisconnected()) {
-               return;
-            }
-
-            server.execute(() -> {
-               ServerLevel level = (ServerLevel)player.level();
-               int radius = server.getPlayerList().getViewDistance() + 1;
-               int[] counts = ingestLoaded(level, Mth.floor(player.getX()) >> 4, Mth.floor(player.getZ()) >> 4, radius);
-               WorldgenAccelerator.LOG.info(com.wgaccel.LevelLogger.ALWAYS,
-                  "WGA Voxy: {} loaded chunks around {} handed to Voxy's ingest again ({} not taken: no light yet, or Voxy's ingest off)",
-                  counts[0], player.getName().getString(), counts[1]);
-            });
-         }
-      }, "WGA Voxy ingest");
-      thread.setDaemon(true);
-      thread.start();
    }
 
    /** Whether a {@code /wgaccel lod voxy} run is going (its progress is the one shown then). */
