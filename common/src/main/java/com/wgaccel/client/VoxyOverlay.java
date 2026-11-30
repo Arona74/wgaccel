@@ -98,31 +98,48 @@ public final class VoxyOverlay {
             return;
          }
 
-         VoxyProgress progress = shown();
-         if (progress == null) {
-            // On a server our generator does not run: the LODs come from the server's Voxy Server Side, if it has it.
-            VssStatus.View vss = vssShown();
-            if (vss != null) {
-               List<Row> rows = vssRows(vss);
-               int width = vssWidth(font, rows);
-               int height = PAD + vssHeight(rows) + PAD - 2;
-               int x = left ? MARGIN : screenWidth - width - MARGIN;
-               int y = top ? MARGIN : screenHeight - height - MARGIN - 40;
-               drawVss(canvas, font, vss, rows, x, y, width, height);
-            }
-
-            return;
+         // The panel's own GUI scale (config voxyOverlayScale): its sizes below are in its pixels, the screen's size too.
+         int guiScale = canvas.guiScale();
+         int wanted = Config.VOXY_OVERLAY_SCALE.get();
+         int panelScale = Math.min(guiScale, wanted <= 0 ? (guiScale + 1) / 2 : wanted);
+         float scale = (float)panelScale / guiScale;
+         screenWidth = (int)(screenWidth / scale);
+         screenHeight = (int)(screenHeight / scale);
+         canvas.pushScale(scale);
+         try {
+            panel(canvas, font, screenWidth, screenHeight, Math.round(40 / scale), left, top);
+         } finally {
+            canvas.popScale();
          }
-
-         int rings = progress.rings().size();
-         int height = PAD + LINE + 2 + sceneRow() + LINE + 2 + rings * (LINE + BAR + 4) + LINE + PAD - 2 + (progress.extra().isEmpty() ? 0 : LINE);
-         int width = width(font, progress);
-         int x = left ? MARGIN : screenWidth - width - MARGIN;
-         int y = top ? MARGIN : screenHeight - height - MARGIN - 40;
-         draw(canvas, font, progress, x, y, width, height);
       } catch (RuntimeException failure) {
          // Never break the HUD.
       }
+   }
+
+   /** The panel in its own scale's pixels (hotbar: the room kept under a bottom corner's panel). */
+   private static void panel(Canvas canvas, Font font, int screenWidth, int screenHeight, int hotbar, boolean left, boolean top) {
+      VoxyProgress progress = shown();
+      if (progress == null) {
+         // On a server our generator does not run: the LODs come from the server's Voxy Server Side, if it has it.
+         VssStatus.View vss = vssShown();
+         if (vss != null) {
+            List<Row> rows = vssRows(vss);
+            int width = vssWidth(font, rows);
+            int height = PAD + vssHeight(rows) + PAD - 2;
+            int x = left ? MARGIN : screenWidth - width - MARGIN;
+            int y = top ? MARGIN : screenHeight - height - MARGIN - hotbar;
+            drawVss(canvas, font, vss, rows, x, y, width, height);
+         }
+
+         return;
+      }
+
+      int rings = progress.rings().size();
+      int height = PAD + LINE + 2 + sceneRow() + LINE + 2 + rings * (LINE + BAR + 4) + LINE + PAD - 2 + (progress.extra().isEmpty() ? 0 : LINE);
+      int width = width(font, progress);
+      int x = left ? MARGIN : screenWidth - width - MARGIN;
+      int y = top ? MARGIN : screenHeight - height - MARGIN - hotbar;
+      draw(canvas, font, progress, x, y, width, height);
    }
 
    private static String rate(VoxyProgress progress) {

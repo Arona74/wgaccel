@@ -41,6 +41,21 @@ public final class Canvas {
       this.graphics.drawCenteredString(font, text, x, y, color);
    }
 
+   /** The game's GUI scale: screen pixels per GUI pixel. */
+   public int guiScale() {
+      return Math.max(1, (int)Math.round(net.minecraft.client.Minecraft.getInstance().getWindow().getGuiScale()));
+   }
+
+   /** What is drawn until {@link #popScale} is scaled by this (from the GUI's origin). */
+   public void pushScale(float scale) {
+      this.graphics.pose().pushPose();
+      this.graphics.pose().scale(scale, scale, 1.0F);
+   }
+
+   public void popScale() {
+      this.graphics.pose().popPose();
+   }
+
    /** Draws only inside this rectangle until {@link #endScissor}. */
    public void scissor(int x0, int y0, int x1, int y1) {
       this.graphics.enableScissor(x0, y0, x1, y1);

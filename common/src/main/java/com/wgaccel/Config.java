@@ -77,6 +77,7 @@ public final class Config {
    public static final Setting<VoxyOverlayCorner> VOXY_OVERLAY_CORNER;
    public static final Setting<Boolean> VOXY_OVERLAY_HIDE_WHEN_DONE;
    public static final Setting<Boolean> VOXY_OVERLAY_ANIMATION;
+   public static final Setting<Integer> VOXY_OVERLAY_SCALE;
    public static final Setting<Integer> DH_FAST_FROM;
    public static final Setting<Boolean> FAST_SURFACE_READS;
    public static final Setting<Boolean> FAST_SURFACE_SEQUENCES;
@@ -1070,6 +1071,11 @@ public final class Config {
             "screen. In the panel it runs at the generator's speed (normal: 300 chunks/s at full detail, 1,500 at stride 32, 3,000",
             "at 64) and stands still while it waits. Off by default.")
          .define("voxyOverlayAnimation", false));
+      VOXY_OVERLAY_SCALE = Setting.custom(builder
+         .comment("The panel's size, as a GUI scale: each of its pixels drawn as this many screen pixels (its text stays sharp). 0: half",
+            "the game's GUI scale, rounded up (4 -> 2, 3 -> 2, 6 -> 3). Never bigger than the game's GUI scale, so setting it to",
+            "the game's GUI scale (or above) gives the old size.")
+         .defineInRange("voxyOverlayScale", 0, 0, 8));
       builder.pop();
       SPEC = builder.build();
       SPEC.onLoad(Setting::invalidate);
