@@ -28,8 +28,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * game's way. Each lookup is still a few field reads, billions of times (8% of all CPU samples in a Conquest profile,
  * 28 Oct 2026), so the region decides once whether it keeps chunks (a features region), compares every 256th lookup by
  * its own counter, and hands the last chunk that can no longer change out of two fields before the table.
+ *
+ * <p>Priority 900: Mixin lets another mod inject into a method this one merged (the getHeight overwrite) only when that
+ * mod's priority is higher. Exotic Worlds 1.5.5 wraps the chunk's getHeight call in it (priority 1000); at an equal
+ * priority its mixin failed on every chunk and world creation hung (30 Nov 2026).
  */
-@Mixin(WorldGenRegion.class)
+@Mixin(value = WorldGenRegion.class, priority = 900)
 public abstract class WorldGenRegionChunksMixin implements RegionExtras {
    @Shadow
    @Final
