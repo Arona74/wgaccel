@@ -73,6 +73,7 @@ public final class Config {
    public static final Setting<Integer> VOXY_SERVER_PLAYER_KBPS;
    public static final Setting<Integer> VOXY_SERVER_TOTAL_KBPS;
    public static final Setting<Integer> VOXY_PAUSE_ABOVE_MSPT;
+   public static final Setting<VoxyCpu> VOXY_CPU;
    public static final Setting<VoxyProgressDisplay> VOXY_PROGRESS;
    public static final Setting<VoxyOverlayCorner> VOXY_OVERLAY_CORNER;
    public static final Setting<Boolean> VOXY_OVERLAY_HIDE_WHEN_DONE;
@@ -200,6 +201,16 @@ public final class Config {
       OFF,
       FAR,
       ALL
+   }
+
+   /**
+    * The LOD columns on the CPU (LodCpu): AUTO when the GPU noise fill or the GPU surface will not come (no GPU, Intel
+    * graphics, compile failed), ALWAYS, or OFF (the GPU's, else bare heights from getBaseHeight).
+    */
+   public enum VoxyCpu {
+      AUTO,
+      ALWAYS,
+      OFF
    }
 
    /** Which of the Voxy LOD generator's rings get an added feature (trees...): none, the full-detail ones, all. */
@@ -887,8 +898,8 @@ public final class Config {
       builder.comment("Voxy LOD generator (with Voxy installed): Voxy's distant terrain made from the GPU columns instead of generated",
          "chunks, in rings around the players, nearest first: ground, surface blocks, water, snow and ice, plus the trees,",
          "structures, terrain features and plants turned on in [voxy.features]; the chunks players really generate replace it in",
-         "Voxy. Chunks already generated (in the world's region files) are never written over. Overworld only; needs the GPU",
-         "noise fill. /wgaccel lod voxy runs it once by hand.").push("voxy");
+         "Voxy. Chunks already generated (in the world's region files) are never written over. Overworld only; without the GPU",
+         "noise fill or surface, on the CPU (voxyCpu). /wgaccel lod voxy runs it once by hand.").push("voxy");
       VOXY_GENERATOR = Setting.custom(builder
          .comment("The automatic Voxy LOD generator on or off (only does anything with Voxy installed). On by default since 0.70.3;",
             "a config written by an older version keeps its value.")
@@ -921,6 +932,13 @@ public final class Config {
          .comment("The generator waits while the server's average tick takes longer than this (milliseconds; 50 is a full tick), so",
             "the game stays smooth while other work runs. 0: never waits.")
          .defineInRange("voxyPauseAboveMspt", 40, 0, 1000));
+      VOXY_CPU = Setting.custom(builder
+         .comment("The LOD columns made on the CPU: the game's own biomes, noise fill and surface rules on a stand-in of each chunk",
+            "(the real ground and surface blocks, FreeTerraForged's rivers included), several times slower than the GPU.",
+            "AUTO: when the GPU noise fill or the GPU surface will not come (no GPU, Intel graphics, where the GPU surface is",
+            "off, a compile that failed); ALWAYS; OFF: the GPU's columns only (without the GPU surface: bare ground; without",
+            "the GPU fill: bare heights for the commands, nothing for the automatic generator). Applies to LODs made from now on.")
+         .defineEnum("voxyCpu", VoxyCpu.AUTO));
       builder.comment("How the LODs look (tests against moire far away; off by default).").push("visuals");
       VOXY_HEIGHT_DITHER = Setting.custom(builder
          .comment("Against moire far away (smooth slopes make perfectly regular 1-block steps, thin lines that shimmer as the view turns):",

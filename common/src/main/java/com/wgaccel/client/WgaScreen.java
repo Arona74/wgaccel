@@ -285,7 +285,7 @@ public final class WgaScreen extends CanvasScreen {
 
    /** The tab's settings (its Defaults button resets them). */
    private static final List<Setting<?>> LOD_SETTINGS = List.of(Config.VOXY_GENERATOR, Config.VOXY_RINGS, Config.VOXY_PERFORMANCE, Config.VOXY_THREADS,
-      Config.VOXY_PAUSE_ABOVE_MSPT, Config.VOXY_HEIGHT_DITHER, Config.VOXY_STEP_SIDES, Config.VOXY_TREES, Config.VOXY_LITHOS, Config.VOXY_LITHOS_STRATA, Config.VOXY_LITHOS_LAYERED_STONE, Config.VOXY_LITHOS_CLIFF_STONE, Config.VOXY_LITHOS_GROUND_COVER, Config.VOXY_LITHOS_VEGETATION_FILL, Config.VOXY_ARBOREA_FORESTS, Config.VOXY_PLANTS, Config.VOXY_ARONA_LAYERS, Config.VOXY_STRUCTURES, Config.VOXY_TERRAIN_FEATURES, Config.VOXY_TERRAIN_COST_LIMIT, Config.VOXY_WITH_VWG, Config.VOXY_VWG_TASKS, Config.VOXY_VWG_AFTER_RADIUS, Config.VOXY_REAL_CHUNKS, Config.VOXY_REAL_CHUNKS_RADIUS, Config.VOXY_PROGRESS, Config.VOXY_OVERLAY_CORNER,
+      Config.VOXY_PAUSE_ABOVE_MSPT, Config.VOXY_CPU, Config.VOXY_HEIGHT_DITHER, Config.VOXY_STEP_SIDES, Config.VOXY_TREES, Config.VOXY_LITHOS, Config.VOXY_LITHOS_STRATA, Config.VOXY_LITHOS_LAYERED_STONE, Config.VOXY_LITHOS_CLIFF_STONE, Config.VOXY_LITHOS_GROUND_COVER, Config.VOXY_LITHOS_VEGETATION_FILL, Config.VOXY_ARBOREA_FORESTS, Config.VOXY_PLANTS, Config.VOXY_ARONA_LAYERS, Config.VOXY_STRUCTURES, Config.VOXY_TERRAIN_FEATURES, Config.VOXY_TERRAIN_COST_LIMIT, Config.VOXY_WITH_VWG, Config.VOXY_VWG_TASKS, Config.VOXY_VWG_AFTER_RADIUS, Config.VOXY_REAL_CHUNKS, Config.VOXY_REAL_CHUNKS_RADIUS, Config.VOXY_PROGRESS, Config.VOXY_OVERLAY_CORNER,
       Config.VOXY_OVERLAY_HIDE_WHEN_DONE, Config.VOXY_OVERLAY_ANIMATION, Config.VOXY_OVERLAY_SCALE);
 
    private int lods(List<Placed> widgets) {
@@ -311,6 +311,9 @@ public final class WgaScreen extends CanvasScreen {
       y += this.setting(widgets, Config.VOXY_THREADS, "Threads", "How many threads it works on. 0: from the performance setting.", y);
       y += this.setting(widgets, Config.VOXY_PAUSE_ABOVE_MSPT, "Pause above (ms a tick)",
          "It waits while the server's average tick takes longer than this, so the game stays smooth. 0: never waits.", y);
+      y += this.setting(widgets, Config.VOXY_CPU, "CPU mode",
+         "The LODs made on the CPU by the game's own steps (real ground and surface blocks), several times slower than the GPU. AUTO: when the"
+            + " GPU cannot make them (no GPU; Intel graphics, whose GPU surface is off); ALWAYS; OFF: the GPU only (bare ground without its surface).", y);
       y += this.setting(widgets, Config.VOXY_WITH_VWG, "With Voxy World Gen V2",
          "AFTER: our LODs first, then Voxy World Gen V2 runs and replaces them with real chunks. AVOID: its circle is left to it. IGNORE: no link.", y);
       y += this.setting(widgets, Config.VOXY_VWG_TASKS, "Voxy World Gen V2 tasks", "AFTER: its chunks at once once it runs. 0: its own setting.", y);

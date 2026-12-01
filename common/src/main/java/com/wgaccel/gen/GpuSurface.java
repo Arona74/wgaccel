@@ -109,6 +109,8 @@ public final class GpuSurface {
 
    private static volatile Program program;
    private static volatile boolean failed;
+   /** Whether the program is being made (its compile thread runs): the LODs' CPU mode waits for it then. */
+   private static volatile boolean compiling;
    private static final ThreadLocal<Current> CURRENT = ThreadLocal.withInitial(Current::new);
    private static Field noiseBiomeSource;
    private static Field biomeZoomSeed;
@@ -156,6 +158,11 @@ public final class GpuSurface {
       return program;
    }
 
+   /** Whether the program is still being made (so {@link #programForLods} may give one later). */
+   static boolean compilingForLods() {
+      return compiling;
+   }
+
    private static final LongAdder AHEAD_DIFFERENT = new LongAdder();
    private static final LongAdder SAME_SKIPPED = new LongAdder();
 
@@ -168,6 +175,7 @@ public final class GpuSurface {
 
       program = null;
       failed = false;
+      compiling = false;
       writeCheckOff = false;
       columns = null;
       if (Config.GPU_SURFACE.get() == Config.GpuFilterMode.OFF || Config.GPU_MODE.get() == Config.GpuMode.OFF || !com.wgaccel.gpu.Lwjgl.PRESENT) {
@@ -197,9 +205,12 @@ public final class GpuSurface {
          } catch (Throwable failure) {
             task.failed(failure.toString());
             com.wgaccel.WgaChat.warnOff("WGA GPU surface off: {}", com.wgaccel.gpu.GpuSelfTest.describe(failure));
+         } finally {
+            compiling = false;
          }
       }, "WGA GPU surface compile");
       thread.setDaemon(true);
+      compiling = true;
       thread.start();
    }
 

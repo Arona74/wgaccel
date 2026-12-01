@@ -171,6 +171,8 @@ public final class GpuNoiseFill {
    }
 
    private static volatile Program program;
+   /** Whether the overworld's program is being made (its compile thread runs): the LODs' CPU mode waits for it then. */
+   private static volatile boolean compiling;
    /** C2.5: the other dimensions' programs (the Nether's, the End's...), by their RandomState; no look-ahead there. */
    private static final Map<RandomState, Program> OTHERS = java.util.Collections.synchronizedMap(new IdentityHashMap<>());
    private static volatile boolean failed;
@@ -255,6 +257,7 @@ public final class GpuNoiseFill {
 
       failed = false;
       broken = false;
+      compiling = false;
       if (Config.GPU_NOISE_FILL.get() == Config.GpuFilterMode.OFF || Config.GPU_MODE.get() == Config.GpuMode.OFF || !com.wgaccel.gpu.Lwjgl.PRESENT) {
          return;
       }
@@ -290,9 +293,12 @@ public final class GpuNoiseFill {
          } catch (Throwable failure) {
             task.failed(failure.toString());
             com.wgaccel.WgaChat.warnOff("WGA GPU noise fill off: {}", com.wgaccel.gpu.GpuSelfTest.describe(failure));
+         } finally {
+            compiling = false;
          }
       }, "WGA GPU noise fill compile");
       thread.setDaemon(true);
+      compiling = true;
       thread.start();
    }
 
@@ -1376,6 +1382,16 @@ public final class GpuNoiseFill {
       public static StandIns create(int size) {
          Program p = program;
          return p == null || broken ? null : new StandIns(p, size);
+      }
+
+      /** Whether {@link #create} gives stand-ins now (the overworld's program is made and not broken). */
+      public static boolean ready() {
+         return program != null && !broken;
+      }
+
+      /** Whether the overworld's program is still being made (so {@link #create} may give stand-ins later). */
+      public static boolean coming() {
+         return compiling;
       }
 
       /** Why {@link #create} gives null: "off" when the program is broken or the fill is off, else "not ready". */

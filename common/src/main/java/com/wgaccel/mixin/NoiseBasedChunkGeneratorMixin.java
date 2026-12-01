@@ -54,6 +54,11 @@ public abstract class NoiseBasedChunkGeneratorMixin {
       // FTF's own trim, kept apart: a chunk reaching its top is FTF's cut, not fill-to-ground's (FillToGround.check).
       int ftfCells = com.wgaccel.ftf.FtfCellsGround.wrapCells(random, chunk, selfGen.getSeaLevel(), full);
       int cells = Math.min(Math.min(cellCountY, ((NoiseChunkAccessor)noise).wgaccel$cellCountY()), ftfCells);
+      if (com.wgaccel.gen.LodCpu.marked(chunk)) {
+         // A LOD stand-in made on the CPU (gen.LodCpu): the game's fill, no GPU, no checks or statistics.
+         return original.call(blender, structures, random, chunk, minCellY, cells);
+      }
+
       // Blocks before the fill: Distant Horizons filling again a chunk it read from the save, trees and all.
       boolean prefilled = chunk.getHighestFilledSectionIndex() >= 0;
       // GPU step G2.5: the chunk from the GPU (ON), or worked out on the GPU and compared with the CPU's fill (CHECK).
@@ -99,6 +104,12 @@ public abstract class NoiseBasedChunkGeneratorMixin {
 
    @WrapMethod(method = "doCreateBiomes")
    private void wgaccel$doCreateBiomes(Blender blender, RandomState random, StructureManager structures, ChunkAccess chunk, Operation<Void> original) {
+      if (com.wgaccel.gen.LodCpu.marked(chunk)) {
+         // A LOD stand-in made on the CPU (gen.LodCpu): the game's biomes, no GPU, no look-ahead for it.
+         original.call(blender, random, structures, chunk);
+         return;
+      }
+
       long start = System.nanoTime();
       com.wgaccel.gpu.BiomeCheck.maybeStart(random);
       com.wgaccel.gen.BiomeTap.begin(chunk, random);

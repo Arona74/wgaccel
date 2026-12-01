@@ -31,6 +31,12 @@ public abstract class SurfaceSystemProbeMixin {
       require = 0)
    private void wgaccel$buildSurface(RandomState random, BiomeManager biomes, Registry<Biome> registry, boolean legacy, WorldGenerationContext context,
          ChunkAccess chunk, NoiseChunk noise, SurfaceRules.RuleSource rules, Operation<Void> original) {
+      if (com.wgaccel.gen.LodCpu.marked(chunk)) {
+         // A LOD stand-in made on the CPU (gen.LodCpu): the game's surface, no GPU, no checks.
+         original.call(random, biomes, registry, legacy, context, chunk, noise, rules);
+         return;
+      }
+
       SurfaceProbe.begin(rules);
       SurfaceCheck.maybeStart(random, context, registry, this, rules);
       if (SurfaceCheck.isOverworld(random)) {

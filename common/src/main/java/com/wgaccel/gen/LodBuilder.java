@@ -48,6 +48,10 @@ public final class LodBuilder {
    private final long waitUntil = System.nanoTime() + WAIT_NANOS;
    private final ThreadLocal<Worker> workers = new ThreadLocal<>();
    final LongAdder cpuColumns = new LongAdder();
+   /** Chunks made on the CPU ({@link LodCpu}) and the time they took. */
+   final LongAdder cpuChunks = new LongAdder();
+   final LongAdder cpuNanos = new LongAdder();
+   private final java.util.concurrent.atomic.AtomicBoolean cpuSaid = new java.util.concurrent.atomic.AtomicBoolean();
    final LongAdder fillInputNanos = new LongAdder();
    final LongAdder fillNanos = new LongAdder();
    final LongAdder surfaceInputNanos = new LongAdder();
@@ -104,9 +108,11 @@ public final class LodBuilder {
       void column(ChunkPos pos, int i, int j, Column column);
    }
 
-   /** One thread's GPU stand-ins and lists. */
+   /** One thread's GPU stand-ins and lists; without stand-ins, the CPU's ({@link LodCpu}). */
    public static final class Worker {
+      /** Null for a CPU worker. */
       final GpuNoiseFill.StandIns standIns;
+      final ServerLevel level;
       final boolean[] groundTest = new boolean[16];
       final boolean[] surfaceTest = new boolean[16];
       /** The chunks of the next launch; the caller adds them. */
@@ -136,8 +142,15 @@ public final class LodBuilder {
       final int[] heldAt = new int[256];
       int heldCount;
 
+      /** A CPU worker: its chunks made by {@link LodCpu}. */
+      Worker(ServerLevel level) {
+         this.standIns = null;
+         this.level = level;
+      }
+
       Worker(GpuNoiseFill.StandIns standIns) {
          this.standIns = standIns;
+         this.level = standIns.level();
          BlockState[] table = standIns.table();
          for (int i = 0; i < table.length; i++) {
             this.groundTest[i] = Heightmap.Types.OCEAN_FLOOR_WG.isOpaque().test(table[i]);
@@ -146,15 +159,20 @@ public final class LodBuilder {
       }
    }
 
-   /** This thread's worker; null while the GPU fill is not ready (waiting for it until a minute after the start). */
+   /**
+    * This thread's worker: the GPU's stand-ins, or a CPU worker ({@link LodCpu}: voxyCpu ALWAYS, or AUTO once the GPU
+    * fill will not come or has not come a minute after the start; it gives way to the GPU's when that comes later).
+    * Null (voxyCpu OFF) while the GPU fill is not there.
+    */
    public Worker worker(BooleanSupplier closed) {
       Worker worker = this.workers.get();
-      if (worker != null && worker.standIns.level() == this.level) {
+      boolean always = Config.VOXY_CPU.get() == Config.VoxyCpu.ALWAYS;
+      if (worker != null && worker.level == this.level && (worker.standIns == null ? always || !GpuNoiseFill.StandIns.ready() : !always)) {
          return worker;
       }
 
       while (true) {
-         GpuNoiseFill.StandIns standIns = GpuNoiseFill.StandIns.create(BATCH);
+         GpuNoiseFill.StandIns standIns = always ? null : GpuNoiseFill.StandIns.create(BATCH);
          if (standIns != null && standIns.level() == this.level) {
             worker = new Worker(standIns);
             this.workers.set(worker);
@@ -165,7 +183,19 @@ public final class LodBuilder {
             throw new java.util.concurrent.CancellationException("the world is closing");
          }
 
-         if (System.nanoTime() > this.waitUntil) {
+         boolean late = System.nanoTime() > this.waitUntil;
+         if (LodCpu.forFill() || late && LodCpu.allowed()) {
+            if (this.cpuSaid.compareAndSet(false, true)) {
+               WorldgenAccelerator.LOG.info("WGA {}: LOD columns made on the CPU (voxyCpu {}; {}): the game's own ground and surface, slower than the GPU",
+                  this.name, Config.VOXY_CPU.get(), always ? "chosen" : GpuNoiseFill.StandIns.unavailable());
+            }
+
+            worker = new Worker(this.level);
+            this.workers.set(worker);
+            return worker;
+         }
+
+         if (late) {
             return null;
          }
 
@@ -187,6 +217,17 @@ public final class LodBuilder {
     * @param features the feature step's ground (scree, snow, ice) too
     */
    public void launch(Worker worker, int fillStride, int fastStride, boolean features, Sink sink) {
+      if (worker.standIns == null || LodCpu.forSurface()) {
+         // CPU mode: a CPU worker, or the GPU surface will not come (Intel graphics...) and the GPU's columns would be bare.
+         if (worker.standIns != null && this.cpuSaid.compareAndSet(false, true)) {
+            WorldgenAccelerator.LOG.info("WGA {}: LOD columns made on the CPU (voxyCpu {}; the GPU surface is off): the game's own ground and surface, slower than the GPU",
+               this.name, Config.VOXY_CPU.get());
+         }
+
+         this.cpuLaunch(worker, fillStride, features, sink);
+         return;
+      }
+
       long start = System.nanoTime();
       worker.done.clear();
       worker.jobs.clear();
@@ -264,18 +305,8 @@ public final class LodBuilder {
                   decor.scree(cell, c.x, c.z, c.ground, c.biome, layers, surfaceProgram.defaultBlock());
                }
 
-               // The top layer's snow and ice (vanilla's freeze_top_layer; FreeTerraForged's snow decorator takes the
-               // snow off steep cold ground).
-               if (dry && features) {
-                  c.snow = c.ground + 1 < this.minY + this.height
-                     && Mc.coldEnoughToSnow(c.biome.value(), new net.minecraft.core.BlockPos(c.x, c.ground + 1, c.z), seaLevel) && holdsSnow(layers[0])
-                     && (cell == null || !decor.snowEroded(cell, c.x, c.z, c.ground, c.biome));
-                  if (c.snow && cell != null) {
-                     // (FreeTerraForged's columns only: its class is not touched without it.)
-                     com.wgaccel.ftf.FtfLodDecor.SNOW_LAYERS.increment();
-                  }
-               } else if (features && c.surface != LodColumns.NONE && c.top.is(Blocks.WATER)) {
-                  c.ice = Mc.coldEnoughToSnow(c.biome.value(), new net.minecraft.core.BlockPos(c.x, c.surface, c.z), seaLevel);
+               if (features) {
+                  this.snowAndIce(c, layers, decor, cell, seaLevel);
                }
 
                c.layers = layers;
@@ -311,6 +342,101 @@ public final class LodBuilder {
 
       worker.batch.clear();
       worker.launchChunks.clear();
+   }
+
+   /**
+    * The top layer's snow and ice on a surfaced column (c.ground, c.surface, c.top, c.biome set; layers its ground):
+    * vanilla's freeze_top_layer; FreeTerraForged's snow decorator (decor and cell, or null) takes the snow off steep cold
+    * ground.
+    */
+   private void snowAndIce(Column c, BlockState[] layers, com.wgaccel.ftf.FtfLodDecor decor, Object cell, int seaLevel) {
+      boolean dry = c.ground != LodColumns.NONE && c.surface == c.ground;
+      if (dry) {
+         c.snow = c.ground + 1 < this.minY + this.height
+            && Mc.coldEnoughToSnow(c.biome.value(), new net.minecraft.core.BlockPos(c.x, c.ground + 1, c.z), seaLevel) && holdsSnow(layers[0])
+            && (cell == null || !decor.snowEroded(cell, c.x, c.z, c.ground, c.biome));
+         if (c.snow && cell != null) {
+            // (FreeTerraForged's columns only: its class is not touched without it.)
+            com.wgaccel.ftf.FtfLodDecor.SNOW_LAYERS.increment();
+         }
+      } else if (c.surface != LodColumns.NONE && c.top.is(Blocks.WATER)) {
+         c.ice = Mc.coldEnoughToSnow(c.biome.value(), new net.minecraft.core.BlockPos(c.x, c.surface, c.z), seaLevel);
+      }
+   }
+
+   /** CPU mode ({@link LodCpu}): the worker's batch made on the CPU chunk by chunk, its columns given to the sink; cleared. */
+   private void cpuLaunch(Worker worker, int fillStride, boolean features, Sink sink) {
+      long start = System.nanoTime();
+      int n = 16 / fillStride;
+      Column c = worker.column;
+      try {
+         for (ChunkPos pos : worker.batch) {
+            sink.chunk(pos, n, fillStride);
+            this.cpuSurfaced(worker, pos, n, fillStride, features, c, sink);
+         }
+      } finally {
+         worker.batch.clear();
+         this.cpuNanos.add(System.nanoTime() - start);
+      }
+   }
+
+   /**
+    * Chunk pos made on the CPU ({@link LodCpu#make}) and its columns read from it: its ground and surface blocks (layers
+    * down from the ground, as the GPU's), with FreeTerraForged's scree and the snow and ice when features; the bare
+    * heights ({@link #cpuChunk}) when it could not be made. No Lifeforged here (it runs on the GPU's launches).
+    */
+   private void cpuSurfaced(Worker worker, ChunkPos pos, int n, int fillStride, boolean features, Column c, Sink sink) {
+      net.minecraft.world.level.chunk.ProtoChunk chunk = LodCpu.make(this.level, pos);
+      if (chunk == null) {
+         this.cpuChunk(pos, n, fillStride, c, sink);
+         return;
+      }
+
+      this.cpuChunks.increment();
+      ChunkGenerator generator = this.level.getChunkSource().getGenerator();
+      BlockState block = ((NoiseBasedChunkGenerator)generator).generatorSettings().value().defaultBlock();
+      int seaLevel = generator.getSeaLevel();
+      com.wgaccel.ftf.FtfLodDecor decor = features ? this.decor() : null;
+      Object[] cells = decor == null ? null : decor.cells(chunk);
+      net.minecraft.core.BlockPos.MutableBlockPos at = new net.minecraft.core.BlockPos.MutableBlockPos();
+      BlockState[] layers = worker.layers;
+      for (int i = 0; i < n; i++) {
+         for (int j = 0; j < n; j++) {
+            int lx = i * fillStride;
+            int lz = j * fillStride;
+            c.x = pos.getMinBlockX() + lx;
+            c.z = pos.getMinBlockZ() + lz;
+            // The heightmaps' tops (the fill made them, the surface's writes kept them): the highest block that is not
+            // air or fluid, and the highest that is not air.
+            int ground = chunk.getHeight(Heightmap.Types.OCEAN_FLOOR_WG, lx, lz);
+            int surface = chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, lx, lz);
+            c.ground = ground < this.minY ? LodColumns.NONE : ground;
+            c.surface = surface < this.minY ? LodColumns.NONE : surface;
+            c.snow = false;
+            c.ice = false;
+            c.rough = false;
+            for (int k = 0; k < GROUND_DEPTH; k++) {
+               BlockState state = c.ground == LodColumns.NONE ? block : chunk.getBlockState(at.set(c.x, c.ground - k, c.z));
+               layers[k] = state.isAir() || !state.getFluidState().isEmpty() ? block : state;
+            }
+
+            c.top = c.surface == LodColumns.NONE ? null : chunk.getBlockState(at.set(c.x, c.surface, c.z));
+            c.biome = chunk.getNoiseBiome(QuartPos.fromBlock(c.x), QuartPos.fromBlock(c.surface == LodColumns.NONE ? this.minY : c.surface), QuartPos.fromBlock(c.z));
+            Object cell = cells == null ? null : cells[lz * 16 + lx];
+            if (cell != null && c.ground != LodColumns.NONE && c.surface == c.ground) {
+               decor.scree(cell, c.x, c.z, c.ground, c.biome, layers, block);
+            }
+
+            if (features) {
+               this.snowAndIce(c, layers, decor, cell, seaLevel);
+            }
+
+            c.layers = layers;
+            c.groundTop = layers[0];
+            c.below = block;
+            sink.column(pos, i, j, c);
+         }
+      }
    }
 
    /** Column c of the chunk (its index i * n + j) copied to the worker's held columns. */

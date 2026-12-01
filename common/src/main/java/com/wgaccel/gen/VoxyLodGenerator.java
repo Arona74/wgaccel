@@ -265,10 +265,10 @@ public final class VoxyLodGenerator {
       LodBuilder b = w.builder();
       long done = Math.max(1, w.chunks.sum());
       return String.format(Locale.ROOT,
-         "WGA Voxy LOD generator %s: %,d of %,d chunks (%,d loaded left out) in %.1f s = %,.0f chunks/s; %,d sections; per chunk on its thread: columns %.2f ms (fill inputs %.2f, fill GPU %.2f, surface inputs %.2f, surface GPU %.2f), ids %.2f ms, Voxy insert %.2f ms; %,d columns from the CPU",
+         "WGA Voxy LOD generator %s: %,d of %,d chunks (%,d loaded left out) in %.1f s = %,.0f chunks/s; %,d sections; per chunk on its thread: columns %.2f ms (fill inputs %.2f, fill GPU %.2f, surface inputs %.2f, surface GPU %.2f), ids %.2f ms, Voxy insert %.2f ms; %,d columns from the CPU's bare heights; %,d chunks made on the CPU (CPU mode, %.2f ms each on its thread)",
          what, w.chunks.sum(), this.totalChunks, this.skipped.sum(), seconds, w.chunks.sum() / Math.max(seconds, 1.0e-3), w.sections.sum(),
          w.columnNanos.sum() / 1.0e6 / done, b.fillInputNanos.sum() / 1.0e6 / done, b.fillNanos.sum() / 1.0e6 / done,
          b.surfaceInputNanos.sum() / 1.0e6 / done, b.surfaceGpuNanos.sum() / 1.0e6 / done, w.writeNanos.sum() / 1.0e6 / done,
-         w.insertNanos.sum() / 1.0e6 / done, b.cpuColumns.sum());
+         w.insertNanos.sum() / 1.0e6 / done, b.cpuColumns.sum(), b.cpuChunks.sum(), b.cpuNanos.sum() / 1.0e6 / Math.max(1, b.cpuChunks.sum()));
    }
 }
