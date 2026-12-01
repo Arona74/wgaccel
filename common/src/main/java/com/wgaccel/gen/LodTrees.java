@@ -160,8 +160,13 @@ final class LodTrees {
 
    /** One placed tree feature of a biome: its placement and the trees it picks (probabilities; the rest: no tree). */
    private record Source(int index, List<PlacementModifier> placement, List<PlacementModifier> filters, float[] chances, Kind[] kinds,
-         PlacementContext context, Pick[] picks) {
+         PlacementContext context, Pick[] picks, PlacedFeature placed, int global) {
    }
+
+   /** The kinds by the configuration the game places them from: SeedBound's walk hands those ({@link #exact}). */
+   private final Map<FeatureConfiguration, Kind> kindsByConfig = java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<>());
+   /** Said once per level: its trees are at the game's own spots (SeedBound). */
+   private volatile boolean exactSaid;
 
    /**
     * FreeTerraForged's weighted pick (ChanceFeature) at the top of a source: each entry's chance worked out at the spot by
@@ -538,6 +543,10 @@ final class LodTrees {
    private void trees(Holder<Biome> biome, int cx, int cz, List<Tree> out) {
       Source[] sources = this.sources.computeIfAbsent(biome, this::sources);
       for (Source source : sources) {
+         if (this.exact(source, cx, cz, out)) {
+            continue;
+         }
+
          long h = mix(this.seed ^ mix(cx * 0x9E3779B97F4A7C15L + cz * 0xC2B2AE3D27D4EB4FL + source.index));
          RandomSource random = new LegacyRandomSource(h);
          List<BlockPos> spots = this.spots(source.placement, source.context, random, cx, cz);
@@ -610,6 +619,38 @@ final class LodTrees {
             }
          }
       }
+   }
+
+   /**
+    * The source's trees in chunk (cx, cz) at the game's own spots, with the game's own random for each (its height and
+    * crown as TreeFeature draws them), when the level decorates with SeedBound's split randomness ({@link SeedBoundBridge});
+    * false to use our own spots. The spot's checks (biome, ground, water, room) stay the caller's, as for ours.
+    */
+   private boolean exact(Source source, int cx, int cz, List<Tree> out) {
+      if (this.ftf || source.placed == null || !SeedBoundBridge.split(this.level)) {
+         return false;
+      }
+
+      List<Tree> found = new ArrayList<>();
+      boolean walked = SeedBoundBridge.decoration(this.level, source.placed, source.global, GenerationStep.Decoration.VEGETAL_DECORATION.ordinal(),
+         cx, cz, source.context, (feature, pos, random) -> {
+            Kind kind = this.kindsByConfig.get(feature.config());
+            if (kind != null) {
+               this.tree(kind, pos.getX(), pos.getZ(), random, found);
+            }
+         });
+      if (!walked) {
+         return false;
+      }
+
+      out.addAll(found);
+      if (!this.exactSaid) {
+         this.exactSaid = true;
+         WorldgenAccelerator.LOG.info("WGA Voxy LOD trees: {} decorates with SeedBound's split randomness: its trees at the game's own spots",
+            com.wgaccel.platform.Mc.id(this.level.dimension()));
+      }
+
+      return true;
    }
 
    /** The thread's placement context on a stand-in level for Lifeforged's terrain filters ({@link #allowed}). */
@@ -953,7 +994,9 @@ final class LodTrees {
             }
 
             PlacementContext context = new PlacementContext(this.level, this.level.getChunkSource().getGenerator(), Optional.of(placed.value()));
-            found.add(new Source(index, List.copyOf(placement), List.copyOf(filters), chance, kinds.toArray(new Kind[0]), context, this.picks(placed.value())));
+            int vegetal = GenerationStep.Decoration.VEGETAL_DECORATION.ordinal();
+            found.add(new Source(index, List.copyOf(placement), List.copyOf(filters), chance, kinds.toArray(new Kind[0]), context, this.picks(placed.value()),
+               placed.value(), FeatureIndex.index(global, vegetal, placed.value(), index - 1)));
          }
 
          this.runs.put(biome, runs.toArray(NO_RUNS));
@@ -1103,9 +1146,11 @@ final class LodTrees {
                (net.minecraft.world.level.levelgen.feature.stateproviders.BlockStateProvider)parts[1], random, BlockPos.ZERO);
             boolean red = feature == net.minecraft.world.level.levelgen.feature.Feature.HUGE_RED_MUSHROOM;
             chances.add(new float[]{weight});
-            kinds.add(new Kind(red ? 1 : 2, this.ids.applyAsInt(stem), this.ids.applyAsInt(cap), (Integer)parts[2],
+            Kind kind = new Kind(red ? 1 : 2, this.ids.applyAsInt(stem), this.ids.applyAsInt(cap), (Integer)parts[2],
                (red ? "huge red mushroom " : "huge brown mushroom ")
-                  + net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(cap.getBlock()).getPath()));
+                  + net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(cap.getBlock()).getPath());
+            kinds.add(kind);
+            this.kindsByConfig.put(config, kind);
          } catch (RuntimeException needsLevel) {
             // Left out.
          }
@@ -1127,6 +1172,7 @@ final class LodTrees {
          chances.add(new float[]{weight});
          kind.footprint = this.footprint(kind);
          kinds.add(kind);
+         this.kindsByConfig.put(config, kind);
       } else if (config instanceof RandomFeatureConfiguration random) {
          float left = weight;
          for (WeightedPlacedFeature entry : random.features) {

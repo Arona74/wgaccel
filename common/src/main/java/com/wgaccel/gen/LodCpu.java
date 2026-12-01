@@ -78,6 +78,16 @@ public final class LodCpu {
       ProtoChunk chunk = Mc.emptyChunk(pos, level, level.registryAccess());
       MARKED.add(chunk);
       try {
+         // Its noise chunk made first, as the GPU's stand-ins make theirs (GpuNoiseFill.standIn): no structures (an empty
+         // Beardifier), no blending; the steps below take it (getOrCreateNoiseChunk). Left to them, createNoiseChunk would
+         // read the structure references from the live level's chunk at pos: the server would load or generate real
+         // chunks for every LOD chunk, from this thread.
+         com.wgaccel.ftf.FtfRegionsAhead.ensureAround(random, Mc.x(pos), Mc.z(pos));
+         net.minecraft.world.level.levelgen.NoiseGeneratorSettings noiseSettings = noise.generatorSettings().value();
+         java.util.function.Supplier<net.minecraft.world.level.levelgen.Aquifer.FluidPicker> fluids = fluidPicker(noise);
+         chunk.getOrCreateNoiseChunk(c -> net.minecraft.world.level.levelgen.NoiseChunk.forChunk(c, random, Mc.noStructures(), noiseSettings, fluids.get(),
+            Blender.empty()));
+
          // On this thread (the generator's voxyPerformance threads and priority) for vanilla's generator and FreeTerraForged's
          // (whose overrides only check its plan; its own steps are mixins into doCreateBiomes and doFill); another mod's
          // generator through its public steps, which may do more (on the worldgen executor then).
@@ -115,18 +125,38 @@ public final class LodCpu {
          noise.buildSurface(chunk, new WorldGenerationContext(generator, level), random, structures, biomes, Mc.registry(level.registryAccess(), Registries.BIOME),
             Blender.empty());
          return chunk;
-      } catch (RuntimeException failure) {
-         if (com.wgaccel.util.Interrupts.only(failure)) {
+      } catch (RuntimeException | ReflectiveOperationException | LinkageError failure) {
+         if (failure instanceof RuntimeException runtime && com.wgaccel.util.Interrupts.only(runtime)) {
             throw new java.util.concurrent.CancellationException("interrupted");
          }
 
-         if (FAILURES.incrementAndGet() <= 4) {
-            WorldgenAccelerator.LOG.warn("WGA LOD CPU mode: chunk {} could not be made (bare heights there)", pos, failure);
+         // The cause in the line itself (a log excerpt often leaves out the trace), the trace the first times.
+         int count = FAILURES.incrementAndGet();
+         if (count <= 4) {
+            WorldgenAccelerator.LOG.warn("WGA LOD CPU mode: chunk {} could not be made (bare heights there): {}", pos, failure.toString(), failure);
+         } else if (Integer.bitCount(count) == 1) {
+            WorldgenAccelerator.LOG.warn("WGA LOD CPU mode: {} chunks could not be made so far (bare heights there); last {}: {}", count, pos, failure.toString());
          }
 
          return null;
       } finally {
          MARKED.remove(chunk);
       }
+   }
+
+   private static volatile NoiseBasedChunkGenerator pickerOf;
+   private static volatile java.util.function.Supplier<net.minecraft.world.level.levelgen.Aquifer.FluidPicker> picker;
+
+   /** The generator's global fluid picker (its aquifer's lava and water levels), as the GPU's stand-ins take it; kept per generator. */
+   private static java.util.function.Supplier<net.minecraft.world.level.levelgen.Aquifer.FluidPicker> fluidPicker(NoiseBasedChunkGenerator generator)
+         throws ReflectiveOperationException {
+      java.util.function.Supplier<net.minecraft.world.level.levelgen.Aquifer.FluidPicker> made = picker;
+      if (made == null || pickerOf != generator) {
+         made = GpuNoiseFill.fluidPicker(generator);
+         picker = made;
+         pickerOf = generator;
+      }
+
+      return made;
    }
 }
