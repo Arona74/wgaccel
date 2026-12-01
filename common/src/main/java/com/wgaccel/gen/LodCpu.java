@@ -101,6 +101,11 @@ public final class LodCpu {
             generator.createBiomes(random, Blender.empty(), structures, chunk).join();
          }
 
+         // Each step's status as the chunk system sets it after the step: ProtoChunk.getNoiseBiome throws ("Asking for
+         // biomes before we have biomes") before BIOMES, and the surface asks it (ModernFix's ChunkBiomeLookup through the
+         // biome manager below; LodBuilder's columns after).
+         chunk.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.BIOMES);
+
          // As fillFromNoise works out the cells (without its section locks: nobody else holds this chunk).
          NoiseSettings settings = noise.generatorSettings().value().noiseSettings().clampToHeightAccessor(chunk.getHeightAccessorForGeneration());
          int cellHeight = settings.getCellHeight();
@@ -113,6 +118,8 @@ public final class LodCpu {
                generator.fillFromNoise(Blender.empty(), random, structures, chunk).join();
             }
          }
+
+         chunk.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.NOISE);
 
          // The surface as buildSurface(WorldGenRegion...) runs it, the region's biomes from the chunk itself and the biome
          // source around it (a region's neighbours have the same ones).
