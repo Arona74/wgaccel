@@ -135,7 +135,16 @@ final class LodTrees {
    }
 
    /** A tree to draw: trunk at (x, z) world, height blocks of trunk, the crown radius and height; seed: its growth's random. */
-   record Tree(int x, int z, Kind kind, int height, int radius, int crown, long seed) {
+   record Tree(int x, int z, Kind kind, int height, int radius, int crown, long seed, boolean exact) {
+      Tree(int x, int z, Kind kind, int height, int radius, int crown, long seed) {
+         this(x, z, kind, height, radius, crown, seed, false);
+      }
+
+      /** The random its blocks grow from: the game's own for an exact template tree (SeedBound: its mirror, rotation and template). */
+      RandomSource growth() {
+         return this.exact ? new net.minecraft.world.level.levelgen.XoroshiroRandomSource(this.seed) : new LegacyRandomSource(this.seed);
+      }
+
    }
 
    private record Key(long chunk, Holder<Biome> biome) {
@@ -625,17 +634,27 @@ final class LodTrees {
     * The source's trees in chunk (cx, cz) at the game's own spots, with the game's own random for each (its height and
     * crown as TreeFeature draws them), when the level decorates with SeedBound's split randomness ({@link SeedBoundBridge});
     * false to use our own spots. The spot's checks (biome, ground, water, room) stay the caller's, as for ours.
+    * FreeTerraForged's trees too (SeedBound walks its Poisson spots and weighted pick): a template tree grows from the
+    * game's own random (its mirror, rotation and template, {@link Tree#growth}); Lifeforged's terrain filters still apply.
     */
    private boolean exact(Source source, int cx, int cz, List<Tree> out) {
-      if (this.ftf || source.placed == null || !SeedBoundBridge.split(this.level)) {
+      if (source.placed == null || !SeedBoundBridge.split(this.level) || this.ftf && !SeedBoundBridge.freeTerraForged()) {
          return false;
       }
 
       List<Tree> found = new ArrayList<>();
+      long h = mix(this.seed ^ mix(cx * 0x9E3779B97F4A7C15L + cz * 0xC2B2AE3D27D4EB4FL + source.index));
       boolean walked = SeedBoundBridge.decoration(this.level, source.placed, source.global, GenerationStep.Decoration.VEGETAL_DECORATION.ordinal(),
-         cx, cz, source.context, (feature, pos, random) -> {
+         cx, cz, source.context, (feature, pos, random, key) -> {
             Kind kind = this.kindsByConfig.get(feature.config());
-            if (kind != null) {
+            if (kind == null || !this.allowed(source.filters, pos.getX(), pos.getZ(), h) || !this.allowed(kind.innerFilters, pos.getX(), pos.getZ(), h)) {
+               return;
+            }
+
+            if (kind.templates != null) {
+               // Nothing drawn before the template's own picks: it grows from the leaf's random as the game pastes it.
+               found.add(new Tree(pos.getX(), pos.getZ(), kind, 5, Math.min(kind.capRadius, REACH - 1), 3, key, true));
+            } else {
                this.tree(kind, pos.getX(), pos.getZ(), random, found);
             }
          });
@@ -1099,6 +1118,7 @@ final class LodTrees {
                kind.footprint = reach;
                chances.add(new float[]{weight});
                kinds.add(kind);
+               this.kindsByConfig.put(config, kind);
             }
          } catch (RuntimeException | LinkageError failure) {
             WorldgenAccelerator.LOG.warn("WGA Voxy LOD trees: FreeTerraForged's tree templates could not be read", failure);
@@ -1115,6 +1135,7 @@ final class LodTrees {
          kind.footprint = 1;
          chances.add(new float[]{weight});
          kinds.add(kind);
+         this.kindsByConfig.put(config, kind);
          return;
       }
 

@@ -1186,7 +1186,7 @@ public final class VoxyWriter {
                      int bx0 = x;
                      int by0 = base;
                      int bz0 = z;
-                     this.trees.grow(kind, x, base, z, height, radius, crown, new net.minecraft.world.level.levelgen.LegacyRandomSource(tree.seed()),
+                     this.trees.grow(kind, x, base, z, height, radius, crown, tree.growth(),
                         (bx, by, bz, id, solid) -> {
                            if (count[0] + 5 > list[0].length) {
                               list[0] = Arrays.copyOf(list[0], list[0].length * 2);

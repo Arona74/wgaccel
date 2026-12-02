@@ -43,7 +43,8 @@ public abstract class PlacedFeatureMixin {
 
    @WrapMethod(method = "placeWithContext")
    private boolean wgaccel$placeContext(PlacementContext context, RandomSource random, BlockPos pos, Operation<Boolean> original) {
-      if (!Config.FAST_PLACEMENT_STREAMS.get()) {
+      // SeedBound's split levels: its placement is the game's (normally its wrapper is outside this one and never gets here).
+      if (!Config.FAST_PLACEMENT_STREAMS.get() || com.wgaccel.gen.SeedBoundBridge.placesSplit(context.getLevel())) {
          return original.call(context, random, pos);
       }
 
