@@ -157,6 +157,37 @@ public final class LifeforgedLod {
       }
    }
 
+   private static volatile Method activeSettings;
+   private static volatile Method mountainSnowOn;
+
+   /**
+    * Whether the world has Lifeforged's mountain_snow on (WorldLock.activeSettings().mountainSnow(), package-private: by
+    * reflection). Without it its natural snow layers keep snow off bare rock and gravel but in hollows, which the LODs
+    * redo once their terrain features have laid their rock (VoxyWriter).
+    */
+   public static boolean mountainSnow() {
+      if (!snowAvailable()) {
+         return false;
+      }
+
+      try {
+         if (mountainSnowOn == null) {
+            Class<?> lock = Class.forName("stilllife.ftfbridge.WorldLock", false, LifeforgedLod.class.getClassLoader());
+            Method settings = lock.getDeclaredMethod("activeSettings");
+            settings.setAccessible(true);
+            Method on = settings.getReturnType().getDeclaredMethod("mountainSnow");
+            on.setAccessible(true);
+            activeSettings = settings;
+            mountainSnowOn = on;
+         }
+
+         return (Boolean)mountainSnowOn.invoke(activeSettings.invoke(null));
+      } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+         // Taken as on: no rock rule redone.
+         return true;
+      }
+   }
+
    /** The chunk this thread is making with Lifeforged, or null. */
    static Chunk current() {
       return broken ? null : CURRENT.get();

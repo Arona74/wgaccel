@@ -240,8 +240,8 @@ public final class FtfLodDecor {
          if (looked == 200_000L || looked % 1_000_000L == 0L) {
             WorldgenAccelerator.LOG.info("WGA LOD columns: snow on {} dry columns the FTF scree looked at: {} snow tops (Still Life's caps), {} of them"
                + " kept by the Still Life FTF bridge; {} cold columns FTF's snow erosion looked at, {} eroded; {} columns with snow, {} of them deeper"
-               + " than a layer (FTF's smoothing, voxySnowDepth); {} plants covered by it", looked, SNOW_TOPS.sum(), SNOW_KEPT.sum(), COLD.sum(), COLD_ERODED.sum(),
-               SNOW_LAYERS.sum(), SNOW_DEEP.sum(), SNOW_COVERED.sum());
+               + " than a layer (voxySnowDepth); {} plants covered by it; {} cleared off the terrain features' rock (Lifeforged)", looked, SNOW_TOPS.sum(),
+               SNOW_KEPT.sum(), COLD.sum(), COLD_ERODED.sum(), SNOW_LAYERS.sum(), SNOW_DEEP.sum(), SNOW_COVERED.sum(), SNOW_ROCK_CLEARED.sum());
          }
 
          boolean snowTop = blocks[0].is(Blocks.SNOW_BLOCK) || blocks[0].is(Blocks.POWDER_SNOW);
@@ -488,10 +488,26 @@ public final class FtfLodDecor {
       return this.snowErodeConfig;
    }
 
+   /** The cell's slope (FreeTerraForged's gradient, worked out when the cell has none), as Lifeforged reads it. */
+   public float slope(Object column, int x, int z) {
+      Cell cell = (Cell)column;
+      try {
+         if (cell.gradient == 0.0F) {
+            this.steepness(cell, x, z);
+         }
+      } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+         return Float.NaN;
+      }
+
+      return cell.gradient;
+   }
+
    /** DecorateSnowFeature.MIN_COVER_LEVEL: the snow depth from which cover_plants replaces a plant. */
    public static final int COVER_DEPTH = 2;
    /** Plants the LODs' deep snow replaced (cover_plants), for the log. */
    public static final LongAdder SNOW_COVERED = new LongAdder();
+   /** Snow the LODs took off their terrain features' rock (Lifeforged's rock rule, VoxyWriter), for the log. */
+   public static final LongAdder SNOW_ROCK_CLEARED = new LongAdder();
 
    /** WorldLookup.computeSteepness (1.0.0013 and later; the build compiles against 1.0.0010's, without it). */
    private void steepness(Cell cell, int x, int z) throws ReflectiveOperationException {

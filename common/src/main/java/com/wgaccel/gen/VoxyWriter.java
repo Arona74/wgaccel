@@ -654,6 +654,7 @@ public final class VoxyWriter {
                   out.fluid[col] = wet ? from.fluid[0] : 0;
                   out.ice[col] = wet && from.ice[0];
                   out.snow[col] = wet ? 0 : from.snow[0];
+                  out.slope[col] = from.slope[0];
                   out.biome[col] = from.biome[0];
                   out.biomes[col] = from.biomes[0];
                   out.soil[col] = from.soil[0];
@@ -691,6 +692,8 @@ public final class VoxyWriter {
       final boolean[] soil = new boolean[256];
       /** Snow depth: 0 none, 1-7 layers, 8 a snow block. */
       final byte[] snow = new byte[256];
+      /** Lifeforged's rock rule's slope ({@link LodBuilder.Column#slope}), NaN where it does not apply. */
+      final float[] slope = new float[256];
       final boolean[] ice = new boolean[256];
       /** layers[col * GROUND_DEPTH + k]: the block k under the ground. */
       final int[] layers = new int[256 * LodBuilder.GROUND_DEPTH];
@@ -937,6 +940,7 @@ public final class VoxyWriter {
                chunk.biomes[col] = c.biome;
                chunk.soil[col] = soil;
                chunk.snow[col] = (byte)c.snow;
+               chunk.slope[col] = c.slope;
                chunk.ice[col] = c.ice;
                chunk.below[col] = below;
                for (int k = 0; k < LodBuilder.GROUND_DEPTH; k++) {
@@ -978,9 +982,12 @@ public final class VoxyWriter {
       this.plant(work, chunk);
       if (work.bare) {
          lay(work, chunk, work.overlays.get(Mc.key(cx, cz)));
-      } else if (work.treeTop != Integer.MIN_VALUE) {
-         this.coverPlants(work, chunk);
-         this.snowOnTrees(work, chunk);
+      } else {
+         this.rockSnow(work, chunk);
+         if (work.treeTop != Integer.MIN_VALUE) {
+            this.coverPlants(work, chunk);
+            this.snowOnTrees(work, chunk);
+         }
       }
 
       this.treeNanos.add(System.nanoTime() - trees);
@@ -1519,6 +1526,84 @@ public final class VoxyWriter {
             com.wgaccel.ftf.FtfLodDecor.SNOW_COVERED.increment();
          }
       }
+   }
+
+   /** NaturalSnow's blur weights (B = 2). */
+   private static final float[] ROCK_WEIGHTS = new float[25];
+
+   static {
+      for (int dz = -2; dz <= 2; dz++) {
+         for (int dx = -2; dx <= 2; dx++) {
+            ROCK_WEIGHTS[(dz + 2) * 5 + dx + 2] = (float)Math.exp(-(dx * dx + dz * dz) / 2.5);
+         }
+      }
+   }
+
+   /** Bare rock and gravel, as Lifeforged's NaturalSnow.ROCK has them. */
+   private static final net.minecraft.world.level.block.Block[] ROCK = {Blocks.GRAVEL, Blocks.STONE, Blocks.ANDESITE, Blocks.DIORITE,
+      Blocks.GRANITE, Blocks.TUFF, Blocks.CALCITE, Blocks.DEEPSLATE, Blocks.BLACKSTONE, Blocks.BASALT, Blocks.SMOOTH_BASALT, Blocks.COBBLESTONE,
+      Blocks.MOSSY_COBBLESTONE, Blocks.SANDSTONE, Blocks.RED_SANDSTONE, Blocks.TERRACOTTA};
+   private volatile java.util.Set<Integer> rockIds;
+
+   /**
+    * Lifeforged's natural snow layers' rock rule (without its mountain snow) redone over the LOD terrain features' rock:
+    * in the game Still Life's steep-slope and cliff rock comes before the snow, which then stays on bare rock and gravel
+    * only on gentle ground in a hollow (2 layers at least there); in the LODs the features run after it.
+    */
+   private void rockSnow(Work work, ChunkColumns chunk) {
+      java.util.Set<Integer> rock = null;
+      int x0 = Mc.x(chunk.pos) * 16;
+      int z0 = Mc.z(chunk.pos) * 16;
+      for (int col = 0; col < 256; col++) {
+         float slope = chunk.slope[col];
+         if (chunk.snow[col] == 0 || Float.isNaN(slope) || chunk.surface[col] != chunk.ground[col]) {
+            continue;
+         }
+
+         if (rock == null) {
+            rock = this.rockIds();
+         }
+
+         if (!rock.contains(chunk.layers[col * LodBuilder.GROUND_DEPTH])) {
+            continue;
+         }
+
+         int top = chunk.ground[col];
+         int x = x0 + (col & 15);
+         int z = z0 + (col >> 4);
+         float plain = 0.0F;
+         float weights = 0.0F;
+         for (int dz = -2; dz <= 2; dz++) {
+            for (int dx = -2; dx <= 2; dx++) {
+               float w = ROCK_WEIGHTS[(dz + 2) * 5 + dx + 2];
+               plain += Math.min(top + 3, groundAt(work, chunk, x0, z0, x + dx, z + dz)) * w;
+               weights += w;
+            }
+         }
+
+         if (slope > 0.35F || plain / weights - top < 0.35F) {
+            chunk.snow[col] = 0;
+            com.wgaccel.ftf.FtfLodDecor.SNOW_ROCK_CLEARED.increment();
+         } else if (chunk.snow[col] < 2) {
+            chunk.snow[col] = 2;
+         }
+      }
+   }
+
+   private java.util.Set<Integer> rockIds() {
+      java.util.Set<Integer> ids = this.rockIds;
+      if (ids == null) {
+         ids = new java.util.HashSet<>();
+         for (net.minecraft.world.level.block.Block block : ROCK) {
+            for (BlockState state : block.getStateDefinition().getPossibleStates()) {
+               ids.add(this.target.block(state));
+            }
+         }
+
+         this.rockIds = ids;
+      }
+
+      return ids;
    }
 
    /** The ids of the plants FreeTerraForged's cover_plants replaces (empty when off or without it); looked up once. */

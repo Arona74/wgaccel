@@ -95,6 +95,11 @@ public final class LodBuilder {
        * block of ice at the water's top.
        */
       public int snow;
+      /**
+       * Where Lifeforged's natural snow layers ran without its mountain snow: the column's slope (FreeTerraForged's
+       * gradient), for its rock rule redone over the LOD terrain features' rock (VoxyWriter); NaN elsewhere.
+       */
+      public float slope = Float.NaN;
       public boolean ice;
       public Holder<Biome> biome;
       /** From the CPU's heights only (the chunk's GPU stand-in could not be made): bare ground of the default block. */
@@ -296,6 +301,7 @@ public final class LodBuilder {
                c.ground = columns.ground()[column];
                c.surface = columns.surface()[column];
                c.snow = 0;
+            c.slope = Float.NaN;
                c.ice = false;
                c.rough = false;
                if (out == null) {
@@ -450,6 +456,7 @@ public final class LodBuilder {
             c.ground = ground < this.minY ? LodColumns.NONE : ground;
             c.surface = surface < this.minY ? LodColumns.NONE : surface;
             c.snow = 0;
+            c.slope = Float.NaN;
             c.ice = false;
             c.rough = false;
             for (int k = 0; k < GROUND_DEPTH; k++) {
@@ -505,9 +512,16 @@ public final class LodBuilder {
          return;
       }
 
+      boolean rockRule = !com.wgaccel.ftf.LifeforgedLod.mountainSnow();
       for (int h = 0; h < worker.heldCount; h++) {
          Column held = worker.held[h];
          if (held.surface == held.ground) {
+            if (rockRule) {
+               int i = worker.heldAt[h] / n;
+               int j = worker.heldAt[h] % n;
+               held.slope = decor.slope(cells[(j * fillStride) * 16 + i * fillStride], held.x, held.z);
+            }
+
             // Its layers (or none: cleared off cliffs, rock, a snowfield's edge; or added: ledges, mountain layers).
             boolean before = held.snow > 0;
             held.snow = lifeforged.snow(held.x, held.z, held.ground);
@@ -538,6 +552,7 @@ public final class LodBuilder {
       System.arraycopy(c.layers, 0, held.layers, 0, GROUND_DEPTH);
       held.below = c.below;
       held.snow = c.snow;
+      held.slope = c.slope;
       held.ice = c.ice;
       held.biome = c.biome;
       held.rough = c.rough;
@@ -628,6 +643,7 @@ public final class LodBuilder {
             c.below = block;
             c.layers = null;
             c.snow = 0;
+            c.slope = Float.NaN;
             c.ice = false;
             c.rough = true;
             c.biome = this.biomeAt(c.x, c.surface, c.z);
