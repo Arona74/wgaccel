@@ -104,6 +104,9 @@ public final class VoxyWriter {
     * The game's side of the server's LODs ({@link com.wgaccel.client.RemoteLodClient}): only {@link #farFromSamples}, no
     * level (no builder, no features).
     */
+   /** {@link #coverable}: null until looked up. */
+   private volatile java.util.Set<Integer> coverable;
+
    public VoxyWriter(LodTarget target, int minY, int height) {
       this.level = null;
       this.target = target;
@@ -138,7 +141,8 @@ public final class VoxyWriter {
       public final int[] below = new int[COUNT];
       public final int[] highest = new int[COUNT];
       public final boolean[] soil = new boolean[COUNT];
-      public final boolean[] snow = new boolean[COUNT];
+      /** Snow depth: 0 none, 1-7 layers, 8 a snow block. */
+      public final byte[] snow = new byte[COUNT];
       public final boolean[] ice = new boolean[COUNT];
       public final boolean[] rough = new boolean[COUNT];
       public final int[] layers = new int[COUNT * LodBuilder.GROUND_DEPTH];
@@ -160,7 +164,8 @@ public final class VoxyWriter {
       public int treeTop = Integer.MIN_VALUE;
       public int highest;
       /**
-       * Columns changed (z << 4 | x), each FIELDS values: ground, surface, fluid, biome, below, snow 1 | ice 2, layers; and
+       * Columns changed (z << 4 | x), each FIELDS values: ground, surface, fluid, biome, below, snow 1 | ice 2 | snow depth
+       * << 2, layers; and
        * which of them changed (masks: bit f for field f, bit 6 + k for layer k): only those are sent and laid on.
        */
       public int[] columns = new int[0];
@@ -443,6 +448,7 @@ public final class VoxyWriter {
 
       long start = System.nanoTime();
       work.count = 0;
+      work.farLaunch = false;
       if (worker != null) {
          // Every chunk: exact (FreeTerraForged's region filters; its fast cells were no faster at 1-16 blocks apart).
          this.builder.launch(worker, stride, 0, true, work);
@@ -566,6 +572,7 @@ public final class VoxyWriter {
       Work work = this.work();
       work.stride = 16;
       work.farStep = step;
+      work.farLaunch = true;
       int sample0X = tx * CELLS;
       int sample0Z = tz * CELLS;
       List<ChunkPos> batch = worker != null ? worker.batch : new ArrayList<>(LodBuilder.BATCH);
@@ -646,7 +653,7 @@ public final class VoxyWriter {
                   out.surface[col] = wet ? from.surface[0] : ground;
                   out.fluid[col] = wet ? from.fluid[0] : 0;
                   out.ice[col] = wet && from.ice[0];
-                  out.snow[col] = !wet && from.snow[0];
+                  out.snow[col] = wet ? 0 : from.snow[0];
                   out.biome[col] = from.biome[0];
                   out.biomes[col] = from.biomes[0];
                   out.soil[col] = from.soil[0];
@@ -655,7 +662,7 @@ public final class VoxyWriter {
                   out.belowState[col] = from.belowState[0];
                   out.fluidState[col] = wet ? from.fluidState[0] : null;
                   System.arraycopy(from.layers, 0, out.layers, col * LodBuilder.GROUND_DEPTH, LodBuilder.GROUND_DEPTH);
-                  out.highest = Math.max(out.highest, out.snow[col] ? out.surface[col] + 1 : out.surface[col]);
+                  out.highest = Math.max(out.highest, out.snow[col] > 0 ? out.surface[col] + 1 : out.surface[col]);
                }
             }
 
@@ -682,7 +689,8 @@ public final class VoxyWriter {
       final Holder<Biome>[] biomes = new Holder[256];
       /** The ground's top block is soil a tree grows on (dirt, grass, podzol...). */
       final boolean[] soil = new boolean[256];
-      final boolean[] snow = new boolean[256];
+      /** Snow depth: 0 none, 1-7 layers, 8 a snow block. */
+      final byte[] snow = new byte[256];
       final boolean[] ice = new boolean[256];
       /** layers[col * GROUND_DEPTH + k]: the block k under the ground. */
       final int[] layers = new int[256 * LodBuilder.GROUND_DEPTH];
@@ -767,6 +775,8 @@ public final class VoxyWriter {
       final int[] standing = new int[3 * 2048];
       int standingCount;
       final int snowId;
+      /** The snow blocks by depth (1-8; {@link LodBuilder#snow(int)}). */
+      final int[] snowIds = new int[9];
       final int iceId;
       Object section;
       int count;
@@ -776,6 +786,8 @@ public final class VoxyWriter {
       boolean lastRing;
       /** Far tiles: the chunks between two sample columns (the ring's stride / 16). */
       int farStep = 1;
+      /** The builder's launch is a far tile's samples (voxySnowDepth's NEAR leaves them at one layer). */
+      boolean farLaunch;
       /** {@link #farFromSamples}: the terrain only (no features, no level), with the sender's overlays laid on. */
       boolean bare;
       final Map<Long, Overlay> overlays = new HashMap<>();
@@ -795,6 +807,9 @@ public final class VoxyWriter {
          }
 
          this.snowId = VoxyWriter.this.target.block(LodBuilder.snow());
+         for (int depth = 1; depth <= 8; depth++) {
+            this.snowIds[depth] = VoxyWriter.this.target.block(LodBuilder.snow(depth));
+         }
          this.iceId = VoxyWriter.this.target.block(Blocks.ICE.defaultBlockState());
       }
 
@@ -879,6 +894,16 @@ public final class VoxyWriter {
       }
 
       @Override
+      public boolean deepSnow() {
+         return Config.VOXY_SNOW_DEPTH.get().on(this.farLaunch, this.lastRing);
+      }
+
+      @Override
+      public boolean snowPasses() {
+         return snowPassesOn(this.farLaunch, this.lastRing);
+      }
+
+      @Override
       public void chunk(ChunkPos pos, int n, int fillStride) {
          ChunkColumns chunk = this.intoMargin ? this.margin[this.marginCount++] : this.columns[this.count++];
          chunk.pos = pos;
@@ -911,7 +936,7 @@ public final class VoxyWriter {
                chunk.biome[col] = biome;
                chunk.biomes[col] = c.biome;
                chunk.soil[col] = soil;
-               chunk.snow[col] = c.snow;
+               chunk.snow[col] = (byte)c.snow;
                chunk.ice[col] = c.ice;
                chunk.below[col] = below;
                for (int k = 0; k < LodBuilder.GROUND_DEPTH; k++) {
@@ -934,7 +959,7 @@ public final class VoxyWriter {
          }
 
          chunk.lowest = Math.min(chunk.lowest, ground);
-         chunk.highest = Math.max(chunk.highest, c.snow ? surface + 1 : surface);
+         chunk.highest = Math.max(chunk.highest, c.snow > 0 ? surface + 1 : surface);
          chunk.rough |= c.rough;
       }
    }
@@ -954,6 +979,7 @@ public final class VoxyWriter {
       if (work.bare) {
          lay(work, chunk, work.overlays.get(Mc.key(cx, cz)));
       } else if (work.treeTop != Integer.MIN_VALUE) {
+         this.coverPlants(work, chunk);
          this.snowOnTrees(work, chunk);
       }
 
@@ -1466,13 +1492,73 @@ public final class VoxyWriter {
       }
    }
 
-   /** Snow on the highest leaves of each column whose ground is snowy (the game's freeze step puts it on the top block). */
+   /**
+    * FreeTerraForged's cover_plants: a small plant on dry ground whose snow is 2 layers deep or more is replaced by the
+    * snow (fill then draws the snow there); under one layer it stays, as the game leaves it.
+    */
+   private void coverPlants(Work work, ChunkColumns chunk) {
+      java.util.Set<Integer> coverable = null;
+      for (int col = 0; col < 256; col++) {
+         if (chunk.snow[col] < com.wgaccel.ftf.FtfLodDecor.COVER_DEPTH || chunk.surface[col] != chunk.ground[col]) {
+            continue;
+         }
+
+         int y = chunk.surface[col] + 1;
+         int[] section = work.trees.get(y >> 4);
+         int i = (y & 15) << 8 | col;
+         if (section == null || section[i] == 0) {
+            continue;
+         }
+
+         if (coverable == null) {
+            coverable = this.coverable();
+         }
+
+         if (coverable.contains(section[i])) {
+            section[i] = 0;
+            com.wgaccel.ftf.FtfLodDecor.SNOW_COVERED.increment();
+         }
+      }
+   }
+
+   /** The ids of the plants FreeTerraForged's cover_plants replaces (empty when off or without it); looked up once. */
+   private java.util.Set<Integer> coverable() {
+      java.util.Set<Integer> ids = this.coverable;
+      if (ids == null) {
+         ids = new java.util.HashSet<>();
+         com.wgaccel.ftf.FtfLodDecor decor = this.builder == null ? null : this.builder.decor();
+         if (decor != null) {
+            for (BlockState state : decor.coverablePlants()) {
+               ids.add(this.target.block(state));
+            }
+         }
+
+         this.coverable = ids;
+      }
+
+      return ids;
+   }
+
+   /** Lifeforged's snow passes on a tile's launch (voxySnowDepth: its near rings; the far ones at ALL). */
+   static boolean snowPassesOn(boolean far, boolean lastRing) {
+      Config.VoxyFeature mode = Config.VOXY_SNOW_DEPTH.get();
+      return mode.on(far, lastRing) && (!far || mode == Config.VoxyFeature.ALL);
+   }
+
+   /**
+    * Snow on the highest leaves of each column whose ground is snowy (the game's freeze step puts it on the top block).
+    * Where Lifeforged's snow passes ran, as its natural snow layers leave it: only over a snowfield (the ground under the
+    * tree snow ground or 2 layers deep and more; Lifeforged's own test, its model around the tree, is its own).
+    */
    private void snowOnTrees(Work work, ChunkColumns chunk) {
       int x0 = Mc.x(chunk.pos) * 16;
       int z0 = Mc.z(chunk.pos) * 16;
+      boolean snowfield = snowPassesOn(chunk == work.out, work.lastRing) && this.builder != null && this.builder.decor() != null
+         && com.wgaccel.ftf.LifeforgedLod.naturalSnowLayers();
       for (int col = 0; col < 256; col++) {
          int top = work.leafTop[col];
-         if (top != Integer.MIN_VALUE && chunk.snow[col]) {
+         if (top != Integer.MIN_VALUE && chunk.snow[col] > 0
+               && (!snowfield || chunk.snow[col] >= 2 || chunk.layers[col * LodBuilder.GROUND_DEPTH] == work.snowIds[8])) {
             put(work, chunk, x0, z0, x0 + (col & 15), top + 1, z0 + (col >> 4), work.snowId, false);
          }
       }
@@ -1546,7 +1632,7 @@ public final class VoxyWriter {
          int ground = chunk.ground[col];
          int surface = chunk.surface[col];
          int biome = chunk.biome[col];
-         boolean snow = chunk.snow[col];
+         int snow = chunk.snow[col];
          boolean ice = chunk.ice[col];
          int base = col * LodBuilder.GROUND_DEPTH;
          // The ground with its column's sky light, as Voxy World Gen V2's own no-chunk path writes it (Voxy lights an
@@ -1559,7 +1645,7 @@ public final class VoxyWriter {
             if (tree != 0) {
                id = VoxyAccess.id(SKY, tree, biome);
             } else if (y > surface) {
-               id = snow && y == surface + 1 ? VoxyAccess.id(SKY, work.snowId, biome) : sky;
+               id = snow > 0 && y == surface + 1 ? VoxyAccess.id(SKY, work.snowIds[Math.min(8, snow)], biome) : sky;
             } else if (y > ground) {
                // Water dims sky light by one a block.
                id = VoxyAccess.id(Math.max(0, SKY - (surface - y)), ice && y == surface ? work.iceId : chunk.fluid[col], biome);
@@ -1568,7 +1654,7 @@ public final class VoxyWriter {
                int block = k < LodBuilder.GROUND_DEPTH ? chunk.layers[base + k] : chunk.below[col];
                if (k > 0 && work.stepSides && surface == ground && y > work.lowNeighbour[col]) {
                   // A block a step shows on its side: the surface's (snow when snowed on).
-                  block = snow ? work.snowId : chunk.layers[base];
+                  block = snow > 0 ? work.snowId : chunk.layers[base];
                }
 
                id = VoxyAccess.id(groundLight, block, biome);
@@ -1635,7 +1721,7 @@ public final class VoxyWriter {
             overlay.values[at + 2] = chunk.fluid[col];
             overlay.values[at + 3] = chunk.biome[col];
             overlay.values[at + 4] = chunk.below[col];
-            overlay.values[at + 5] = (chunk.snow[col] ? 1 : 0) | (chunk.ice[col] ? 2 : 0);
+            overlay.values[at + 5] = (chunk.snow[col] > 0 ? 1 : 0) | (chunk.ice[col] ? 2 : 0) | chunk.snow[col] << 2;
             System.arraycopy(chunk.layers, col * depth, overlay.values, at + 6, depth);
          }
       }
@@ -1697,7 +1783,9 @@ public final class VoxyWriter {
          }
 
          if ((mask & 32L) != 0) {
-            chunk.snow[col] = (overlay.values[at + 5] & 1) != 0;
+            // The depth (a sender before voxySnowDepth: none, one layer).
+            int snow = overlay.values[at + 5];
+            chunk.snow[col] = (byte)((snow & 1) == 0 ? 0 : Math.max(1, Math.min(8, snow >> 2 & 15)));
             chunk.ice[col] = (overlay.values[at + 5] & 2) != 0;
          }
 

@@ -236,7 +236,9 @@ public final class LodWire {
             out.writeShort(samples.biome[i]);
             out.writeInt(samples.below[i]);
             out.writeInt(samples.highest[i]);
-            out.writeByte((samples.soil[i] ? 1 : 0) | (samples.snow[i] ? 2 : 0) | (samples.ice[i] ? 4 : 0) | (samples.rough[i] ? 8 : 0));
+            // Snow 2 (any), its depth in the top 4 bits (1-8; a reader before voxySnowDepth sees one layer).
+            out.writeByte((samples.soil[i] ? 1 : 0) | (samples.snow[i] > 0 ? 2 : 0) | (samples.ice[i] ? 4 : 0) | (samples.rough[i] ? 8 : 0)
+               | Math.min(8, samples.snow[i]) << 4);
             for (int k = 0; k < LodBuilder.GROUND_DEPTH; k++) {
                out.writeInt(samples.layers[i * LodBuilder.GROUND_DEPTH + k]);
             }
@@ -444,7 +446,8 @@ public final class LodWire {
             samples.highest[i] = data.readInt();
             int flags = data.readByte();
             samples.soil[i] = (flags & 1) != 0;
-            samples.snow[i] = (flags & 2) != 0;
+            // A sender before voxySnowDepth: snow without its depth, one layer.
+            samples.snow[i] = (byte)((flags & 2) == 0 ? 0 : Math.max(1, Math.min(8, flags >> 4 & 15)));
             samples.ice[i] = (flags & 4) != 0;
             samples.rough[i] = (flags & 8) != 0;
             for (int k = 0; k < LodBuilder.GROUND_DEPTH; k++) {

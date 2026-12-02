@@ -241,6 +241,16 @@ final class FeatureSandbox {
     * come from chunks (by Mc.key); its blocks are all air.
     */
    WorldGenLevel cellsLevel(java.util.function.LongFunction<net.minecraft.world.level.chunk.ChunkAccess> chunks) {
+      return this.cellsLevel(chunks, null);
+   }
+
+   /**
+    * As {@link #cellsLevel}, with the blocks and heightmaps of chunk blocks (a decorated chunk's: its final heightmaps)
+    * read from it; air elsewhere. Lifeforged's snow passes on the LOD columns (ftf/LifeforgedLod): one level per chunk
+    * (Lifeforged keeps the ground it read per level).
+    */
+   WorldGenLevel cellsLevel(java.util.function.LongFunction<net.minecraft.world.level.chunk.ChunkAccess> chunks,
+         net.minecraft.world.level.chunk.ChunkAccess blocks) {
       Columns none = new Columns() {
          @Override
          public int ground(int x, int z) {
@@ -269,6 +279,7 @@ final class FeatureSandbox {
       };
       Stage stage = new Stage(none, RandomSource.create(this.seed));
       stage.chunkSource = chunks;
+      stage.blocks = blocks;
       return (WorldGenLevel)Proxy.newProxyInstance(WorldGenLevel.class.getClassLoader(), new Class<?>[]{WorldGenLevel.class}, stage);
    }
 
@@ -292,6 +303,12 @@ final class FeatureSandbox {
       final java.util.HashMap<Long, net.minecraft.world.level.chunk.ProtoChunk> chunks = new java.util.HashMap<>();
       /** Where getChunk's chunks come from instead ({@link #cellsLevel}), or null. */
       java.util.function.LongFunction<net.minecraft.world.level.chunk.ChunkAccess> chunkSource;
+      /** The chunk whose blocks and heightmaps are read from it ({@link #cellsLevel(java.util.function.LongFunction, net.minecraft.world.level.chunk.ChunkAccess)}), or null. */
+      net.minecraft.world.level.chunk.ChunkAccess blocks;
+
+      private boolean inBlocks(int x, int z) {
+         return this.blocks != null && x >> 4 == com.wgaccel.platform.Mc.x(this.blocks.getPos()) && z >> 4 == com.wgaccel.platform.Mc.z(this.blocks.getPos());
+      }
 
       Stage(Columns columns, RandomSource random) {
          this.columns = columns;
@@ -302,6 +319,10 @@ final class FeatureSandbox {
          BlockState own = this.set.get(pos.asLong());
          if (own != null) {
             return own;
+         }
+
+         if (this.inBlocks(pos.getX(), pos.getZ())) {
+            return this.blocks.getBlockState(pos);
          }
 
          int x = pos.getX();
@@ -330,6 +351,13 @@ final class FeatureSandbox {
       }
 
       int height(Heightmap.Types type, int x, int z) {
+         if (this.inBlocks(x, z)) {
+            // The chunk keeps its final heightmaps (a decorated chunk's), the world-gen ones as theirs.
+            Heightmap.Types kept = type == Heightmap.Types.WORLD_SURFACE_WG ? Heightmap.Types.WORLD_SURFACE
+               : type == Heightmap.Types.OCEAN_FLOOR_WG ? Heightmap.Types.OCEAN_FLOOR : type;
+            return this.blocks.getHeight(kept, x & 15, z & 15) + 1;
+         }
+
          // One over the highest block the heightmap counts: the ground, or the water's top for those that count fluids.
          boolean fluids = type != Heightmap.Types.OCEAN_FLOOR && type != Heightmap.Types.OCEAN_FLOOR_WG;
          int top = fluids ? Math.max(this.columns.ground(x, z), this.columns.surface(x, z)) : this.columns.ground(x, z);

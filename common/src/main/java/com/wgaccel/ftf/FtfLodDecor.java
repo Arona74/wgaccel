@@ -44,7 +44,7 @@ public final class FtfLodDecor {
    /**
     * Snow in the LOD columns, for the log: dry columns the scree looked at; their tops that were snow (Still Life's caps)
     * and of those kept by the bridge; cold columns FTF's snow erosion looked at and of those eroded; columns with a snow
-    * layer.
+    * layer, of those deeper than one layer (FTF's smoothing).
     */
    private static final java.util.concurrent.atomic.AtomicLong LOOKED = new java.util.concurrent.atomic.AtomicLong();
    private static final LongAdder SNOW_TOPS = new LongAdder();
@@ -52,6 +52,7 @@ public final class FtfLodDecor {
    private static final LongAdder COLD = new LongAdder();
    private static final LongAdder COLD_ERODED = new LongAdder();
    public static final LongAdder SNOW_LAYERS = new LongAdder();
+   public static final LongAdder SNOW_DEEP = new LongAdder();
    public static final LongAdder BARE = new LongAdder();
    private static volatile boolean broken;
 
@@ -68,6 +69,12 @@ public final class FtfLodDecor {
    private final Method sampleMaterial;
    private final Object screeMaterials;
    private final Method snowErosion;
+   /** DecorateSnowFeature.Config's smooth: the snow's depth (1-8 layers, a snow block at 8) from the cell's height. */
+   private final boolean snowSmooth;
+   /** DecorateSnowFeature.Config's cover_plants (FreeTerraForged 1.0.0034 and later): small plants under deep snow replaced. */
+   private final boolean snowCoverPlants;
+   /** DecorateSnowFeature.Config's erode_config (ScreeFeature.Config), or null without the snow decorator. */
+   private final Object snowErodeConfig;
    private final Method screeSteepness;
    private final Method slopeModifier;
    private final float screeSteepnessValue;
@@ -75,8 +82,11 @@ public final class FtfLodDecor {
    private final float heightModifierValue;
 
    private FtfLodDecor(GeneratorContext context, ScreeNoises noises, ChunkGenerator generator, Object scree, Object snowErode, Method getMaterial, Method sampleMaterial,
-         Object screeMaterials, Method snowErosion) throws ReflectiveOperationException {
+         Object screeMaterials, Method snowErosion, Object erodeConfig, boolean snowSmooth, boolean snowCoverPlants) throws ReflectiveOperationException {
       this.context = context;
+      this.snowSmooth = snowSmooth;
+      this.snowCoverPlants = snowCoverPlants;
+      this.snowErodeConfig = erodeConfig;
       this.levels = context.levels;
       this.noises = noises;
       this.generator = generator;
@@ -87,7 +97,7 @@ public final class FtfLodDecor {
       this.sampleMaterial = sampleMaterial;
       this.screeMaterials = screeMaterials;
       this.snowErosion = snowErosion;
-      Object config = scree != null ? scree : snowErode;
+      Object config = scree != null ? scree : snowErode != null ? snowErode : erodeConfig;
       this.screeSteepness = config.getClass().getMethod("screeSteepness");
       this.slopeModifier = config.getClass().getMethod("slopeModifier");
       this.screeSteepnessValue = scree != null ? (Float)this.screeSteepness.invoke(scree) : 0.0F;
@@ -118,11 +128,21 @@ public final class FtfLodDecor {
          Object scree = config(placed, "scree");
          Object snow = config(placed, "decorate_snow");
          Object snowErode = null;
-         if (snow != null && (Boolean)snow.getClass().getMethod("erode").invoke(snow)) {
-            snowErode = snow.getClass().getMethod("erodeConfig").invoke(snow);
+         Object erodeConfig = null;
+         boolean snowSmooth = false;
+         boolean snowCoverPlants = false;
+         if (snow != null) {
+            erodeConfig = snow.getClass().getMethod("erodeConfig").invoke(snow);
+            snowErode = (Boolean)snow.getClass().getMethod("erode").invoke(snow) ? erodeConfig : null;
+            snowSmooth = (Boolean)snow.getClass().getMethod("smooth").invoke(snow);
+            try {
+               snowCoverPlants = snowSmooth && (Boolean)snow.getClass().getMethod("coverPlants").invoke(snow);
+            } catch (NoSuchMethodException older) {
+               // Before 1.0.0034: no cover_plants.
+            }
          }
 
-         if (scree == null && snowErode == null) {
+         if (scree == null && snowErode == null && !snowSmooth) {
             return null;
          }
 
@@ -154,7 +174,7 @@ public final class FtfLodDecor {
          getMaterial.setAccessible(true);
          sampleMaterial.setAccessible(true);
          snowErosion.setAccessible(true);
-         return new FtfLodDecor(context, noises, level.getChunkSource().getGenerator(), scree, snowErode, getMaterial, sampleMaterial, materials.get(null), snowErosion);
+         return new FtfLodDecor(context, noises, level.getChunkSource().getGenerator(), scree, snowErode, getMaterial, sampleMaterial, materials.get(null), snowErosion, erodeConfig, snowSmooth, snowCoverPlants);
       } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
          broken = true;
          WorldgenAccelerator.LOG.warn("WGA LOD columns: FreeTerraForged's scree and snow erosion could not be set up (LODs without them): {}", failure.toString());
@@ -219,8 +239,9 @@ public final class FtfLodDecor {
          long looked = LOOKED.incrementAndGet();
          if (looked == 200_000L || looked % 1_000_000L == 0L) {
             WorldgenAccelerator.LOG.info("WGA LOD columns: snow on {} dry columns the FTF scree looked at: {} snow tops (Still Life's caps), {} of them"
-               + " kept by the Still Life FTF bridge; {} cold columns FTF's snow erosion looked at, {} eroded; {} columns with a snow layer", looked,
-               SNOW_TOPS.sum(), SNOW_KEPT.sum(), COLD.sum(), COLD_ERODED.sum(), SNOW_LAYERS.sum());
+               + " kept by the Still Life FTF bridge; {} cold columns FTF's snow erosion looked at, {} eroded; {} columns with snow, {} of them deeper"
+               + " than a layer (FTF's smoothing, voxySnowDepth); {} plants covered by it", looked, SNOW_TOPS.sum(), SNOW_KEPT.sum(), COLD.sum(), COLD_ERODED.sum(),
+               SNOW_LAYERS.sum(), SNOW_DEEP.sum(), SNOW_COVERED.sum());
          }
 
          boolean snowTop = blocks[0].is(Blocks.SNOW_BLOCK) || blocks[0].is(Blocks.POWDER_SNOW);
@@ -386,6 +407,91 @@ public final class FtfLodDecor {
          return false;
       }
    }
+
+   /**
+    * The snow's depth on a snowed column (ground the top solid block) by FreeTerraForged's snow decorator when it
+    * smooths (DecorateSnowFeature.getSnowLevel): 1-7 layers, 8 a snow block; 1 (vanilla's layer) where it leaves it.
+    */
+   public int snowDepth(Object column, int ground) {
+      if (!this.snowSmooth || broken) {
+         return 1;
+      }
+
+      Cell cell = (Cell)column;
+      if (Math.abs(this.levels.scale(cell.height) - ground) > 2 || ground < this.seaLevel) {
+         return 1;
+      }
+
+      float depth = cell.height / this.levels.unit - ground;
+      if (depth <= 0.0F) {
+         return 1;
+      }
+
+      return depth >= 1.0F ? 8 : Math.max(1, Math.min(8, (int)(depth * 8.0F + 0.5F)));
+   }
+
+   /**
+    * The block states FreeTerraForged's cover_plants replaces with deep snow (2 layers and more: {@link #COVER_DEPTH}),
+    * as DecorateSnowFeature.isCoverable picks them; empty when the preset's cover_plants is off.
+    */
+   public java.util.List<BlockState> coverablePlants() {
+      java.util.List<BlockState> states = new java.util.ArrayList<>();
+      if (!this.snowCoverPlants) {
+         return states;
+      }
+
+      // FTFBlockTags.SNOW_COVERABLE (1.0.0034; the build compiles against an older FreeTerraForged, without it).
+      net.minecraft.tags.TagKey<?> tag;
+      try {
+         tag = (net.minecraft.tags.TagKey<?>)FTFBlockTags.class.getField("SNOW_COVERABLE").get(null);
+      } catch (ReflectiveOperationException | RuntimeException failure) {
+         return states;
+      }
+
+      @SuppressWarnings("unchecked")
+      net.minecraft.tags.TagKey<net.minecraft.world.level.block.Block> coverable = (net.minecraft.tags.TagKey<net.minecraft.world.level.block.Block>)tag;
+
+      for (net.minecraft.world.level.block.Block block : net.minecraft.core.registries.BuiltInRegistries.BLOCK) {
+         if (block instanceof net.minecraft.world.level.block.DoublePlantBlock) {
+            continue;
+         }
+
+         for (BlockState state : block.getStateDefinition().getPossibleStates()) {
+            if (state.is(coverable) && !state.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.DOUBLE_BLOCK_HALF)
+                  && !state.hasBlockEntity() && state.getFluidState().isEmpty()) {
+               states.add(state);
+            }
+         }
+      }
+
+      return states;
+   }
+
+   /** Whether the preset has the erosion decorator (ScreeFeature): Lifeforged's mountain snow runs at its end. */
+   public boolean screeDecorator() {
+      return this.scree != null;
+   }
+
+   /**
+    * Whether the preset's snow decorator smooths (Lifeforged's natural snow layers run after it then), and its
+    * cover_plants and erode_config for them.
+    */
+   public boolean snowSmooth() {
+      return this.snowSmooth && this.snowErodeConfig != null;
+   }
+
+   public boolean snowCoverPlants() {
+      return this.snowCoverPlants;
+   }
+
+   public Object snowErodeConfig() {
+      return this.snowErodeConfig;
+   }
+
+   /** DecorateSnowFeature.MIN_COVER_LEVEL: the snow depth from which cover_plants replaces a plant. */
+   public static final int COVER_DEPTH = 2;
+   /** Plants the LODs' deep snow replaced (cover_plants), for the log. */
+   public static final LongAdder SNOW_COVERED = new LongAdder();
 
    /** WorldLookup.computeSteepness (1.0.0013 and later; the build compiles against 1.0.0010's, without it). */
    private void steepness(Cell cell, int x, int z) throws ReflectiveOperationException {

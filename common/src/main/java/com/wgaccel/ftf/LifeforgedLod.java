@@ -30,13 +30,19 @@ import net.minecraft.world.level.chunk.ProtoChunk;
  * the columns' own biomes), and the columns are read back from it. Left out (FreeTerraForged's own erosion, without deep
  * rock, as before) for a bridge without these hooks (5.x: {@link StillLifeSnow}) or once a hook fails.
  *
- * <p>Not followed: its shores and mountain-snow passes (the whole chunk, at the end of the erosion decorator), its
- * natural snow layers (the LODs have one snow layer), and deep rock on blocks the LOD terrain features set (they come
- * after it in the LODs, before it in the game).
+ * <p>With voxySnowDepth (its near rings; far ones at ALL): its mountain snow (the whole chunk, at the end of the erosion
+ * decorator: snow ground, bare rock, risers) and its natural snow layers (each column's depth from the real ground, in
+ * place of FreeTerraForged's smoothing), on the same chunk filled across each column's stride block, through a stand-in
+ * level reading that chunk's blocks ({@link #snowPasses}).
+ *
+ * <p>Not followed: its shores pass, and deep rock on blocks the LOD terrain features set (they come after it in the LODs,
+ * before it in the game).
  */
 public final class LifeforgedLod {
    /** The ground under a column's layers the chunk holds: Lifeforged's deep rock reworks Still Life's skin 40 deep. */
    private static final int DEPTH = 40;
+   /** The blocks a column's copies across its stride block get (its top: the snow passes look a few blocks down). */
+   private static final int REPLICA_DEPTH = 8;
    private static final Method EROSION_PASS;
    private static final Method KEEP_SNOW;
    private static final Method GROUND_COVER;
@@ -44,6 +50,10 @@ public final class LifeforgedLod {
    private static final Method END;
    private static final Method DEEP_ROCK;
    private static final Method SET_CELLS;
+   /** BridgeHooks.naturalSnowLayers(), mountainSnowChunk(level, origin), naturalSnow(level, origin, coverPlants, config). */
+   private static final Method NATURAL_ON;
+   private static final Method MOUNTAIN_SNOW;
+   private static final Method NATURAL_SNOW;
    private static volatile boolean broken;
    private static final ThreadLocal<Chunk> CURRENT = new ThreadLocal<>();
 
@@ -54,6 +64,8 @@ public final class LifeforgedLod {
    private static final LongAdder COVER_NANOS = new LongAdder();
    private static final LongAdder DEEP_NANOS = new LongAdder();
    private static final LongAdder CHANGED = new LongAdder();
+   private static final LongAdder SNOW_NANOS = new LongAdder();
+   private static final LongAdder SNOW_CHUNKS = new LongAdder();
 
    static {
       Method erosionPass = null;
@@ -63,6 +75,9 @@ public final class LifeforgedLod {
       Method end = null;
       Method deepRock = null;
       Method setCells = null;
+      Method naturalOn = null;
+      Method mountainSnow = null;
+      Method naturalSnow = null;
       if (Platform.get().isModLoaded("stilllife_ftf_bridge") && Platform.get().isModLoaded("freeterraforged")) {
          try {
             Class<?> hooks = Class.forName("stilllife.ftfbridge.BridgeHooks", false, LifeforgedLod.class.getClassLoader());
@@ -75,6 +90,9 @@ public final class LifeforgedLod {
                   case "groundCoverBegin" -> begin = n == 1 ? method : begin;
                   case "groundCoverEnd" -> end = n == 0 ? method : end;
                   case "deepRock" -> deepRock = n == 2 ? method : deepRock;
+                  case "naturalSnowLayers" -> naturalOn = n == 0 ? method : naturalOn;
+                  case "mountainSnowChunk" -> mountainSnow = n == 2 ? method : mountainSnow;
+                  case "naturalSnow" -> naturalSnow = n == 4 ? method : naturalSnow;
                   default -> {
                   }
                }
@@ -103,6 +121,10 @@ public final class LifeforgedLod {
       END = end;
       DEEP_ROCK = deepRock;
       SET_CELLS = setCells;
+      boolean snow = erosionPass != null && naturalOn != null && mountainSnow != null && naturalSnow != null;
+      NATURAL_ON = snow ? naturalOn : null;
+      MOUNTAIN_SNOW = snow ? mountainSnow : null;
+      NATURAL_SNOW = snow ? naturalSnow : null;
    }
 
    private LifeforgedLod() {
@@ -111,6 +133,28 @@ public final class LifeforgedLod {
    /** Whether Lifeforged's hooks are there (and none has failed). */
    public static boolean available() {
       return EROSION_PASS != null && !broken;
+   }
+
+   /** Whether its snow passes can be followed ({@link #snowPasses}). */
+   public static boolean snowAvailable() {
+      return available() && NATURAL_ON != null;
+   }
+
+   /**
+    * Whether the world has Lifeforged's natural_snow_layers on (FreeTerraForged's smoothing is then switched off, the depth
+    * is the bridge's own).
+    */
+   public static boolean naturalSnowLayers() {
+      if (!snowAvailable()) {
+         return false;
+      }
+
+      try {
+         return (Boolean)NATURAL_ON.invoke(null);
+      } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+         failed("natural snow layers", failure);
+         return false;
+      }
    }
 
    /** The chunk this thread is making with Lifeforged, or null. */
@@ -181,6 +225,107 @@ public final class LifeforgedLod {
          }
       }
 
+      /**
+       * Column (x, z) into the chunk over the span x span block from it (inside the chunk), as {@link #put}: the other
+       * columns of the block get its top blocks only (the snow passes read the ground and a few blocks under it).
+       */
+      public void put(int x, int z, int ground, BlockState[] layers, BlockState below, BlockState fluid, int span) {
+         this.put(x, z, ground, layers, below, fluid);
+         for (int dx = 0; dx < span && ((x + dx) & 15) >= (x & 15); dx++) {
+            for (int dz = 0; dz < span && ((z + dz) & 15) >= (z & 15); dz++) {
+               if (dx == 0 && dz == 0) {
+                  continue;
+               }
+
+               for (int k = 0; k < REPLICA_DEPTH; k++) {
+                  this.set(x + dx, ground - k, z + dz, k < layers.length ? layers[k] : below);
+               }
+
+               if (fluid != null) {
+                  this.set(x + dx, ground + 1, z + dz, fluid);
+               }
+            }
+         }
+      }
+
+      /** One snow layer (the game's freezing) over the ground of the span x span block from (x, z). */
+      public void placeSnow(int x, int z, int ground, int span) {
+         BlockState snow = net.minecraft.world.level.block.Blocks.SNOW.defaultBlockState();
+         for (int dx = 0; dx < span && ((x + dx) & 15) >= (x & 15); dx++) {
+            for (int dz = 0; dz < span && ((z + dz) & 15) >= (z & 15); dz++) {
+               this.set(x + dx, ground + 1, z + dz, snow);
+            }
+         }
+      }
+
+      /** The snow over column (x, z)'s ground after the passes: 0 none, 1-7 layers, 8 a snow block. */
+      public int snow(int x, int z, int ground) {
+         int y = ground + 1;
+         if (y < this.minY || y >= this.maxY) {
+            return 0;
+         }
+
+         BlockState state = this.chunk.getBlockState(this.pos.set(x, y, z));
+         if (state.is(net.minecraft.world.level.block.Blocks.SNOW)) {
+            return state.getValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS);
+         }
+
+         return state.is(net.minecraft.world.level.block.Blocks.SNOW_BLOCK) ? 8 : 0;
+      }
+
+      /**
+       * Lifeforged's mountain snow over the chunk (its columns all put across their blocks, before the snow is worked
+       * out), as at the end of FreeTerraForged's erosion decorator; level reads the chunk's blocks. Only with the
+       * preset's erosion decorator (without it, {@link #naturalSnow} runs it, as Lifeforged does). False if it failed.
+       */
+      public boolean mountainSnow(WorldGenLevel level, boolean screeDecorator) {
+         if (broken) {
+            return false;
+         }
+
+         long start = System.nanoTime();
+         try {
+            // Its ground cover's level for this pass (mountain snow's bared ground reads it).
+            BEGIN.invoke(null, level);
+            if (screeDecorator) {
+               MOUNTAIN_SNOW.invoke(null, level, this.origin());
+            }
+
+            return true;
+         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            failed("mountain snow", failure);
+            return false;
+         } finally {
+            SNOW_NANOS.add(System.nanoTime() - start);
+         }
+      }
+
+      /**
+       * Lifeforged's natural snow layers over the chunk (one layer placed where the game freezes, {@link #placeSnow}),
+       * after FreeTerraForged's snow decorator; erodeConfig its erode_config. False if it failed.
+       */
+      public boolean naturalSnow(WorldGenLevel level, boolean coverPlants, Object erodeConfig) {
+         if (broken) {
+            return false;
+         }
+
+         long start = System.nanoTime();
+         try {
+            NATURAL_SNOW.invoke(null, level, this.origin(), coverPlants, erodeConfig);
+            SNOW_CHUNKS.increment();
+            return true;
+         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            failed("natural snow layers", failure);
+            return false;
+         } finally {
+            SNOW_NANOS.add(System.nanoTime() - start);
+         }
+      }
+
+      private BlockPos origin() {
+         return new BlockPos(this.chunk.getPos().getMinBlockX(), 0, this.chunk.getPos().getMinBlockZ());
+      }
+
       /** Column (x, z)'s layers back from the chunk. */
       public void read(int x, int z, int ground, BlockState[] layers) {
          for (int k = 0; k < layers.length; k++) {
@@ -235,9 +380,11 @@ public final class LifeforgedLod {
          if (n == 500L || n % 20_000L == 0L) {
             long columns = Math.max(1L, COLUMNS.sum());
             WorldgenAccelerator.LOG.info("WGA LOD columns: Lifeforged on {} LOD chunks: {} of {} dry columns its ground cover took over, {} snow"
-               + " tops it kept; {} blocks changed; per chunk {} ms of ground cover and snow caps, {} ms of deep rock", n, COVERED.sum(), columns,
+               + " tops it kept; {} blocks changed; per chunk {} ms of ground cover and snow caps, {} ms of deep rock; mountain snow and"
+               + " natural snow layers on {} chunks, {} ms a chunk", n, COVERED.sum(), columns,
                SNOW_KEPT.sum(), CHANGED.sum(), String.format(java.util.Locale.ROOT, "%.2f", COVER_NANOS.sum() / 1.0e6 / n),
-               String.format(java.util.Locale.ROOT, "%.2f", DEEP_NANOS.sum() / 1.0e6 / n));
+               String.format(java.util.Locale.ROOT, "%.2f", DEEP_NANOS.sum() / 1.0e6 / n), SNOW_CHUNKS.sum(),
+               String.format(java.util.Locale.ROOT, "%.2f", SNOW_NANOS.sum() / 1.0e6 / Math.max(1L, SNOW_CHUNKS.sum())));
          }
       }
    }

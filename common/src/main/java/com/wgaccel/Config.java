@@ -63,6 +63,7 @@ public final class Config {
    public static final Setting<VoxyFeature> VOXY_STRUCTURES;
    public static final Setting<VoxyFeature> VOXY_TERRAIN_FEATURES;
    public static final Setting<Integer> VOXY_TERRAIN_COST_LIMIT;
+   public static final Setting<VoxyFeature> VOXY_SNOW_DEPTH;
    public static final Setting<Integer> VOXY_REAL_CHUNKS_RADIUS;
    public static final Setting<Boolean> VOXY_FOR_VSS;
    public static final Setting<Integer> VOXY_VSS_REAL_RADIUS;
@@ -1015,6 +1016,12 @@ public final class Config {
             "of the LODs from then on (logged): Still Life's cliff and slope rock costs 12 to 30 ms a chunk, as much as the rest of the",
             "LOD chunk; its peak snow about 9 ms. 0: no limit.")
          .defineInRange("voxyTerrainCostLimit", 10, 0, 1000));
+      VOXY_SNOW_DEPTH = Setting.custom(builder
+         .comment("FreeTerraForged's deep snow in the LODs (its snow decorator's smoothing, when its preset has it on): 1 to 8",
+            "layers, or a snow block, from its terrain's height, so snowy slopes are smooth as in the real chunks; with its",
+            "cover_plants, small plants under 2 layers or more are snowed over. Off: one layer, as vanilla. Cheap (no feature",
+            "run); FAR, the default, leaves the outermost ring at one layer.")
+         .defineEnum("voxySnowDepth", VoxyFeature.FAR));
       builder.pop();
       VOXY_WITH_VWG = Setting.custom(builder
          .comment("With Voxy World Gen V2 (VWG) installed and on (its config/voxyworldgenv2.json, only read):",

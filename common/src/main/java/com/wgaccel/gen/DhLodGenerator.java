@@ -302,20 +302,20 @@ public final class DhLodGenerator implements IDhApiWorldGenerator {
     * generator's default block down to the bottom.
     */
    private void column(IDhApiFullDataSource source, int relX, int relZ, int ground, int surface, BlockState top, BlockState[] layers, BlockState below,
-         boolean snow, boolean ice, Holder<Biome> holder, List<DhApiTerrainDataPoint> points) {
+         int snow, boolean ice, Holder<Biome> holder, List<DhApiTerrainDataPoint> points) {
       int groundRel = ground == LodColumns.NONE ? 0 : Math.max(0, Math.min(this.height, ground + 1 - this.minY));
       int surfaceRel = surface == LodColumns.NONE ? groundRel : Math.max(groundRel, Math.min(this.height, surface + 1 - this.minY));
       long start = System.nanoTime();
       IDhApiBiomeWrapper biome = this.biome(holder);
       this.biomeNanos.add(System.nanoTime() - start);
       points.clear();
-      int snowTop = snow && surfaceRel < this.height ? surfaceRel + 1 : surfaceRel;
+      int snowTop = snow > 0 && surfaceRel < this.height ? surfaceRel + 1 : surfaceRel;
       if (snowTop < this.height) {
          points.add(DhApiTerrainDataPoint.create((byte)0, 0, 15, snowTop, this.height, this.air, biome));
       }
 
       if (snowTop > surfaceRel) {
-         points.add(DhApiTerrainDataPoint.create((byte)0, 0, 15, surfaceRel, snowTop, this.block(LodBuilder.snow()), biome));
+         points.add(DhApiTerrainDataPoint.create((byte)0, 0, 15, surfaceRel, snowTop, this.block(LodBuilder.snow(snow)), biome));
       }
 
       if (groundRel < surfaceRel) {

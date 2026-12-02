@@ -90,8 +90,11 @@ public final class LodBuilder {
       public BlockState[] layers;
       /** The block under the layers (the generator's default block). */
       public BlockState below;
-      /** One block of snow on the ground (surface == ground then), one block of ice at the water's top. */
-      public boolean snow;
+      /**
+       * Snow on the ground (surface == ground then): 0 none, 1-7 layers, 8 a snow block ({@link #snow(int)}); ice: one
+       * block of ice at the water's top.
+       */
+      public int snow;
       public boolean ice;
       public Holder<Biome> biome;
       /** From the CPU's heights only (the chunk's GPU stand-in could not be made): bare ground of the default block. */
@@ -106,6 +109,19 @@ public final class LodBuilder {
 
       /** Column (i, j) of the chunk last started: block x = min x + i * fillStride, z likewise. */
       void column(ChunkPos pos, int i, int j, Column column);
+
+      /** FreeTerraForged's deep snow (voxySnowDepth) for this launch's columns; otherwise one layer. */
+      default boolean deepSnow() {
+         return false;
+      }
+
+      /**
+       * Lifeforged's snow passes (mountain snow, natural snow layers: ftf/LifeforgedLod) on this launch's chunks, with
+       * {@link #deepSnow}: voxySnowDepth's near rings, far ones at ALL.
+       */
+      default boolean snowPasses() {
+         return false;
+      }
    }
 
    /** One thread's GPU stand-ins and lists; without stand-ins, the CPU's ({@link LodCpu}). */
@@ -137,6 +153,7 @@ public final class LodBuilder {
          }
       };
       net.minecraft.world.level.WorldGenLevel cellsLevel;
+      FeatureSandbox sandbox;
       int fastStride;
       final Column[] held = new Column[256];
       final int[] heldAt = new int[256];
@@ -249,6 +266,10 @@ public final class LodBuilder {
       short[][] outs = this.surfaces(worker, surfaceProgram);
       com.wgaccel.ftf.FtfLodDecor decor = surfaceProgram == null || !features ? null : this.decor();
       int seaLevel = this.level.getChunkSource().getGenerator().getSeaLevel();
+      // Lifeforged's natural snow layers switch FreeTerraForged's smoothing off: its own depth (its passes) or one layer.
+      boolean natural = decor != null && com.wgaccel.ftf.LifeforgedLod.naturalSnowLayers();
+      boolean deep = sink.deepSnow() && !natural;
+      boolean passes = decor != null && sink.deepSnow() && sink.snowPasses() && com.wgaccel.ftf.LifeforgedLod.snowAvailable();
       Column c = worker.column;
       int at = 0;
       for (ChunkPos pos : worker.batch) {
@@ -264,6 +285,7 @@ public final class LodBuilder {
          Object[] cells = out == null || decor == null ? null : decor.cells(worker.standIns.proto(at));
          at++;
          com.wgaccel.ftf.LifeforgedLod.Chunk lifeforged = cells == null ? null : this.lifeforged(worker, pos, cells, fastStride);
+         boolean snowPasses = passes && lifeforged != null;
          worker.heldCount = 0;
          try {
          for (int i = 0; i < n; i++) {
@@ -273,7 +295,7 @@ public final class LodBuilder {
                c.z = pos.getMinBlockZ() + j * fillStride;
                c.ground = columns.ground()[column];
                c.surface = columns.surface()[column];
-               c.snow = false;
+               c.snow = 0;
                c.ice = false;
                c.rough = false;
                if (out == null) {
@@ -305,22 +327,28 @@ public final class LodBuilder {
                   decor.scree(cell, c.x, c.z, c.ground, c.biome, layers, surfaceProgram.defaultBlock());
                }
 
-               if (features) {
-                  this.snowAndIce(c, layers, decor, cell, seaLevel);
+               boolean held = lifeforged != null && c.ground != LodColumns.NONE;
+               if (features && !(snowPasses && held)) {
+                  // (With Lifeforged's snow passes: after its mountain snow, lifeforgedSnow.)
+                  this.snowAndIce(c, layers, decor, cell, seaLevel, deep);
                }
 
                c.layers = layers;
                c.groundTop = layers[0];
                c.below = surfaceProgram.defaultBlock();
-               if (lifeforged != null && c.ground != LodColumns.NONE) {
-                  // Held for Lifeforged's deep rock, which needs the chunk's columns all in.
+               if (held) {
+                  // Held for Lifeforged's deep rock (and snow passes), which need the chunk's columns all in.
                   hold(worker, i * n + j, c);
-                  lifeforged.put(c.x, c.z, c.ground, c.layers, c.below, c.surface > c.ground ? c.top : null);
+                  lifeforged.put(c.x, c.z, c.ground, c.layers, c.below, c.surface > c.ground ? c.top : null, snowPasses ? fillStride : 1);
                   continue;
                }
 
                sink.column(pos, i, j, c);
             }
+         }
+
+         if (snowPasses) {
+            this.lifeforgedSnow(worker, lifeforged, decor, cells, n, fillStride, seaLevel, deep, natural);
          }
 
          if (lifeforged != null) {
@@ -347,17 +375,24 @@ public final class LodBuilder {
    /**
     * The top layer's snow and ice on a surfaced column (c.ground, c.surface, c.top, c.biome set; layers its ground):
     * vanilla's freeze_top_layer; FreeTerraForged's snow decorator (decor and cell, or null) takes the snow off steep cold
-    * ground.
+    * ground, and with deep, smooths it to its depth (1-8 layers).
     */
-   private void snowAndIce(Column c, BlockState[] layers, com.wgaccel.ftf.FtfLodDecor decor, Object cell, int seaLevel) {
+   private void snowAndIce(Column c, BlockState[] layers, com.wgaccel.ftf.FtfLodDecor decor, Object cell, int seaLevel, boolean deep) {
       boolean dry = c.ground != LodColumns.NONE && c.surface == c.ground;
       if (dry) {
-         c.snow = c.ground + 1 < this.minY + this.height
+         boolean snow = c.ground + 1 < this.minY + this.height
             && Mc.coldEnoughToSnow(c.biome.value(), new net.minecraft.core.BlockPos(c.x, c.ground + 1, c.z), seaLevel) && holdsSnow(layers[0])
             && (cell == null || !decor.snowEroded(cell, c.x, c.z, c.ground, c.biome));
-         if (c.snow && cell != null) {
+         c.snow = snow ? 1 : 0;
+         if (snow && cell != null) {
             // (FreeTerraForged's columns only: its class is not touched without it.)
             com.wgaccel.ftf.FtfLodDecor.SNOW_LAYERS.increment();
+            if (deep) {
+               c.snow = decor.snowDepth(cell, c.ground);
+               if (c.snow > 1) {
+                  com.wgaccel.ftf.FtfLodDecor.SNOW_DEEP.increment();
+               }
+            }
          }
       } else if (c.surface != LodColumns.NONE && c.top.is(Blocks.WATER)) {
          c.ice = Mc.coldEnoughToSnow(c.biome.value(), new net.minecraft.core.BlockPos(c.x, c.surface, c.z), seaLevel);
@@ -397,6 +432,8 @@ public final class LodBuilder {
       BlockState block = ((NoiseBasedChunkGenerator)generator).generatorSettings().value().defaultBlock();
       int seaLevel = generator.getSeaLevel();
       com.wgaccel.ftf.FtfLodDecor decor = features ? this.decor() : null;
+      // Lifeforged's natural snow layers switch FreeTerraForged's smoothing off (no Lifeforged passes on the CPU's).
+      boolean deep = sink.deepSnow() && !(decor != null && com.wgaccel.ftf.LifeforgedLod.naturalSnowLayers());
       Object[] cells = decor == null ? null : decor.cells(chunk);
       net.minecraft.core.BlockPos.MutableBlockPos at = new net.minecraft.core.BlockPos.MutableBlockPos();
       BlockState[] layers = worker.layers;
@@ -412,7 +449,7 @@ public final class LodBuilder {
             int surface = chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, lx, lz);
             c.ground = ground < this.minY ? LodColumns.NONE : ground;
             c.surface = surface < this.minY ? LodColumns.NONE : surface;
-            c.snow = false;
+            c.snow = 0;
             c.ice = false;
             c.rough = false;
             for (int k = 0; k < GROUND_DEPTH; k++) {
@@ -428,13 +465,57 @@ public final class LodBuilder {
             }
 
             if (features) {
-               this.snowAndIce(c, layers, decor, cell, seaLevel);
+               this.snowAndIce(c, layers, decor, cell, seaLevel, deep);
             }
 
             c.layers = layers;
             c.groundTop = layers[0];
             c.below = block;
             sink.column(pos, i, j, c);
+         }
+      }
+   }
+
+   /**
+    * Lifeforged's snow passes on the chunk's held columns (all put across their stride blocks): its mountain snow (snow
+    * ground, bare rock), then each column's snow and ice worked out from the ground it left (its bared columns lose their
+    * snow in FreeTerraForged's erosion), one layer placed where it snows, its natural snow layers, and each dry column's
+    * depth read back (with natural snow layers off: FreeTerraForged's smoothing when deep).
+    */
+   private void lifeforgedSnow(Worker worker, com.wgaccel.ftf.LifeforgedLod.Chunk lifeforged, com.wgaccel.ftf.FtfLodDecor decor, Object[] cells,
+         int n, int fillStride, int seaLevel, boolean deep, boolean natural) {
+      net.minecraft.world.level.WorldGenLevel snowLevel = worker.sandbox.cellsLevel(key -> this.cellChunk(worker, key), lifeforged.chunk);
+      boolean ran = lifeforged.mountainSnow(snowLevel, decor.screeDecorator());
+      for (int h = 0; h < worker.heldCount; h++) {
+         Column held = worker.held[h];
+         if (ran) {
+            lifeforged.read(held.x, held.z, held.ground, held.layers);
+            held.groundTop = held.layers[0];
+         }
+
+         int i = worker.heldAt[h] / n;
+         int j = worker.heldAt[h] % n;
+         this.snowAndIce(held, held.layers, decor, cells[(j * fillStride) * 16 + i * fillStride], seaLevel, deep);
+         if (natural && held.snow > 0) {
+            lifeforged.placeSnow(held.x, held.z, held.ground, fillStride);
+         }
+      }
+
+      if (!ran || !natural || !decor.snowSmooth() || !lifeforged.naturalSnow(snowLevel, decor.snowCoverPlants(), decor.snowErodeConfig())) {
+         return;
+      }
+
+      for (int h = 0; h < worker.heldCount; h++) {
+         Column held = worker.held[h];
+         if (held.surface == held.ground) {
+            // Its layers (or none: cleared off cliffs, rock, a snowfield's edge; or added: ledges, mountain layers).
+            boolean before = held.snow > 0;
+            held.snow = lifeforged.snow(held.x, held.z, held.ground);
+            if (held.snow > 1) {
+               com.wgaccel.ftf.FtfLodDecor.SNOW_DEEP.increment();
+            } else if (held.snow > 0 && !before) {
+               com.wgaccel.ftf.FtfLodDecor.SNOW_LAYERS.increment();
+            }
          }
       }
    }
@@ -474,7 +555,8 @@ public final class LodBuilder {
       }
 
       if (worker.cellsLevel == null) {
-         worker.cellsLevel = new FeatureSandbox(this.level).cellsLevel(key -> this.cellChunk(worker, key));
+         worker.sandbox = new FeatureSandbox(this.level);
+         worker.cellsLevel = worker.sandbox.cellsLevel(key -> this.cellChunk(worker, key));
       }
 
       if (worker.launchChunks.isEmpty()) {
@@ -545,7 +627,7 @@ public final class LodBuilder {
             c.groundTop = block;
             c.below = block;
             c.layers = null;
-            c.snow = false;
+            c.snow = 0;
             c.ice = false;
             c.rough = true;
             c.biome = this.biomeAt(c.x, c.surface, c.z);
@@ -660,6 +742,12 @@ public final class LodBuilder {
    /** The snow block the columns' snow is (one layer). */
    public static BlockState snow() {
       return SNOW;
+   }
+
+   /** The block of a column's snow depth (1-7: that many layers; 8: a snow block). */
+   public static BlockState snow(int depth) {
+      return depth >= 8 ? Blocks.SNOW_BLOCK.defaultBlockState()
+         : SNOW.setValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS, Math.max(1, depth));
    }
 
    /** The FreeTerraForged feature-step ground for the LOD columns (scree, snow erosion), or null; made once. */
