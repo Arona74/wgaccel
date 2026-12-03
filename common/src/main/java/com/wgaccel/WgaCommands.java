@@ -92,6 +92,10 @@ public final class WgaCommands {
                .executes(context -> lodTrees(context, 8))
                .then(Commands.argument("radius", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 32))
                   .executes(context -> lodTrees(context, com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "radius")))))
+            .then(Commands.literal("view")
+               .executes(context -> lodView(context, !com.wgaccel.gen.LodView.on()))
+               .then(Commands.literal("on").executes(context -> lodView(context, true)))
+               .then(Commands.literal("off").executes(context -> lodView(context, false))))
             .then(Commands.literal("voxy")
                .executes(context -> lodVoxy(context, 64, 4, 1, 0))
                .then(Commands.literal("stop").executes(context -> com.wgaccel.gen.VoxyLodGenerator.stop(reporter(context)) ? 1 : 0))
@@ -161,6 +165,29 @@ public final class WgaCommands {
     * com.wgaccel.gen.VoxyLodGenerator}), one column every stride blocks (1-16; 32, 64, 128 or 256: one column every
     * stride / 16 chunks, the heights between interpolated); {@code /wgaccel lod voxy stop} stops it. With Voxy installed.
     */
+   /** {@code /wgaccel lod view [on|off]}: Voxy's terrain tinted by what made each LOD ({@link com.wgaccel.gen.LodView}). */
+   private static int lodView(CommandContext<CommandSourceStack> context, boolean on) {
+      java.util.function.Consumer<String> out = reporter(context);
+      if (!context.getSource().getServer().isSingleplayer()) {
+         out.accept("WGA LOD view: singleplayer only (it reads this game's generator)");
+         return 0;
+      }
+
+      com.wgaccel.gen.LodView.set(on);
+      if (!on) {
+         out.accept("WGA LOD view: off");
+         return 1;
+      }
+
+      if (!com.wgaccel.gen.LodView.patched()) {
+         out.accept("WGA LOD view: on, but Voxy's terrain shaders were not patched (not this Voxy, or Voxy not drawing yet; see the log)");
+         return 1;
+      }
+
+      out.accept(com.wgaccel.gen.VoxyAuto.viewRadius() > 0 ? "WGA LOD view: on" : "WGA LOD view: on (the generator has no rings yet)");
+      return 1;
+   }
+
    private static int lodVoxy(CommandContext<CommandSourceStack> context, int radius, int threads, int stride, int from) {
       CommandSourceStack source = context.getSource();
       java.util.function.Consumer<String> report = reporter(context);

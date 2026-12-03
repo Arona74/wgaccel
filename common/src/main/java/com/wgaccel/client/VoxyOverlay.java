@@ -48,6 +48,9 @@ public final class VoxyOverlay {
    private static final int VERY_HIGH = 0xF76B15;
    private static final int FULL = 0xE5484D;
    private static volatile long doneSince;
+   /** The panel as last drawn (in its own scale's pixels: x, y, width, height) and when (the LOD view's legend keeps clear of it). */
+   private static volatile int[] lastPanel;
+   private static volatile long lastPanelAt;
 
    private VoxyOverlay() {
    }
@@ -129,6 +132,7 @@ public final class VoxyOverlay {
             int x = left ? MARGIN : screenWidth - width - MARGIN;
             int y = top ? MARGIN : screenHeight - height - MARGIN - hotbar;
             drawVss(canvas, font, vss, rows, x, y, width, height);
+            drawn(x, y, width, height);
          }
 
          return;
@@ -140,6 +144,17 @@ public final class VoxyOverlay {
       int x = left ? MARGIN : screenWidth - width - MARGIN;
       int y = top ? MARGIN : screenHeight - height - MARGIN - hotbar;
       draw(canvas, font, progress, x, y, width, height);
+      drawn(x, y, width, height);
+   }
+
+   private static void drawn(int x, int y, int width, int height) {
+      lastPanel = new int[]{x, y, width, height};
+      lastPanelAt = System.nanoTime();
+   }
+
+   /** The panel drawn in the last half second (x, y, width, height in its own scale's pixels), else null. */
+   static int[] panelBounds() {
+      return System.nanoTime() - lastPanelAt < 500_000_000L ? lastPanel : null;
    }
 
    private static String rate(VoxyProgress progress) {

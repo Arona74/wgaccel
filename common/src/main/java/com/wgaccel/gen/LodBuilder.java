@@ -52,6 +52,16 @@ public final class LodBuilder {
    final LongAdder cpuChunks = new LongAdder();
    final LongAdder cpuNanos = new LongAdder();
    private final java.util.concurrent.atomic.AtomicBoolean cpuSaid = new java.util.concurrent.atomic.AtomicBoolean();
+   /** Columns made on the CPU on this thread since {@link #clearCpuUsed} (the LOD view's stripes, {@link LodView}). */
+   private static final ThreadLocal<boolean[]> CPU_USED = ThreadLocal.withInitial(() -> new boolean[1]);
+
+   public static void clearCpuUsed() {
+      CPU_USED.get()[0] = false;
+   }
+
+   public static boolean cpuUsed() {
+      return CPU_USED.get()[0];
+   }
    final LongAdder fillInputNanos = new LongAdder();
    final LongAdder fillNanos = new LongAdder();
    final LongAdder surfaceInputNanos = new LongAdder();
@@ -246,6 +256,7 @@ public final class LodBuilder {
                this.name, Config.VOXY_CPU.get());
          }
 
+         CPU_USED.get()[0] = true;
          this.cpuLaunch(worker, fillStride, features, sink);
          return;
       }

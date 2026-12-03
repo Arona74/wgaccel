@@ -21,5 +21,7 @@ public abstract class GuiVoxyMixin {
 
       com.wgaccel.client.VoxyOverlay.render(new com.wgaccel.client.Canvas(graphics), minecraft.font, graphics.guiWidth(), graphics.guiHeight(),
          minecraft.getDebugOverlay().showDebugScreen());
+      com.wgaccel.client.LodViewLegend.render(new com.wgaccel.client.Canvas(graphics), minecraft.font, graphics.guiWidth(), graphics.guiHeight(),
+         minecraft.getDebugOverlay().showDebugScreen());
    }
 }

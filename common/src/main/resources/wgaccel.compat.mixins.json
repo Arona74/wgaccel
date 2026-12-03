@@ -13,7 +13,9 @@
     "VssGenerationMixin"
   ],
   "client": [
-    "LssHostHandshakeMixin"
+    "LssHostHandshakeMixin",
+    "VoxyShaderLoaderMixin",
+    "VoxySectionRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 0

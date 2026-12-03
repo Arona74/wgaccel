@@ -51,6 +51,8 @@ import net.minecraft.world.level.storage.LevelResource;
 public final class VoxyAuto {
    private static final String FILE = "wgaccel_voxy_lod.dat";
    private static final int MAGIC = 0x57474156;
+   /** The LOD view's part of the file, after the sent chunks. */
+   private static final int VIEW_MARK = 0x56494557;
    /** Strides on the 8 x 8-chunk grid (every chunk). */
    private static final int[] NEAR_STRIDES = {1, 2, 4, 8, 16};
    private static final long WATCHDOG_NANOS = 30_000_000_000L;
@@ -75,6 +77,19 @@ public final class VoxyAuto {
    /** The send hook ran this game (if it never does, the old rule: loaded or saved finished counts as Voxy's). */
    private static volatile boolean sendsSeen;
    private final LongAdder covered = new LongAdder();
+   /**
+    * The LOD view ({@link LodView}): the tiles made on the CPU, and the saved chunks written as they are (voxyPregen),
+    * kept in the world's file (after the sent chunks, behind {@link #VIEW_MARK}: older versions stop before it). savedReal
+    * is guarded by itself.
+    */
+   private final Set<Long> cpuTiles = ConcurrentHashMap.newKeySet();
+   private final it.unimi.dsi.fastutil.longs.LongOpenHashSet savedReal = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+   /**
+    * A file from before the view's part (no saved chunks kept): the view works them out from the saved chunks' statuses in the
+    * near tiles done (finished, not sent: what voxyPregen writes). Each chunk checked once (guarded by savedReal).
+    */
+   private volatile boolean savedUnknown;
+   private final it.unimi.dsi.fastutil.longs.LongOpenHashSet savedChecked = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
    private final List<Thread> workers = new ArrayList<>();
    private volatile boolean stopped;
    private volatile Plan plan;
@@ -234,6 +249,13 @@ public final class VoxyAuto {
 
       int count = auto.done.size();
       auto.done.clear();
+      auto.cpuTiles.clear();
+      synchronized (auto.savedReal) {
+         auto.savedReal.clear();
+         auto.savedChecked.clear();
+      }
+
+      auto.savedUnknown = false;
       // Made again from now on: only the chunks sent to a player count as Voxy's (the holes of an older world filled).
       auto.legacy = false;
       auto.dirty = true;
@@ -969,8 +991,16 @@ public final class VoxyAuto {
          }
 
          this.writer.realChunks(chunks, RealChunks.surfaceOnly());
+         if (!real.isEmpty()) {
+            synchronized (this.savedReal) {
+               this.savedReal.addAll(real);
+            }
+
+            this.dirty = true;
+         }
       }
 
+      LodBuilder.clearCpuUsed();
       this.writer.tile(worker, job.tx, job.tz, job.stride, lastRing, (x, z) -> {
          if (plan != null && inVwg(plan.centres, vwg, x, z) || real.contains(com.wgaccel.platform.Mc.key(x, z))) {
             return false;
@@ -999,6 +1029,157 @@ public final class VoxyAuto {
          // A far tile leaves the chunks of near tiles already done (finer) alone.
          return !far || !this.nearDone(x, z);
       });
+      if (LodBuilder.cpuUsed() && this.cpuTiles.add(key(job.stride, job.tx, job.tz))) {
+         this.dirty = true;
+      }
+   }
+
+   // ---- the LOD view ----
+
+   /** The LOD view's reach in chunks from a player: the outermost ring's radius (0: no plan, not running). */
+   public static int viewRadius() {
+      VoxyAuto auto = instance;
+      Plan plan = auto == null ? null : auto.plan;
+      if (plan == null || plan.radii.length == 0) {
+         return 0;
+      }
+
+      return Math.max(plan.radii[plan.radii.length - 1], auto.vwgRadius);
+   }
+
+   /**
+    * The LOD view's codes ({@link LodView}) of the size x size chunks from (ox, oz), row by row (codes[(z - oz) * size + x
+    * - ox]), painted in the order things reach Voxy: far tiles fine to coarse (outer rings, written later, over inner ones),
+    * near tiles coarse to fine (far tiles leave them alone), then Voxy World Gen V2's area, the saved chunks written as
+    * they are, and the chunks sent to a player. False when the generator is not running.
+    */
+   public static boolean paintView(int ox, int oz, int size, byte[] codes) {
+      VoxyAuto auto = instance;
+      if (auto == null) {
+         return false;
+      }
+
+      if (auto.savedUnknown && RealChunks.on()) {
+         auto.findSaved(ox, oz, size);
+      }
+
+      java.util.Arrays.fill(codes, 0, size * size, (byte)0);
+      for (int stride = 32; stride <= 256; stride <<= 1) {
+         auto.paintTiles(stride, ox, oz, size, codes);
+      }
+
+      for (int i = NEAR_STRIDES.length - 1; i >= 0; i--) {
+         auto.paintTiles(NEAR_STRIDES[i], ox, oz, size, codes);
+      }
+
+      Plan plan = auto.plan;
+      int vwg = auto.vwgRadius;
+      if (plan != null && vwg > 0) {
+         long r2 = (long)vwg * vwg;
+         for (int[] c : plan.centres) {
+            for (int z = Math.max(oz, c[1] - vwg); z <= Math.min(oz + size - 1, c[1] + vwg); z++) {
+               for (int x = Math.max(ox, c[0] - vwg); x <= Math.min(ox + size - 1, c[0] + vwg); x++) {
+                  long dx = x - c[0];
+                  long dz = z - c[1];
+                  if (dx * dx + dz * dz <= r2) {
+                     codes[(z - oz) * size + x - ox] = (byte)LodView.VWG;
+                  }
+               }
+            }
+         }
+      }
+
+      long[] saved;
+      synchronized (auto.savedReal) {
+         saved = auto.savedReal.toLongArray();
+      }
+
+      paintChunks(saved, LodView.SAVED, ox, oz, size, codes);
+      long[] sent;
+      synchronized (auto.received) {
+         sent = auto.received.toLongArray();
+      }
+
+      paintChunks(sent, LodView.REAL, ox, oz, size, codes);
+      return true;
+   }
+
+   /**
+    * An older file's saved chunks written as they are, worked out for the near tiles done in the view: a chunk saved
+    * finished and never sent. Read through the storage thread, each chunk once.
+    */
+   private void findSaved(int ox, int oz, int size) {
+      RegionHeaders regions = new RegionHeaders(this.regionDir);
+      Map<Long, java.util.concurrent.CompletableFuture<Boolean>> reads = new HashMap<>();
+      for (int stride : NEAR_STRIDES) {
+         for (int tz = Math.floorDiv(oz, VoxyWriter.TILE); tz <= Math.floorDiv(oz + size - 1, VoxyWriter.TILE); tz++) {
+            for (int tx = Math.floorDiv(ox, VoxyWriter.TILE); tx <= Math.floorDiv(ox + size - 1, VoxyWriter.TILE); tx++) {
+               if (!this.done.contains(key(stride, tx, tz))) {
+                  continue;
+               }
+
+               for (int z = tz * VoxyWriter.TILE; z < (tz + 1) * VoxyWriter.TILE; z++) {
+                  for (int x = tx * VoxyWriter.TILE; x < (tx + 1) * VoxyWriter.TILE; x++) {
+                     long key = com.wgaccel.platform.Mc.key(x, z);
+                     synchronized (this.savedReal) {
+                        if (!this.savedChecked.add(key)) {
+                           continue;
+                        }
+                     }
+
+                     if (!this.received(key) && regions.exists(x, z)) {
+                        reads.put(key, com.wgaccel.platform.Mc.savedFull(this.level, x, z));
+                     }
+                  }
+               }
+            }
+         }
+      }
+
+      int found = 0;
+      for (Map.Entry<Long, java.util.concurrent.CompletableFuture<Boolean>> read : reads.entrySet()) {
+         if (Boolean.TRUE.equals(read.getValue().join())) {
+            synchronized (this.savedReal) {
+               this.savedReal.add(read.getKey().longValue());
+            }
+
+            found++;
+         }
+      }
+
+      if (found > 0) {
+         this.dirty = true;
+      }
+   }
+
+   private void paintTiles(int stride, int ox, int oz, int size, byte[] codes) {
+      int unit = VoxyWriter.unit(stride);
+      int code = LodView.strideCode(stride);
+      for (int tz = Math.floorDiv(oz, unit); tz <= Math.floorDiv(oz + size - 1, unit); tz++) {
+         for (int tx = Math.floorDiv(ox, unit); tx <= Math.floorDiv(ox + size - 1, unit); tx++) {
+            long key = key(stride, tx, tz);
+            if (!this.done.contains(key)) {
+               continue;
+            }
+
+            byte value = (byte)(code | (this.cpuTiles.contains(key) ? LodView.CPU : 0));
+            int x0 = Math.max(ox, tx * unit);
+            int x1 = Math.min(ox + size, (tx + 1) * unit);
+            for (int z = Math.max(oz, tz * unit); z < Math.min(oz + size, (tz + 1) * unit); z++) {
+               java.util.Arrays.fill(codes, (z - oz) * size + x0 - ox, (z - oz) * size + x1 - ox, value);
+            }
+         }
+      }
+   }
+
+   private static void paintChunks(long[] keys, int code, int ox, int oz, int size, byte[] codes) {
+      for (long key : keys) {
+         int x = net.minecraft.world.level.ChunkPos.getX(key) - ox;
+         int z = net.minecraft.world.level.ChunkPos.getZ(key) - oz;
+         if (x >= 0 && z >= 0 && x < size && z < size) {
+            codes[z * size + x] = (byte)code;
+         }
+      }
    }
 
    private boolean nearDone(int x, int z) {
@@ -1065,6 +1246,29 @@ public final class VoxyAuto {
             }
          }
 
+         int mark = 0;
+         try {
+            mark = in.readInt();
+         } catch (java.io.EOFException none) {
+            // Written before the LOD view's part.
+         }
+
+         if (mark == VIEW_MARK) {
+            int saved = in.readInt();
+            synchronized (this.savedReal) {
+               for (int i = 0; i < saved; i++) {
+                  this.savedReal.add(in.readLong());
+               }
+            }
+
+            int cpu = in.readInt();
+            for (int i = 0; i < cpu; i++) {
+               this.cpuTiles.add(in.readLong());
+            }
+         } else {
+            this.savedUnknown = true;
+         }
+
          if (this.legacy) {
             WorldgenAccelerator.LOG.info("WGA Voxy LOD generator: a world from before the sent chunks were kept: its loaded and saved"
                + " chunks count as Voxy's (a chunk finished but never sent stays a hole; /wgaccel lod voxy reset fills those)");
@@ -1090,6 +1294,12 @@ public final class VoxyAuto {
             sent = this.received.toLongArray();
          }
 
+         long[] saved;
+         synchronized (this.savedReal) {
+            saved = this.savedReal.toLongArray();
+         }
+
+         List<Long> cpu = new ArrayList<>(this.cpuTiles);
          try (DataOutputStream out = new DataOutputStream(new java.io.BufferedOutputStream(Files.newOutputStream(temp)))) {
             out.writeInt(MAGIC);
             out.writeInt(2);
@@ -1101,6 +1311,17 @@ public final class VoxyAuto {
 
             out.writeInt(sent.length);
             for (long key : sent) {
+               out.writeLong(key);
+            }
+
+            out.writeInt(VIEW_MARK);
+            out.writeInt(saved.length);
+            for (long key : saved) {
+               out.writeLong(key);
+            }
+
+            out.writeInt(cpu.size());
+            for (long key : cpu) {
                out.writeLong(key);
             }
          }

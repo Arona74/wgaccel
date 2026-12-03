@@ -81,6 +81,7 @@ public final class Config {
    public static final Setting<Boolean> VOXY_OVERLAY_HIDE_WHEN_DONE;
    public static final Setting<Boolean> VOXY_OVERLAY_ANIMATION;
    public static final Setting<Integer> VOXY_OVERLAY_SCALE;
+   public static final Setting<LodViewLegendSide> VOXY_VIEW_LEGEND_SIDE;
    public static final Setting<Integer> DH_FAST_FROM;
    public static final Setting<Boolean> FAST_SURFACE_READS;
    public static final Setting<Boolean> FAST_SURFACE_SEQUENCES;
@@ -252,6 +253,11 @@ public final class Config {
    }
 
    /** The screen corner of the Voxy LOD generator's progress panel. */
+   public enum LodViewLegendSide {
+      LEFT,
+      RIGHT
+   }
+
    public enum VoxyOverlayCorner {
       TOP_LEFT,
       TOP_RIGHT,
@@ -1116,6 +1122,10 @@ public final class Config {
             "the game's GUI scale, rounded up (4 -> 2, 3 -> 2, 6 -> 3). Never bigger than the game's GUI scale, so setting it to",
             "the game's GUI scale (or above) gives the old size.")
          .defineInRange("voxyOverlayScale", 0, 0, 8));
+      VOXY_VIEW_LEGEND_SIDE = Setting.custom(builder
+         .comment("The LOD view's legend (/wgaccel lod view): LEFT or RIGHT side of the screen, halfway down (under or over the",
+            "progress panel when it is on the same side).")
+         .defineEnum("voxyViewLegendSide", LodViewLegendSide.LEFT));
       builder.pop();
       SPEC = builder.build();
       SPEC.onLoad(Setting::invalidate);
