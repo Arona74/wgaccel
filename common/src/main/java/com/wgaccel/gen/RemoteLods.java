@@ -44,6 +44,9 @@ public final class RemoteLods {
       Job job;
       final List<LodWire.Section> sections = new ArrayList<>();
       int chunks;
+      /** voxyPregen: the sections being written now are a saved chunk's (sent as REAL_PART), and those waiting in sections. */
+      boolean real;
+      boolean partReal;
    }
 
    private final MinecraftServer server;
@@ -68,6 +71,14 @@ public final class RemoteLods {
    /** The game's own chunks around the player (its render distance) are at most this many chunks out. */
    private static final int MAX_SKIP = 64;
    private final List<Thread> workers = new CopyOnWriteArrayList<>();
+   /**
+    * voxyPregen: the overworld's region files and how many chunks each holds, read at the start and by {@code /wgaccel
+    * serverlods index} (sent in the welcome: the games ask again for their GPU-only chunks where a count changed).
+    */
+   private volatile it.unimi.dsi.fastutil.longs.Long2IntMap regions = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
+   private final java.nio.file.Path regionDir;
+   /** Chunks sent as they are saved (voxyPregen). */
+   private final LongAdder realChunks = new LongAdder();
    private final AtomicInteger ready = new AtomicInteger();
    private volatile boolean stopped;
    /** Threads meant to work (OP command /wgaccel serverlods threads); the ones past it wait. */
@@ -95,6 +106,7 @@ public final class RemoteLods {
       this.level = server.overworld();
       this.target = new Recorder();
       this.writer = new VoxyWriter(this.level, this.target, "server LODs");
+      this.regionDir = RegionHeaders.folder(this.level);
       this.ringsText = String.join(",", Config.VOXY_SERVER_RINGS.get());
       this.rings = VoxyAuto.rings(this.ringsText);
       int last = 0;
@@ -260,6 +272,9 @@ public final class RemoteLods {
       int threads = configured > 0 ? configured : performance.threads(Runtime.getRuntime().availableProcessors());
       lods.threads(threads);
 
+      Thread indexing = new Thread(() -> lods.index(), "WGA server LODs index");
+      indexing.setDaemon(true);
+      indexing.start();
       Thread report = new Thread(lods::report, "WGA server LODs report");
       report.setDaemon(true);
       report.start();
@@ -306,6 +321,7 @@ public final class RemoteLods {
                out.writeInt(Mc.minY(lods.level));
                out.writeInt(lods.level.getHeight());
                out.writeInt(lods.wanted);
+               LodWire.writeRegions(out, lods.regions);
                lods.players.put(player.getUUID(), Boolean.TRUE);
             } else {
                out.writeUTF(why);
@@ -384,6 +400,63 @@ public final class RemoteLods {
       }
    }
 
+   /**
+    * voxyPregen: the region files counted again (their headers only); when any count changed, the players are sent the
+    * new counts (REGIONS). Returns a line for the log and the OP command.
+    */
+   public String index() {
+      long start = System.nanoTime();
+      it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap counted = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
+      long chunks = 0;
+      java.util.regex.Pattern name = java.util.regex.Pattern.compile("r\\.(-?\\d+)\\.(-?\\d+)\\.mca");
+      if (java.nio.file.Files.isDirectory(this.regionDir)) {
+         try (java.util.stream.Stream<java.nio.file.Path> files = java.nio.file.Files.list(this.regionDir)) {
+            for (java.nio.file.Path file : (Iterable<java.nio.file.Path>)files::iterator) {
+               java.util.regex.Matcher match = name.matcher(file.getFileName().toString());
+               if (!match.matches()) {
+                  continue;
+               }
+
+               int count = RegionHeaders.count(file);
+               if (count > 0) {
+                  counted.put((long)Integer.parseInt(match.group(1)) << 32 | Integer.parseInt(match.group(2)) & 0xFFFFFFFFL, count);
+                  chunks += count;
+               }
+            }
+         } catch (IOException | RuntimeException failure) {
+            WorldgenAccelerator.LOG.warn("WGA server LODs: the region files in {} could not be listed", this.regionDir, failure);
+         }
+      }
+
+      boolean changed = !counted.equals(this.regions);
+      this.regions = counted;
+      String line = String.format(Locale.ROOT, "%,d region files hold %,d saved chunks (read in %d ms)%s", counted.size(), chunks,
+         (System.nanoTime() - start) / 1_000_000L, !RealChunks.on() ? "; voxyPregen is OFF: they are sent from the GPU columns"
+            : changed && !this.players.isEmpty() ? "; changed: the players' games ask again for the chunks they have from the GPU there" : "");
+      WorldgenAccelerator.LOG.info(LevelLogger.ALWAYS, "WGA server LODs: " + line);
+      if (changed) {
+         try {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            DataOutputStream out = LodWire.writer(bytes, LodWire.REGIONS);
+            LodWire.writeRegions(out, counted);
+            out.flush();
+            byte[] message = bytes.toByteArray();
+            this.server.execute(() -> {
+               for (UUID player : this.players.keySet()) {
+                  ServerPlayer target = this.server.getPlayerList().getPlayer(player);
+                  if (target != null) {
+                     LodNet.send(target, message);
+                  }
+               }
+            });
+         } catch (IOException impossible) {
+            // In memory.
+         }
+      }
+
+      return line;
+   }
+
    /** The running instance, or null (not on, or not a dedicated server). */
    public static RemoteLods get() {
       return instance;
@@ -413,9 +486,9 @@ public final class RemoteLods {
 
       int playerCap = Config.VOXY_SERVER_PLAYER_KBPS.get();
       int totalCap = Config.VOXY_SERVER_TOTAL_KBPS.get();
-      return String.format(Locale.ROOT, "%s, %d threads; %,d tiles, %,d chunks sent (%.1f MB, %.1f KB a chunk), %.0f chunks/s lately; %d waiting;"
+      return String.format(Locale.ROOT, "%s, %d threads; %,d tiles, %,d chunks sent (%,d as saved; %.1f MB, %.1f KB a chunk), %.0f chunks/s lately; %d waiting;"
          + " %d players; caps %s a player, %s in all; %,d requests refused; up %s", this.paused ? "PAUSED" : this.held.isEmpty() ? "running" : this.held,
-         this.wanted, this.tiles.sum(), chunksNow, this.bytes.sum() / 1048576.0, chunksNow == 0 ? 0.0 : this.bytes.sum() / 1024.0 / chunksNow,
+         this.wanted, this.tiles.sum(), chunksNow, this.realChunks.sum(), this.bytes.sum() / 1048576.0, chunksNow == 0 ? 0.0 : this.bytes.sum() / 1024.0 / chunksNow,
          this.recentRate, this.queue.size(), this.players.size(), playerCap > 0 ? playerCap + " KB/s" : "none", totalCap > 0 ? totalCap + " KB/s" : "none",
          this.refused.sum(), VoxyProgress.duration((now - this.startedAt) / 1_000_000_000L));
    }
@@ -491,7 +564,10 @@ public final class RemoteLods {
                      this.sampleTiles.increment();
                   }
                } else {
-                  this.writer.tile(worker, job.tx, job.tz, job.stride, lastRing, test);
+                  // voxyPregen: the chunks the server has saved finished sent as they are; the rest from the GPU columns.
+                  it.unimi.dsi.fastutil.longs.LongSet real = this.realChunks(job, unit, test, sink);
+                  this.writer.tile(worker, job.tx, job.tz, job.stride, lastRing, real.isEmpty() ? test
+                     : (x, z) -> !real.contains(Mc.key(x, z)) && test.write(x, z));
                   this.flush(sink);
                }
             } catch (IOException failure) {
@@ -524,6 +600,50 @@ public final class RemoteLods {
       }
    }
 
+   /**
+    * voxyPregen: the tile's wanted chunks that the server has saved finished, read and written as they are (REAL_PARTs).
+    * Returns them (the GPU columns leave them out).
+    */
+   private it.unimi.dsi.fastutil.longs.LongSet realChunks(Job job, int unit, VoxyWriter.ChunkTest test, Sink sink) {
+      it.unimi.dsi.fastutil.longs.LongOpenHashSet real = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+      if (!RealChunks.on()) {
+         return real;
+      }
+
+      RegionHeaders headers = new RegionHeaders(this.regionDir);
+      List<java.util.concurrent.CompletableFuture<RealChunks.Saved>> reads = new ArrayList<>();
+      for (int x = job.tx * unit; x < (job.tx + 1) * unit; x++) {
+         for (int z = job.tz * unit; z < (job.tz + 1) * unit; z++) {
+            if (headers.exists(x, z) && test.write(x, z)) {
+               reads.add(RealChunks.read(this.level, x, z));
+            }
+         }
+      }
+
+      List<RealChunk> chunks = new ArrayList<>();
+      for (java.util.concurrent.CompletableFuture<RealChunks.Saved> read : reads) {
+         RealChunk chunk = read.join().chunk();
+         if (chunk != null) {
+            chunks.add(chunk);
+            real.add(Mc.key(chunk.x, chunk.z));
+         }
+      }
+
+      if (!chunks.isEmpty()) {
+         sink.real = true;
+         try {
+            this.writer.realChunks(chunks, RealChunks.surfaceOnly());
+            this.flush(sink);
+         } finally {
+            sink.real = false;
+         }
+
+         this.realChunks.add(chunks.size());
+      }
+
+      return real;
+   }
+
    /** A player gone: their requests and caps dropped. */
    private void forget(UUID player) {
       this.players.remove(player);
@@ -539,7 +659,7 @@ public final class RemoteLods {
       }
 
       try {
-         byte[] part = LodWire.part(sink.job.id, sink.sections, this.target.names);
+         byte[] part = LodWire.part(sink.partReal ? LodWire.REAL_PART : LodWire.PART, sink.job.id, sink.sections, this.target.names);
          sink.sections.clear();
          this.send(sink.job.player, part);
       } catch (IOException failure) {
@@ -582,10 +702,10 @@ public final class RemoteLods {
          long tilesNow = this.tiles.sum();
          if (tilesNow != lastTiles) {
             lastTiles = tilesNow;
-            WorldgenAccelerator.LOG.info(LevelLogger.ALWAYS, String.format(Locale.ROOT, "WGA server LODs: %,d tiles (%,d as samples), %,d chunks sent (%,.1f MB, %,.2f KB a chunk); %,d failed;"
+            WorldgenAccelerator.LOG.info(LevelLogger.ALWAYS, String.format(Locale.ROOT, "WGA server LODs: %,d tiles (%,d as samples), %,d chunks sent (%,d as saved), %,.1f MB, %,.2f KB a chunk; %,d failed;"
                + " %d waiting; %d players; %,d requests refused; chunks by stride %s; trees and features on %,d chunks: %,.1f MB sent"
                + " (raw %,.1f MB of tree blocks, %,.1f MB of changed columns)%s", tilesNow, this.sampleTiles.sum(), this.chunks.sum(),
-               this.bytes.sum() / 1048576.0, this.chunks.sum() == 0 ? 0.0 : this.bytes.sum() / 1024.0 / this.chunks.sum(), this.failed.sum(),
+               this.realChunks.sum(), this.bytes.sum() / 1048576.0, this.chunks.sum() == 0 ? 0.0 : this.bytes.sum() / 1024.0 / this.chunks.sum(), this.failed.sum(),
                this.queue.size(), this.players.size(), this.refused.sum(), this.byStride, LodWire.OVERLAY_CHUNKS.sum(),
                LodWire.OVERLAY_SENT_BYTES.sum() / 1048576.0, LodWire.OVERLAY_TREE_BYTES.sum() / 1048576.0,
                LodWire.OVERLAY_COLUMN_BYTES.sum() / 1048576.0, this.held.isEmpty() ? "" : "; " + this.held));
@@ -648,6 +768,12 @@ public final class RemoteLods {
             return;
          }
 
+         if (!sink.sections.isEmpty() && sink.partReal != sink.real) {
+            // A part is one kind only.
+            RemoteLods.this.flush(sink);
+         }
+
+         sink.partReal = sink.real;
          sink.sections.add(new LodWire.Section(x, y, z, nonAir, ((long[])section).clone()));
          if (sink.sections.size() >= LodWire.SECTIONS_PER_PART) {
             RemoteLods.this.flush(sink);

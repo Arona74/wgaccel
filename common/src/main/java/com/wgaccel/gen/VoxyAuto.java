@@ -6,7 +6,6 @@ import com.wgaccel.WorldgenAccelerator;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -123,11 +122,13 @@ public final class VoxyAuto {
       this.server = server;
       this.level = server.overworld();
       Path root = server.getWorldPath(LevelResource.ROOT);
-      this.regionDir = root.resolve("region");
+      this.regionDir = RegionHeaders.folder(this.level);
       this.doneFile = root.resolve("data").resolve(FILE);
    }
 
    private final long[] lastTimes = new long[6];
+   /** voxyPregen: the saved chunks written, their sections and thread time at the last log line. */
+   private final long[] lastReal = new long[3];
 
    /** The last minute's time per chunk written (ms, all threads): columns, trees, the rest of the fill, Voxy's insert; sections per chunk. */
    private String times() {
@@ -144,12 +145,18 @@ public final class VoxyAuto {
       }
 
       System.arraycopy(now, 0, this.lastTimes, 0, 6);
+      long[] real = {writer.realChunks.sum(), writer.realSections.sum(), writer.realNanos.sum()};
+      long realChunks = real[0] - this.lastReal[0];
+      String saved = realChunks <= 0 ? "" : String.format(Locale.ROOT,
+         " | voxyPregen: %,d saved chunks written as they are (%,d in all; %.3f ms of thread time and %.1f sections a chunk)", realChunks, real[0],
+         (real[2] - this.lastReal[2]) / 1e6 / realChunks, (double)(real[1] - this.lastReal[1]) / realChunks);
+      System.arraycopy(real, 0, this.lastReal, 0, 3);
       if (chunks <= 0) {
-         return "";
+         return saved;
       }
 
       return String.format(Locale.ROOT, " | per chunk (ms of thread time): columns %.3f, trees %.3f, fill %.3f, Voxy insert %.3f; %.1f sections",
-         d[2] / chunks / 1e6, d[3] / chunks / 1e6, (d[4] - d[3]) / chunks / 1e6, d[5] / chunks / 1e6, d[1] / chunks);
+         d[2] / chunks / 1e6, d[3] / chunks / 1e6, (d[4] - d[3]) / chunks / 1e6, d[5] / chunks / 1e6, d[1] / chunks) + saved;
    }
 
    /** The running generator's writer (null when none yet): {@code /wgaccel lod trees} works out trees with it. */
@@ -918,10 +925,21 @@ public final class VoxyAuto {
       // The saved chunks' statuses, read together (each read goes through the storage thread).
       int unit = VoxyWriter.unit(job.stride);
       Map<Long, java.util.concurrent.CompletableFuture<Boolean>> saved = new HashMap<>();
+      // voxyPregen, near tiles: the saved chunks read whole (their status from the same read), the finished ones written as
+      // they are.
+      boolean pregen = !far && RealChunks.on();
+      Map<Long, java.util.concurrent.CompletableFuture<RealChunks.Saved>> reads = new HashMap<>();
       for (int x = job.tx * unit; x < (job.tx + 1) * unit; x++) {
          for (int z = job.tz * unit; z < (job.tz + 1) * unit; z++) {
             if (regions.exists(x, z) && !this.level.getChunkSource().hasChunk(x, z)) {
-               saved.put(com.wgaccel.platform.Mc.key(x, z), com.wgaccel.platform.Mc.savedFull(this.level, x, z));
+               long key = com.wgaccel.platform.Mc.key(x, z);
+               if (pregen) {
+                  java.util.concurrent.CompletableFuture<RealChunks.Saved> read = RealChunks.read(this.level, x, z);
+                  reads.put(key, read);
+                  saved.put(key, read.thenApply(RealChunks.Saved::full));
+               } else {
+                  saved.put(key, com.wgaccel.platform.Mc.savedFull(this.level, x, z));
+               }
             }
          }
       }
@@ -930,8 +948,31 @@ public final class VoxyAuto {
       int vwg = this.vwgRadius;
       Plan current = this.plan;
       boolean lastRing = current != null && job.ring == current.radii.length - 1;
+      it.unimi.dsi.fastutil.longs.LongOpenHashSet real = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+      if (!reads.isEmpty()) {
+         // Finished and never sent to a player (a pregenerated map; legacy worlds too: Voxy never saw these): written as
+         // they are. Not over the chunks VWG makes, nor over finer near tiles (none: these are the near tiles).
+         List<RealChunk> chunks = new ArrayList<>();
+         for (Map.Entry<Long, java.util.concurrent.CompletableFuture<RealChunks.Saved>> entry : reads.entrySet()) {
+            long key = entry.getKey();
+            int x = net.minecraft.world.level.ChunkPos.getX(key);
+            int z = net.minecraft.world.level.ChunkPos.getZ(key);
+            if (plan != null && inVwg(plan.centres, vwg, x, z) || this.received(key)) {
+               continue;
+            }
+
+            RealChunks.Saved read = entry.getValue().join();
+            if (read.chunk() != null) {
+               chunks.add(read.chunk());
+               real.add(key);
+            }
+         }
+
+         this.writer.realChunks(chunks, RealChunks.surfaceOnly());
+      }
+
       this.writer.tile(worker, job.tx, job.tz, job.stride, lastRing, (x, z) -> {
-         if (plan != null && inVwg(plan.centres, vwg, x, z)) {
+         if (plan != null && inVwg(plan.centres, vwg, x, z) || real.contains(com.wgaccel.platform.Mc.key(x, z))) {
             return false;
          }
 
@@ -1067,51 +1108,6 @@ public final class VoxyAuto {
          Files.move(temp, this.doneFile, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
       } catch (IOException failure) {
          WorldgenAccelerator.LOG.warn("WGA Voxy LOD generator: {} could not be written", this.doneFile, failure);
-      }
-   }
-
-   /**
-    * Which chunks the world's region files hold (their 4 KiB headers: a chunk's offset is 0 when it was never saved),
-    * read once per tile. A header that cannot be read counts as every chunk there (never written over).
-    */
-   private static final class RegionHeaders {
-      private final Path dir;
-      private final Map<Long, int[]> headers = new HashMap<>();
-
-      RegionHeaders(Path dir) {
-         this.dir = dir;
-      }
-
-      boolean exists(int chunkX, int chunkZ) {
-         int rx = chunkX >> 5;
-         int rz = chunkZ >> 5;
-         int[] offsets = this.headers.computeIfAbsent((long)rx << 32 | rz & 0xFFFFFFFFL, k -> read(this.dir.resolve("r." + rx + "." + rz + ".mca")));
-         return offsets == null || offsets[(chunkX & 31) + (chunkZ & 31) * 32] != 0;
-      }
-
-      /** The region's 1,024 chunk offsets (all 0 when the file is not there), or null when it cannot be read. */
-      private static int[] read(Path file) {
-         int[] offsets = new int[1024];
-         if (!Files.exists(file)) {
-            return offsets;
-         }
-
-         try (RandomAccessFile in = new RandomAccessFile(file.toFile(), "r")) {
-            if (in.length() < 4096) {
-               return offsets;
-            }
-
-            byte[] header = new byte[4096];
-            in.readFully(header);
-            java.nio.ByteBuffer buffer = java.nio.ByteBuffer.wrap(header);
-            for (int i = 0; i < 1024; i++) {
-               offsets[i] = buffer.getInt();
-            }
-
-            return offsets;
-         } catch (IOException failure) {
-            return null;
-         }
       }
    }
 }

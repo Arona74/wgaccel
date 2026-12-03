@@ -412,4 +412,59 @@ public final class Mc {
    public static boolean isOp(net.minecraft.commands.CommandSourceStack source) {
       return source.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER);
    }
+
+   /** voxyPregen: the codecs of a saved chunk's sections, made once for the level's registries. */
+   private record RealCodecs(RegistryAccess access, com.mojang.serialization.Codec<? extends PalettedContainerRO<BlockState>> states,
+      com.mojang.serialization.Codec<PalettedContainerRO<Holder<Biome>>> biomes) {
+   }
+
+   private static volatile RealCodecs realCodecs;
+
+   /**
+    * voxyPregen: a saved chunk's sections, light and heights ({@link com.wgaccel.gen.RealChunk}), or null when it was
+    * not saved finished. Only what its LOD needs is read (no entities, ticks, structures, nothing made into a chunk).
+    */
+   public static com.wgaccel.gen.RealChunk realChunk(ServerLevel level, int x, int z, net.minecraft.nbt.CompoundTag tag) {
+      if (!tag.getStringOr("Status", "").endsWith("full")) {
+         return null;
+      }
+
+      RealCodecs codecs = realCodecs;
+      if (codecs == null || codecs.access() != level.registryAccess()) {
+         PalettedContainerFactory factory = PalettedContainerFactory.create(level.registryAccess());
+         codecs = new RealCodecs(level.registryAccess(), factory.blockStatesContainerCodec(), factory.biomeContainerCodec());
+         realCodecs = codecs;
+      }
+
+      int minY = minY(level);
+      int minSection = minY >> 4;
+      int count = level.getSectionsCount();
+      com.wgaccel.gen.RealChunk chunk = new com.wgaccel.gen.RealChunk(x, z, minSection, count);
+      boolean lit = tag.getBooleanOr("isLightOn", false);
+      RealCodecs made = codecs;
+      net.minecraft.nbt.ListTag sections = tag.getListOrEmpty("sections");
+      for (int i = 0; i < sections.size(); i++) {
+         net.minecraft.nbt.CompoundTag section = sections.getCompoundOrEmpty(i);
+         java.util.Optional<Byte> sy = section.getByte("Y");
+         int s = sy.isPresent() ? sy.get() - minSection : -1;
+         if (s < 0 || s >= count) {
+            // The light-only sections under and over the level.
+            continue;
+         }
+
+         chunk.states[s] = section.getCompound("block_states")
+            .flatMap(states -> made.states().parse(net.minecraft.nbt.NbtOps.INSTANCE, states).result()).orElse(null);
+         chunk.biomes[s] = section.getCompound("biomes")
+            .flatMap(biomes -> made.biomes().parse(net.minecraft.nbt.NbtOps.INSTANCE, biomes).result()).orElse(null);
+         if (lit) {
+            chunk.sky[s] = section.getByteArray("SkyLight").orElse(null);
+            chunk.block[s] = section.getByteArray("BlockLight").orElse(null);
+         }
+      }
+
+      net.minecraft.nbt.CompoundTag heightmaps = tag.getCompoundOrEmpty("Heightmaps");
+      chunk.heights(heightmaps.getLongArray("WORLD_SURFACE").orElse(null), heightmaps.getLongArray("OCEAN_FLOOR").orElse(null), minY,
+         level.getHeight());
+      return chunk;
+   }
 }

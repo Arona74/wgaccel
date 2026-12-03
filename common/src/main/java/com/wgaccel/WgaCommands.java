@@ -17,7 +17,11 @@ public final class WgaCommands {
    private WgaCommands() {
    }
 
-   /** {@code /wgaccel serverlods [status|pause|resume|threads n]} (operators): the Voxy LODs this server sends its players. */
+   /**
+    * {@code /wgaccel serverlods [status|pause|resume|threads n|index]} (operators): the Voxy LODs this server sends its
+    * players. index: the region files counted again (after a pregeneration while the server runs: the players' games then
+    * ask again for their GPU-only chunks there, sent as saved).
+    */
    private static int serverLods(CommandContext<CommandSourceStack> context, String action, int count) {
       com.wgaccel.gen.RemoteLods lods = com.wgaccel.gen.RemoteLods.get();
       if (lods == null) {
@@ -31,6 +35,10 @@ public final class WgaCommands {
          lods.paused(false);
       } else if ("threads".equals(action)) {
          lods.threads(count);
+      } else if ("index".equals(action)) {
+         String indexed = "Server LODs: " + lods.index();
+         context.getSource().sendSuccess(() -> Component.literal(indexed), false);
+         return 1;
       }
 
       String line = "Server LODs: " + lods.status();
@@ -53,6 +61,7 @@ public final class WgaCommands {
             .then(Commands.literal("status").executes(context -> serverLods(context, null, 0)))
             .then(Commands.literal("pause").executes(context -> serverLods(context, "pause", 0)))
             .then(Commands.literal("resume").executes(context -> serverLods(context, "resume", 0)))
+            .then(Commands.literal("index").executes(context -> serverLods(context, "index", 0)))
             .then(Commands.literal("threads").then(Commands.argument("count", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 64))
                .executes(context -> serverLods(context, "threads", com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "count"))))))
          .then(Commands.literal("profile")

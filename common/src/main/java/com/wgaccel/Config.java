@@ -70,6 +70,7 @@ public final class Config {
    public static final Setting<java.util.List<? extends String>> VOXY_VSS_RINGS;
    public static final Setting<Boolean> VOXY_SERVER_LODS;
    public static final Setting<java.util.List<? extends String>> VOXY_SERVER_RINGS;
+   public static final Setting<VoxyPregen> VOXY_PREGEN;
    public static final Setting<Boolean> VOXY_FROM_SERVER;
    public static final Setting<Integer> VOXY_SERVER_PLAYER_KBPS;
    public static final Setting<Integer> VOXY_SERVER_TOTAL_KBPS;
@@ -198,6 +199,13 @@ public final class Config {
    }
 
    /** Which of the Voxy LOD generator's rings get a random +-1 block on each dry column's height (against moire). */
+   /** Saved finished chunks (a pregenerated map) as LODs: OFF, SURFACE (near the surface), ALL (every section). */
+   public enum VoxyPregen {
+      OFF,
+      SURFACE,
+      ALL
+   }
+
    public enum VoxyDither {
       OFF,
       FAR,
@@ -1069,6 +1077,13 @@ public final class Config {
       VOXY_SERVER_RINGS = Setting.custom(builder
          .comment("voxyServerLods: the rings sent to players, as voxyRings (\"radius:stride\", chunks from the player).")
          .defineListAllowEmpty("voxyServerRings", java.util.List.of("64:1", "192:32", "512:64"), () -> "512:64", value -> value instanceof String));
+      VOXY_PREGEN = Setting.custom(builder
+         .comment("Chunks the world has saved finished (a pregenerated map, places explored) become LODs as they are: their real",
+            "blocks, trees, structures and builds, read from the region files, instead of the GPU columns. Near rings only (stride",
+            "16 and under; the far rings stay GPU samples). The automatic generator in singleplayer and voxyServerLods on a server.",
+            "SURFACE: from a little under the lowest ground around each chunk up to over its top (most of the bytes saved, what",
+            "Voxy shows from afar); ALL: every section up to over the top, as Voxy's own import; OFF: the GPU columns everywhere.")
+         .defineEnum("voxyPregen", VoxyPregen.SURFACE));
       VOXY_SERVER_PLAYER_KBPS = Setting.custom(builder
          .comment("voxyServerLods: the most each player is sent, in KB a second (0: no cap). A player's first LODs are a few hundred MB",
             "with the default rings (the trees' ring is sent whole; the outermost only as samples): 4096 (about 32 Mbit/s) takes",

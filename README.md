@@ -155,6 +155,7 @@ A dedicated server with Worldgen Accelerator makes the Voxy LODs from its GPU co
 - **Rings** (`voxyServerRings`, default `64:1`, `192:32`, `512:64`, as `voxyRings`): full detail to 64 chunks, coarser further out. The chunks the player's game loads for real are left to Voxy itself and never written over.
 - **Full detail** is sent as Voxy sections (about 1–1.5 KB a chunk). **Far rings** are sent as their sample columns only, plus the blocks of their trees and features; the player's game builds the chunks from them the way the server would. The outermost ring costs a few bytes a chunk, the trees' ring about 0.2 KB.
 - A fresh area with the default rings is about **50 MB** per player on FreeTerraForged (more on Conquest, whose features change more of the far ground).
+- **Pregenerated maps** (`voxyPregen`, default `SURFACE`): chunks the server has saved finished (pregenerated with Chunky, or explored) are sent **as they are** in the full-detail rings, with their real trees, structures and builds, instead of GPU columns. `SURFACE` sends from a little under the lowest ground around each chunk up to over its top (what Voxy shows from afar); `ALL` sends every section up to the top, as Voxy's own import; `OFF` uses the GPU columns everywhere. Saved chunks cost more than GPU ones (measure with `/wgaccel serverlods status`). The far rings stay GPU samples (same terrain from the seed). In singleplayer the automatic generator does the same with the world's saved chunks.
 - **What is done is remembered** per server and world, in Voxy's own folder for it (`.voxy/saves/<server>/<world>/wgaccel-server-lods.bin`): the next join only asks for what is missing (after moving, the new edges of the rings). Deleting Voxy's world for that server forgets it too, and everything is sent again.
 
 **Server controls** (live, no restart):
@@ -162,7 +163,7 @@ A dedicated server with Worldgen Accelerator makes the Voxy LODs from its GPU co
 - `voxyPauseAboveMspt` (default `40`): the LOD threads wait while the server's ticks are slower than that.
 - Players are served in turn (one player crossing new ground does not hold the others up). Requests are checked against the server's rings and each player's real position, and each player's queue is capped.
 - `voxyThreads` / `voxyPerformance` set how many threads make LODs.
-- `/wgaccel serverlods` (operators): `status`, `pause`, `resume`, `threads <1-64>`. A report line goes to the log every minute while LODs are sent.
+- `/wgaccel serverlods` (operators): `status`, `pause`, `resume`, `threads <1-64>`, `index`. The server counts its region files at start; after a pregeneration while it runs, `index` counts them again. Where a count changed, players' games ask once more for the near chunks they had from the GPU columns and get the saved ones. A report line goes to the log every minute while LODs are sent.
 
 ## Installation
 
@@ -242,7 +243,7 @@ Generated at `config/wgaccel-common.toml`:
 - `[version_support]`: `warnUnsupportedVersions` (`true` by default).
 - `[cpu]` & `[gpu]`: Master switches (`cpuImprovements`, `gpuImprovements`) plus per-pass toggles (`fillToGround`, `tileCacheTiles`, `fasterBiomeChoice`, `fastClimateSearch`, `fastClimateColumns`, `fastOres`, `fastSurfaceReads`, `fastBlockPredicates`, `gpuBackend`, `gpuNoiseFill`, `gpuLookAhead`, `gpuSurface`, etc.). GPU steps accept `OFF`, `CHECK` (runs GPU + CPU and compares every chunk), or `ON` (uses GPU, checks every 64th chunk).
 - `[gpu.tuning]`: Queue limits, batch sizes, threads, and check frequencies (`gpuFillCheckEvery = 64`).
-- `[voxy]`: the Voxy LOD generator (`voxyGenerator`, `voxyRings`, `voxyPerformance`, `voxyThreads`, Voxy World Gen V2 and Chunky hand-offs, Voxy Server Side: `voxyForVss`, `voxyVssRings`, `voxyVssRealRadius`, server LODs: `voxyServerLods`, `voxyServerRings`, `voxyServerPlayerKBps`, `voxyServerTotalKBps`, `voxyFromServer`, progress panel); `[voxy.visuals]` and `[voxy.features]` for how the LODs look and what they include.
+- `[voxy]`: the Voxy LOD generator (`voxyGenerator`, `voxyRings`, `voxyPerformance`, `voxyThreads`, Voxy World Gen V2 and Chunky hand-offs, Voxy Server Side: `voxyForVss`, `voxyVssRings`, `voxyVssRealRadius`, server LODs: `voxyServerLods`, `voxyServerRings`, `voxyPregen`, `voxyServerPlayerKBps`, `voxyServerTotalKBps`, `voxyFromServer`, progress panel); `[voxy.visuals]` and `[voxy.features]` for how the LODs look and what they include.
 
 In-game commands: `/wgaccel` (summary, step timings, CPS, GPU check counts), `/wgaccel reset` (starts a new measurement), `/wgaccel profile [seconds]` (60s thread sampler), `/wgaccel lod voxy ...` (see [Distant terrain](#distant-terrain-voxy-lods)), and `/wgaccel serverlods ...` (operators, see [Server LODs](#server-lods-without-voxy-server-side)).
 

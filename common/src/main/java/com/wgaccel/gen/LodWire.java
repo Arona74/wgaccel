@@ -26,7 +26,9 @@ import java.util.zip.InflaterInputStream;
  * sections); SAMPLES (id, a far tile's 8 x 8 sample columns deflated, then what its features put on each chunk, {@link
  * VoxyWriter.Overlay}, sent before it in OVERLAYS: the client makes its chunks from them as the server would, {@link
  * VoxyWriter#farFromSamples});
- * DONE (id, chunks written, ok).
+ * DONE (id, chunks written, ok); REAL_PART (as a PART: chunks the server has saved finished, voxyPregen, written as they
+ * are and kept above any GPU LOD); REGIONS (the server's region files and how many chunks each holds, as at the end of
+ * the WELCOME: where they changed, the game asks again for the chunks it has from the GPU columns only).
  *
  * <p>A PART's sections as {@link VoxyWriter} made them: Voxy's id layout ({@link VoxyAccess#id}: light, biome, block) with
  * Minecraft's own block state ids (the same on both sides: the same mods) and the sender's biome ids, named in the PART
@@ -34,7 +36,7 @@ import java.util.zip.InflaterInputStream;
  * section's 4,096 as palette indices (a byte each up to 256 ids, two up to 65,536, else four).
  */
 public final class LodWire {
-   public static final int VERSION = 5;
+   public static final int VERSION = 6;
    /** Raw bytes (before deflate) of the overlays written so far: their tree blocks, their changed columns; for reports. */
    public static final java.util.concurrent.atomic.LongAdder OVERLAY_TREE_BYTES = new java.util.concurrent.atomic.LongAdder();
    public static final java.util.concurrent.atomic.LongAdder OVERLAY_COLUMN_BYTES = new java.util.concurrent.atomic.LongAdder();
@@ -48,6 +50,8 @@ public final class LodWire {
    public static final byte DONE = 13;
    public static final byte SAMPLES = 14;
    public static final byte OVERLAYS = 15;
+   public static final byte REAL_PART = 16;
+   public static final byte REGIONS = 17;
    /** Sections per PART (raw 32 KB each before deflate; a payload stays well under Minecraft's 1 MB). */
    public static final int SECTIONS_PER_PART = 48;
 
@@ -88,10 +92,39 @@ public final class LodWire {
       return new DataInputStream(new ByteArrayInputStream(data));
    }
 
+   /** The regions (key rx << 32 | rz) and their chunk counts, as the WELCOME ends and a REGIONS is. */
+   public static void writeRegions(DataOutputStream out, it.unimi.dsi.fastutil.longs.Long2IntMap regions) throws IOException {
+      out.writeInt(regions.size());
+      for (it.unimi.dsi.fastutil.longs.Long2IntMap.Entry entry : regions.long2IntEntrySet()) {
+         out.writeLong(entry.getLongKey());
+         out.writeShort(entry.getIntValue());
+      }
+   }
+
+   public static it.unimi.dsi.fastutil.longs.Long2IntMap readRegions(DataInputStream in) throws IOException {
+      int count = in.readInt();
+      it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap regions = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap(Math.max(0, count));
+      for (int i = 0; i < count; i++) {
+         regions.put(in.readLong(), in.readShort());
+      }
+
+      return regions;
+   }
+
+   /** The region key of chunk (x, z) (as {@link #writeRegions}). */
+   public static long region(int chunkX, int chunkZ) {
+      return (long)(chunkX >> 5) << 32 | (chunkZ >> 5) & 0xFFFFFFFFL;
+   }
+
    /** A PART: the request's id, then the sections deflated with the names of the biome ids they use. */
    public static byte[] part(int id, List<Section> sections, Map<Integer, String> biomeNames) throws IOException {
+      return part(PART, id, sections, biomeNames);
+   }
+
+   /** A PART or REAL_PART (kind). */
+   public static byte[] part(byte kind, int id, List<Section> sections, Map<Integer, String> biomeNames) throws IOException {
       ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-      DataOutputStream head = writer(bytes, PART);
+      DataOutputStream head = writer(bytes, kind);
       head.writeInt(id);
       head.flush();
       Deflater deflater = new Deflater(Deflater.BEST_SPEED);

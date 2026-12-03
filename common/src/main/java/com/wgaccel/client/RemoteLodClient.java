@@ -128,6 +128,11 @@ public final class RemoteLodClient {
    /** A chunk the game has for real (within the render distance when a plan was made): never written over. */
    private static final int REAL = 0;
    /**
+    * A chunk the server sent as it has it saved (voxyPregen, REAL_PART): finer than any GPU stride (never written over by
+    * one, never asked for again), under the game's own (REAL: a saved chunk is not written over the live one).
+    */
+   private static final int PREGEN = -1;
+   /**
     * Each chunk's finest stride this session (REAL for the game's own): what is done is kept per chunk, not per tile (a
     * tile on a ring's edge has only its chunks in the ring at that detail; after the player moves, a new plan asks again
     * for the chunks that are still coarser than their new ring), and a coarser tile's sections are not written over a
@@ -142,7 +147,17 @@ public final class RemoteLodClient {
    /** Each chunk's finest stride kept between sessions, in Voxy's folder for the world (VoxyAccess.folder). */
    private static final String STORE = "wgaccel-server-lods.bin";
    private static final int STORE_MAGIC = 0x57474C44;
-   private static final int STORE_FORMAT = 1;
+   private static final int STORE_FORMAT = 2;
+   /**
+    * The server's region files and their chunk counts as last seen (kept in the store, format 2): where the server's
+    * count differs, the chunks had from the GPU columns there are asked for again (the server sends the saved ones as
+    * they are). Guarded by finest.
+    */
+   private static final it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap regionsSeen = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
+   /** The server's counts (WELCOME, REGIONS) not yet compared with regionsSeen (once the store is read), or null. */
+   private static volatile it.unimi.dsi.fastutil.longs.Long2IntMap serverRegions;
+   /** The plan is made again at the next tick (chunks dropped from finest). */
+   private static volatile boolean replan;
    private static final long SAVE_NANOS = 60_000_000_000L;
    /** This session's file (null: none, or not looked for yet: storeTried). */
    private static volatile java.nio.file.Path store;
@@ -217,6 +232,12 @@ public final class RemoteLodClient {
       dirty = false;
       lastSave = 0;
       finest.clear();
+      synchronized (finest) {
+         regionsSeen.clear();
+      }
+
+      serverRegions = null;
+      replan = false;
       lastLog = 0;
       chunksDone.reset();
       sections.reset();
@@ -283,15 +304,16 @@ public final class RemoteLodClient {
                refused = in.readUTF();
                WorldgenAccelerator.LOG.info("WGA LODs from the server: not sent ({})", refused);
             }
-            case LodWire.PART -> {
+            case LodWire.PART, LodWire.REAL_PART -> {
                int id = in.readInt();
+               boolean saved = kind == LodWire.REAL_PART;
                ExecutorService[] all = writers;
                if (all != null) {
                   int slot = Math.floorMod(id, all.length);
                   backlog.incrementAndGet();
                   all[slot].execute(() -> {
                      try {
-                        write(id, slot, in);
+                        write(id, slot, in, saved);
                      } finally {
                         backlog.decrementAndGet();
                      }
@@ -331,6 +353,7 @@ public final class RemoteLodClient {
                   });
                }
             }
+            case LodWire.REGIONS -> serverRegions = LodWire.readRegions(in);
             case LodWire.DONE -> {
                int id = in.readInt();
                int chunks = in.readInt();
@@ -358,6 +381,9 @@ public final class RemoteLodClient {
       height = in.readInt();
       int serverThreads = in.available() >= 4 ? in.readInt() : 3;
       inFlight = Math.max(16, 2 * serverThreads);
+      if (in.available() >= 4) {
+         serverRegions = LodWire.readRegions(in);
+      }
       ExecutorService[] made = new ExecutorService[WRITERS];
       for (int i = 0; i < WRITERS; i++) {
          String name = "WGA LODs from the server " + i;
@@ -387,9 +413,15 @@ public final class RemoteLodClient {
          load(minecraft);
       }
 
+      if (serverRegions != null) {
+         regionsChanged(serverRegions);
+         serverRegions = null;
+      }
+
       int px = minecraft.player.getBlockX() >> 4;
       int pz = minecraft.player.getBlockZ() >> 4;
-      if (jobs.isEmpty() && totals.length == 0 || Math.max(Math.abs(px - centreX), Math.abs(pz - centreZ)) > REPLAN) {
+      if (replan || jobs.isEmpty() && totals.length == 0 || Math.max(Math.abs(px - centreX), Math.abs(pz - centreZ)) > REPLAN) {
+         replan = false;
          plan(px, pz, minecraft.options.getEffectiveRenderDistance());
       }
 
@@ -464,6 +496,52 @@ public final class RemoteLodClient {
             "WGA LODs from the server: %s; %,d sections written, %.1f MB received, %.0f chunks/s; %d tiles asked, %d parts waiting to be"
                + " written; plan centre %d, %d", line, sectionsWritten(), bytes.sum() / 1048576.0, rate, asked.size(), backlog.get(), centreX, centreZ));
       }
+   }
+
+   /**
+    * The server's region counts against the ones seen last: where one differs (a pregeneration, new places saved), the
+    * near chunks had from the GPU columns there are forgotten, so the plan asks for them again (the server sends the saved
+    * ones as they are, the rest from the GPU again).
+    */
+   private static void regionsChanged(it.unimi.dsi.fastutil.longs.Long2IntMap server) {
+      int forgotten = 0;
+      int changedRegions = 0;
+      synchronized (finest) {
+         it.unimi.dsi.fastutil.longs.LongOpenHashSet changed = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+         for (it.unimi.dsi.fastutil.longs.Long2IntMap.Entry entry : server.long2IntEntrySet()) {
+            if (regionsSeen.get(entry.getLongKey()) != entry.getIntValue()) {
+               changed.add(entry.getLongKey());
+            }
+         }
+
+         if (changed.isEmpty()) {
+            return;
+         }
+
+         changedRegions = changed.size();
+         it.unimi.dsi.fastutil.objects.ObjectIterator<it.unimi.dsi.fastutil.longs.Long2IntMap.Entry> entries = finest.long2IntEntrySet().iterator();
+         while (entries.hasNext()) {
+            it.unimi.dsi.fastutil.longs.Long2IntMap.Entry entry = entries.next();
+            long chunk = entry.getLongKey();
+            // Near detail only (stride 16 and under): far rings stay GPU samples on the server, saved chunks or not.
+            if (entry.getIntValue() > REAL && entry.getIntValue() <= 16
+               && changed.contains(LodWire.region(net.minecraft.world.level.ChunkPos.getX(chunk), net.minecraft.world.level.ChunkPos.getZ(chunk)))) {
+               entries.remove();
+               forgotten++;
+            }
+         }
+
+         for (long region : changed) {
+            regionsSeen.put(region, server.get(region));
+         }
+
+         dirty = true;
+      }
+
+      replan = true;
+      WorldgenAccelerator.LOG.info(com.wgaccel.LevelLogger.ALWAYS, String.format(java.util.Locale.ROOT,
+         "WGA LODs from the server: %,d of the server's region files are new or changed; %,d chunks had from the GPU there asked for again",
+         changedRegions, forgotten));
    }
 
    /** A tile's chunks in its ring and coarser here than its stride, as TILE bits (LodWire.wanted); null: none. */
@@ -547,7 +625,7 @@ public final class RemoteLodClient {
    }
 
    /** A tile's part written into Voxy (the writer thread). */
-   private static void write(int id, int slot, DataInputStream in) {
+   private static void write(int id, int slot, DataInputStream in, boolean saved) {
       if (writers == null || Thread.currentThread().isInterrupted()) {
          // Left the server: dropped.
          return;
@@ -560,7 +638,7 @@ public final class RemoteLodClient {
             return;
          }
 
-         int stride = strideOf.getOrDefault(id, 1);
+         int stride = saved ? PREGEN : strideOf.getOrDefault(id, 1);
          Registry<Biome> biomes = Mc.registry(minecraft.level.registryAccess(), Registries.BIOME);
          Object section = into.section(0, 0, 0);
          Pins[] allPins = pins;
@@ -587,8 +665,9 @@ public final class RemoteLodClient {
          }, (x, y, z, nonAir, ids) -> {
             long chunk = Mc.key(x, z);
             synchronized (finest) {
-               if (finest.get(chunk) < stride) {
-                  // Finer detail there already (or the game's own chunk).
+               int had = finest.get(chunk);
+               if (saved ? had == REAL : had < stride) {
+                  // Finer detail there already (or the game's own chunk; a saved chunk only under the game's own).
                   return;
                }
 
@@ -645,7 +724,8 @@ public final class RemoteLodClient {
       long start = System.nanoTime();
       try (DataInputStream in = new DataInputStream(new java.io.BufferedInputStream(new java.util.zip.InflaterInputStream(
          java.nio.file.Files.newInputStream(file)), 1 << 16))) {
-         if (in.readInt() != STORE_MAGIC || in.readInt() != STORE_FORMAT) {
+         int format = in.readInt() == STORE_MAGIC ? in.readInt() : -1;
+         if (format != 1 && format != STORE_FORMAT) {
             WorldgenAccelerator.LOG.info("WGA LODs from the server: {} is another format; asked for again", file);
             return;
          }
@@ -668,12 +748,15 @@ public final class RemoteLodClient {
             strides[a] = strides[b];
             strides[b] = stride;
          });
+         it.unimi.dsi.fastutil.longs.Long2IntMap seen = format >= 2 ? LodWire.readRegions(in) : new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
          synchronized (finest) {
             for (; count < size; count++) {
                if (finest.get(chunks[count]) > strides[count]) {
                   finest.put(chunks[count], strides[count]);
                }
             }
+
+            regionsSeen.putAll(seen);
          }
       } catch (IOException | RuntimeException failure) {
          WorldgenAccelerator.LOG.warn("WGA LODs from the server: {} could not be read ({} chunks taken); the rest asked for again", file, count, failure);
@@ -697,7 +780,9 @@ public final class RemoteLodClient {
       dirty = false;
       long[] chunks;
       int[] strides;
+      it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap regions;
       synchronized (finest) {
+         regions = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap(regionsSeen);
          chunks = new long[finest.size()];
          strides = new int[chunks.length];
          int i = 0;
@@ -720,6 +805,8 @@ public final class RemoteLodClient {
                   out.writeLong(chunks[i]);
                   out.writeShort(strides[i]);
                }
+
+               LodWire.writeRegions(out, regions);
             }
 
             java.nio.file.Files.move(temporary, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);

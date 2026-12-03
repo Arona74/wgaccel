@@ -71,6 +71,10 @@ public final class VoxyWriter {
     */
    public final LongAdder written = new LongAdder();
    public final LongAdder sections = new LongAdder();
+   /** voxyPregen: saved chunks written as they are, their sections and thread time (apart from the GPU columns' numbers). */
+   public final LongAdder realChunks = new LongAdder();
+   public final LongAdder realSections = new LongAdder();
+   public final LongAdder realNanos = new LongAdder();
    public final LongAdder columnNanos = new LongAdder();
    public final LongAdder writeNanos = new LongAdder();
    public final LongAdder insertNanos = new LongAdder();
@@ -1028,6 +1032,141 @@ public final class VoxyWriter {
       }
 
       return insertNanos;
+   }
+
+   /** voxyPregen SURFACE: blocks written under the lowest floor around a saved chunk (cave mouths, cliff feet, river beds). */
+   private static final int REAL_UNDER = 16;
+
+   /**
+    * voxyPregen: saved finished chunks written as they are ({@link RealChunk}: their blocks, biomes and saved light, as
+    * Voxy's own import makes them). SURFACE: from {@link #REAL_UNDER} under the lowest floor around each chunk (its
+    * neighbours' too, when read: no holes in cliff faces; else 16 under its own) up to one air section over the highest top
+    * around it (the air Voxy's coarse levels take their light from, as {@link #writeChunk}); ALL: from the bottom of the
+    * level. Returns how many were written.
+    */
+   public int realChunks(java.util.Collection<RealChunk> chunks, boolean surfaceOnly) {
+      if (chunks.isEmpty()) {
+         return 0;
+      }
+
+      Work work = this.work();
+      Map<Long, RealChunk> byPos = new java.util.HashMap<>();
+      for (RealChunk chunk : chunks) {
+         byPos.put(Mc.key(chunk.x, chunk.z), chunk);
+      }
+
+      java.util.IdentityHashMap<BlockState, Integer> blockIds = new java.util.IdentityHashMap<>();
+      java.util.IdentityHashMap<Holder<Biome>, Integer> biomeIds = new java.util.IdentityHashMap<>();
+      long start = System.nanoTime();
+      int topSection = (this.minY + this.height - 1) >> 4;
+      try {
+         for (RealChunk chunk : chunks) {
+            int lowest = chunk.lowest;
+            int highest = chunk.highest;
+            for (int d = 0; d < 4; d++) {
+               RealChunk next = byPos.get(Mc.key(chunk.x + (d == 0 ? 1 : d == 1 ? -1 : 0), chunk.z + (d == 2 ? 1 : d == 3 ? -1 : 0)));
+               lowest = Math.min(lowest, next != null ? next.lowest : chunk.lowest - 16);
+               highest = Math.max(highest, next != null ? next.highest : chunk.highest + 16);
+            }
+
+            int bottom = this.minY >> 4;
+            int from = surfaceOnly ? Math.max(this.minY, lowest - REAL_UNDER) >> 4 : bottom;
+            int to = Math.min(topSection, (highest >> 4) + 1);
+            if (work.section == null) {
+               work.section = this.target.section(chunk.x, from, chunk.z);
+            }
+
+            long[] data = this.target.data(work.section);
+            this.enter();
+            try {
+               for (int sy = from; sy <= to; sy++) {
+                  this.pin(work, chunk.x, sy, chunk.z);
+                  int nonAir = this.fillReal(chunk, sy, data, blockIds, biomeIds);
+                  this.target.insert(work.section, chunk.x, sy, chunk.z, nonAir);
+                  this.realSections.increment();
+               }
+
+               this.target.chunkDone(chunk.x, chunk.z, false);
+            } finally {
+               this.leave();
+            }
+
+            this.written.increment();
+            RealChunks.READ.increment();
+         }
+      } finally {
+         this.unpinAll(work);
+      }
+
+      this.realNanos.add(System.nanoTime() - start);
+      this.realChunks.add(chunks.size());
+      return chunks.size();
+   }
+
+   /**
+    * Section sy of a saved chunk into data (index y << 8 | z << 4 | x): each block's id with its biome (the 4 x 4 x 4 cell's)
+    * and light (sky | block << 4). Light not saved: sky 15 over the column's top, 0 under it; block light 0.
+    */
+   @SuppressWarnings("deprecation")
+   private int fillReal(RealChunk chunk, int sy, long[] data, Map<BlockState, Integer> blockIds, Map<Holder<Biome>, Integer> biomeIds) {
+      int s = sy - chunk.minSection;
+      boolean inside = s >= 0 && s < chunk.states.length;
+      net.minecraft.world.level.chunk.PalettedContainerRO<BlockState> states = inside ? chunk.states[s] : null;
+      net.minecraft.world.level.chunk.PalettedContainerRO<Holder<Biome>> biomes = inside ? chunk.biomes[s] : null;
+      byte[] sky = inside ? chunk.sky[s] : null;
+      byte[] block = inside ? chunk.block[s] : null;
+      if (states != null && !states.maybeHas(state -> !state.isAir())) {
+         states = null;
+      }
+
+      int nonAir = 0;
+      int baseY = sy << 4;
+      int[] cellBiome = new int[64];
+      if (biomes != null && states != null) {
+         for (int c = 0; c < 64; c++) {
+            Holder<Biome> biome = biomes.get(c & 3, c >> 4, c >> 2 & 3);
+            Integer id = biomeIds.get(biome);
+            if (id == null) {
+               id = this.target.biome(biome);
+               biomeIds.put(biome, id);
+            }
+
+            cellBiome[c] = id;
+         }
+      }
+
+      for (int i = 0; i < 4096; i++) {
+         int x = i & 15;
+         int z = i >> 4 & 15;
+         int ly = i >> 8;
+         int col = x + z * 16;
+         int skyLight = RealChunk.nibble(sky, i);
+         if (skyLight < 0) {
+            skyLight = baseY + ly > chunk.top[col] ? SKY : 0;
+         }
+
+         int light = skyLight | Math.max(0, RealChunk.nibble(block, i)) << 4;
+         if (states == null) {
+            data[i] = VoxyAccess.air(light);
+            continue;
+         }
+
+         BlockState state = states.get(x, ly, z);
+         Integer id = blockIds.get(state);
+         if (id == null) {
+            id = state.isAir() ? 0 : this.target.block(state);
+            blockIds.put(state, id);
+         }
+
+         if (id == 0) {
+            data[i] = VoxyAccess.air(light);
+         } else {
+            data[i] = VoxyAccess.id(light, id, cellBiome[(ly >> 2) << 4 | (z >> 2) << 2 | x >> 2]);
+            nonAir++;
+         }
+      }
+
+      return nonAir;
    }
 
    /**
