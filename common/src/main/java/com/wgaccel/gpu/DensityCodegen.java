@@ -488,7 +488,7 @@ public final class DensityCodegen {
     * block (doFill marks a fluid block for post-processing when it is set). The aquifer argument: 0 the disabled aquifer
     * (its flag is always false), 1 vanilla 1.21.1's NoiseBasedAquifer, 3 vanilla 26.1's, 2 C2ME's rewrite of it (a later Minecraft
     * version's logic: the nearest four centres by C2ME's packed order, which breaks equal distances differently, and its
-    * own flag rule). Statuses come three ints each: level, type code and an identity number (C2ME compares fluid
+    * own flag rule), 4 C2ME 0.4.0-alpha.0.78's (its packed order now vanilla's, the nearest four exact). Statuses come three ints each: level, type code and an identity number (C2ME compares fluid
     * statuses with equals, which in 1.21.1 is object identity; the CPU numbers the objects).
     */
    private static String fillKernel(String step) {
@@ -577,10 +577,33 @@ public final class DensityCodegen {
                  *D = min(*D, n3);
              }
          }
+         // C2ME 0.4.0-alpha.0.78's: the twelve candidates tagged in vanilla's order (x, then y, then z: 11 down to 0), and
+         // the nearest four exactly (its sorting network keeps the four smallest packed values; they are all different).
+         __device__ __forceinline__ void fa_insert_exact(int p, int* A, int* B, int* C, int* D) {
+             if (p < *D) {
+                 if (p < *C) {
+                     *D = *C;
+                     if (p < *B) {
+                         *C = *B;
+                         if (p < *A) {
+                             *B = *A;
+                             *A = p;
+                         } else {
+                             *B = p;
+                         }
+                     } else {
+                         *C = p;
+                     }
+                 } else {
+                     *D = p;
+                 }
+             }
+         }
          // C2ME's computeSubstance (opts-worldgen-vanilla MixinAquiferSamplerImpl: refreshDistPosIdx, applyPost,
-         // getFinalBlockState), returning the flag in bit 4.
+         // getFinalBlockState), returning the flag in bit 4. exact: C2ME 0.78's nearest four (vanilla's order tags);
+         // otherwise the older one's (order tags by y, z, then x, and the insertion above).
          __device__ int fa_c2me(const DCtx& c, double density, int lx, int lz, const int* grid, const int* loc, const int* status, const int* lava,
-                                int sea, int seaType) {
+                                int sea, int seaType, int exact) {
              int i = c.x;
              int j = c.y;
              int k = c.z;
@@ -603,12 +626,18 @@ public final class DensityCodegen {
                      int dx0 = loc[index0 * 3] - i;
                      int dy0 = loc[index0 * 3 + 1] - j;
                      int dz0 = loc[index0 * 3 + 2] - k;
-                     fa_insert((dx0 * dx0 + dy0 * dy0 + dz0 * dz0) << 20 | (order - 1) << 16 | index0, &A, &B, &C, &D);
                      int index1 = index0 + 1;
                      int dx1 = loc[index1 * 3] - i;
                      int dy1 = loc[index1 * 3 + 1] - j;
                      int dz1 = loc[index1 * 3 + 2] - k;
-                     fa_insert((dx1 * dx1 + dy1 * dy1 + dz1 * dz1) << 20 | (order - 2) << 16 | index1, &A, &B, &C, &D);
+                     if (exact) {
+                         int tag = 11 - ((offY + 1) * 2 + offZ);
+                         fa_insert_exact((dx0 * dx0 + dy0 * dy0 + dz0 * dz0) << 20 | tag << 16 | index0, &A, &B, &C, &D);
+                         fa_insert_exact((dx1 * dx1 + dy1 * dy1 + dz1 * dz1) << 20 | (tag - 6) << 16 | index1, &A, &B, &C, &D);
+                     } else {
+                         fa_insert((dx0 * dx0 + dy0 * dy0 + dz0 * dz0) << 20 | (order - 1) << 16 | index0, &A, &B, &C, &D);
+                         fa_insert((dx1 * dx1 + dy1 * dy1 + dz1 * dz1) << 20 | (order - 2) << 16 | index1, &A, &B, &C, &D);
+                     }
                      order -= 2;
                  }
              }
@@ -803,7 +832,7 @@ public final class DensityCodegen {
                  } else if (kind == 3) {
                      code = fa_vanilla26(c, density, lx, lz, grid, loc, status, lava, sea, seaType);
                  } else {
-                     code = fa_c2me(c, density, lx, lz, grid, loc, status, lava, sea, seaType);
+                     code = fa_c2me(c, density, lx, lz, grid, loc, status, lava, sea, seaType, kind == 4);
                  }
              }
              if (code == 0 && veins) code = mc_ore_vein(c, seedLo, seedHi);

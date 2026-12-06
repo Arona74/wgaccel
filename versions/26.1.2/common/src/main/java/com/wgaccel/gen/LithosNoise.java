@@ -25,7 +25,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.synth.NormalNoise;
 
 /**
- * Lithos's rock noise from the GPU. Lithos 1.0.0 (26.1.2, obfuscated) samples one NormalNoise (its class worldgen.t,
+ * Lithos's rock noise from the GPU. Lithos 1.0.0 (26.1.2, obfuscated) samples one NormalNoise (its class worldgen.x, t in builds before Conquest EA-5,
  * from the seed) at block positions with fixed scales through five functions, about 4 samples per stone block from
  * each column's ocean floor down 96 blocks (strata) and more near the surface: 26% of Lithos's time (28 Oct 2026
  * profile). Those positions are known when a chunk's features step starts: its strata band hangs from OCEAN_FLOOR_WG,
@@ -41,7 +41,10 @@ public final class LithosNoise {
    /** Heights per column: 4 above the floor's top block, the top block, then strata's 96 below it. */
    static final int ROWS = 101;
    private static final int ABOVE = 4;
-   private static final String CLASS = "com.conquest.lithos.worldgen.t";
+   /** Its noise class's obfuscated names by build: x since the 6 Dec 2026 rebuild (Conquest EA-5), t before. */
+   private static final String[] CLASSES = {"com.conquest.lithos.worldgen.x", "com.conquest.lithos.worldgen.t"};
+   /** The one found (null until looked, or when none has the form). */
+   private static volatile Class<?> noiseClass;
    private static final String[] FUNCTIONS = {"a", "b", "c", "d", "e"};
 
    private static volatile boolean disabled;
@@ -162,38 +165,62 @@ public final class LithosNoise {
    private static synchronized boolean lithosPresent() {
       if (!looked) {
          looked = true;
-         try {
-            Class<?> type = Class.forName(CLASS, false, LithosNoise.class.getClassLoader());
-            MethodHandles.Lookup lookup = MethodHandles.lookup();
-            MethodHandle[] found = new MethodHandle[FUNCTIONS.length];
-            for (int f = 0; f < FUNCTIONS.length; f++) {
-               Class<?> result = f == 2 || f == 4 ? boolean.class : double.class;
-               Method method = type.getDeclaredMethod(FUNCTIONS[f], WorldGenLevel.class, int.class, int.class, int.class);
-               if (method.getReturnType() != result || !Modifier.isStatic(method.getModifiers())) {
-                  throw new NoSuchMethodException(FUNCTIONS[f] + " has another form");
+         present = false;
+         String problem = null;
+         for (String name : CLASSES) {
+            Class<?> type;
+            try {
+               type = Class.forName(name, false, LithosNoise.class.getClassLoader());
+            } catch (ClassNotFoundException | LinkageError missing) {
+               continue;
+            }
+
+            try {
+               MethodHandles.Lookup lookup = MethodHandles.lookup();
+               MethodHandle[] found = new MethodHandle[FUNCTIONS.length];
+               for (int f = 0; f < FUNCTIONS.length; f++) {
+                  Class<?> result = f == 2 || f == 4 ? boolean.class : double.class;
+                  Method method = type.getDeclaredMethod(FUNCTIONS[f], WorldGenLevel.class, int.class, int.class, int.class);
+                  if (method.getReturnType() != result || !Modifier.isStatic(method.getModifiers())) {
+                     throw new NoSuchMethodException(FUNCTIONS[f] + " has another form");
+                  }
+
+                  method.setAccessible(true);
+                  found[f] = lookup.unreflect(method).asType(MethodType.methodType(result, WorldGenLevel.class, int.class, int.class, int.class));
                }
 
-               method.setAccessible(true);
-               found[f] = lookup.unreflect(method).asType(MethodType.methodType(result, WorldGenLevel.class, int.class, int.class, int.class));
-            }
+               Method seeded = type.getDeclaredMethod("a", long.class);
+               if (seeded.getReturnType() != NormalNoise.class || !Modifier.isStatic(seeded.getModifiers())) {
+                  throw new NoSuchMethodException("a(long) is not its noise");
+               }
 
-            Method seeded = type.getDeclaredMethod("a", long.class);
-            if (seeded.getReturnType() != NormalNoise.class) {
-               throw new NoSuchMethodException("a(long) is not its noise");
+               seeded.setAccessible(true);
+               noiseForSeed = lookup.unreflect(seeded);
+               originals = found;
+               noiseClass = type;
+               present = true;
+               break;
+            } catch (Throwable other) {
+               if (problem == null) {
+                  problem = name + ": " + other;
+               }
             }
+         }
 
-            seeded.setAccessible(true);
-            noiseForSeed = lookup.unreflect(seeded);
-            originals = found;
-         } catch (ClassNotFoundException missing) {
-            present = false;
-         } catch (Throwable other) {
-            present = false;
-            WorldgenAccelerator.LOG.warn("WGA Lithos noise: Lithos's noise class is not as expected ({}); Lithos's noise stays on the CPU", other.toString());
+         if (!present && problem != null) {
+            WorldgenAccelerator.LOG.warn("WGA Lithos noise: Lithos's noise class is not as expected ({}); Lithos's noise stays on the CPU", problem);
          }
       }
 
       return present;
+   }
+
+   /**
+    * Whether {@code type} is Lithos's noise class (LithosNoiseMixin asks once per class it is applied to, from that class's
+    * static initializer): only that one's functions are answered from the GPU tables.
+    */
+   public static boolean isNoiseClass(Class<?> type) {
+      return lithosPresent() && noiseClass == type;
    }
 
    private static synchronized void start() {

@@ -64,7 +64,7 @@ public final class FillGpu {
       public long seedLo;
       public long seedHi;
       public boolean veins;
-      /** 0 the disabled aquifer, 1 vanilla 1.21.1's, 2 C2ME's, 3 vanilla 26.1's. */
+      /** 0 the disabled aquifer, 1 vanilla 1.21.1's, 2 C2ME's, 3 vanilla 26.1's, 4 C2ME 0.78's. */
       public int aquifer;
       /** minGridX, minGridY, minGridZ, sizeX, sizeY, sizeZ of the cells in loc and status. */
       public final int[] grid = new int[6];

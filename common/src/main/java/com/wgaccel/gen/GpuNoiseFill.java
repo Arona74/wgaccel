@@ -282,7 +282,7 @@ public final class GpuNoiseFill {
 
             task.done();
             WorldgenAccelerator.LOG.info(String.format(Locale.ROOT, "WGA GPU noise fill: ready in %.0f ms (%s, aquifer %s, ore veins %s); chunks now fill on the GPU (%s)",
-               (System.nanoTime() - start) / 1.0e6, Config.GPU_NOISE_FILL.get(), program.aquiferKind == 2 ? "C2ME's" : "vanilla's", program.veins ? "on" : "off",
+               (System.nanoTime() - start) / 1.0e6, Config.GPU_NOISE_FILL.get(), program.aquiferKind == 2 ? "C2ME's" : program.aquiferKind == 4 ? "C2ME 0.78's" : "vanilla's", program.veins ? "on" : "off",
                Config.GPU_NOISE_FILL.get() == Config.GpuFilterMode.ON ? "every 64th checked" : "every chunk checked"));
          } catch (DensityCodegen.Unsupported unsupported) {
             task.failed(unsupported.kind);
@@ -328,7 +328,7 @@ public final class GpuNoiseFill {
             OTHERS.put(built.random(), built);
             task.done();
             WorldgenAccelerator.LOG.info(String.format(Locale.ROOT, "WGA GPU noise fill (%s): ready in %.0f ms (aquifer %s, ore veins %s)", name,
-               (System.nanoTime() - start) / 1.0e6, built.aquiferKind == 0 ? "disabled" : built.aquiferKind == 2 ? "C2ME's" : "vanilla's", built.veins ? "on" : "off"));
+               (System.nanoTime() - start) / 1.0e6, built.aquiferKind == 0 ? "disabled" : built.aquiferKind == 2 ? "C2ME's" : built.aquiferKind == 4 ? "C2ME 0.78's" : "vanilla's", built.veins ? "on" : "off"));
          } catch (DensityCodegen.Unsupported unsupported) {
             // A mod's own terrain in its own dimension (Create Riftborne's rift: its whole final density is its
             // shattered_pillars, worked out per block): that dimension fills on the CPU as it would without the mod, the
@@ -396,6 +396,15 @@ public final class GpuNoiseFill {
       for (java.lang.reflect.Field each : Aquifer.NoiseBasedAquifer.class.getDeclaredFields()) {
          if (Names.name(each).equals("c2me$packed1")) {
             aquiferKind = 2;
+         }
+      }
+
+      if (aquiferKind == 2) {
+         // C2ME 0.4.0-alpha.0.78 (Dec 2026) packs its candidates with c2me$packCell: vanilla's order, the nearest four exact.
+         for (java.lang.reflect.Method each : Aquifer.NoiseBasedAquifer.class.getDeclaredMethods()) {
+            if (each.getName().equals("c2me$packCell")) {
+               aquiferKind = 4;
+            }
          }
       }
 
