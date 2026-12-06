@@ -3,14 +3,19 @@ package com.wgaccel.mixin;
 import com.wgaccel.gen.RegionChunks;
 import com.wgaccel.gen.RegionExtras;
 import com.wgaccel.gen.RegionHeights;
+import com.wgaccel.gen.RegionSections;
 import com.wgaccel.platform.Mc;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.chunk.status.ChunkStep;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.material.FluidState;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
@@ -62,6 +67,18 @@ public abstract class WorldGenRegionChunksMixin implements RegionExtras {
    private int wgaccel$lastX;
    @Unique
    private int wgaccel$lastZ;
+   /** fastRegionSections: the centre chunk's sections (null when off), its position, the section index of y = 0. */
+   @Unique
+   private LevelChunkSection[] wgaccel$sections;
+   @Unique
+   private int wgaccel$centerX;
+   @Unique
+   private int wgaccel$centerZ;
+   @Unique
+   private int wgaccel$sectionOffset;
+   /** Section reads so far, to compare every 256th. */
+   @Unique
+   private int wgaccel$sectionReads;
 
    @Override
    public Object wgaccel$extra() {
@@ -77,6 +94,14 @@ public abstract class WorldGenRegionChunksMixin implements RegionExtras {
    private void wgaccel$made(CallbackInfo info) {
       if (this.generatingStep.targetStatus() == ChunkStatus.FEATURES) {
          this.wgaccel$features = true;
+         if (RegionSections.on() && RegionSections.fits(this.center)) {
+            ChunkPos pos = this.center.getPos();
+            this.wgaccel$centerX = Mc.x(pos);
+            this.wgaccel$centerZ = Mc.z(pos);
+            this.wgaccel$sectionOffset = this.center.getSectionIndex(0);
+            this.wgaccel$sections = this.center.getSections();
+         }
+
          Mc.featuresStart((WorldGenRegion)(Object)this);
       }
    }
@@ -108,6 +133,11 @@ public abstract class WorldGenRegionChunksMixin implements RegionExtras {
       }
 
       boolean compared = (++this.wgaccel$calls & 255) == 0;
+      if (x == this.wgaccel$centerX && z == this.wgaccel$centerZ && this.wgaccel$sections != null) {
+         // The region's own chunk: its step is generating it, so it cannot be finished or swapped meanwhile.
+         return compared ? RegionChunks.verify(this.center, this.getChunk(x, z, status, true), x, z, this) : this.center;
+      }
+
       ChunkAccess last = this.wgaccel$last;
       if (last != null && x == this.wgaccel$lastX && z == this.wgaccel$lastZ) {
          return compared ? RegionChunks.verify(last, this.getChunk(x, z, status, true), x, z, this) : last;
@@ -130,6 +160,34 @@ public abstract class WorldGenRegionChunksMixin implements RegionExtras {
       }
 
       return RegionChunks.keep(table, x, z, this.getChunk(x, z, status, true));
+   }
+
+   /** fastRegionSections: a block of the centre chunk read from its sections (ProtoChunk.getBlockState's answer). */
+   @org.spongepowered.asm.mixin.injection.Redirect(method = "getBlockState", at = @At(value = "INVOKE",
+      target = "Lnet/minecraft/world/level/chunk/ChunkAccess;getBlockState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;"),
+      require = 0)
+   private BlockState wgaccel$blockOf(ChunkAccess chunk, BlockPos pos) {
+      LevelChunkSection[] sections = this.wgaccel$sections;
+      if (chunk != this.center || sections == null || RegionSections.off()) {
+         return chunk.getBlockState(pos);
+      }
+
+      BlockState state = RegionSections.block(sections, (pos.getY() >> 4) + this.wgaccel$sectionOffset, pos);
+      return (++this.wgaccel$sectionReads & 255) == 0 ? RegionSections.verify(state, chunk.getBlockState(pos), pos) : state;
+   }
+
+   /** fastRegionSections: a fluid of the centre chunk read from its sections (ProtoChunk.getFluidState's answer). */
+   @org.spongepowered.asm.mixin.injection.Redirect(method = "getFluidState", at = @At(value = "INVOKE",
+      target = "Lnet/minecraft/world/level/chunk/ChunkAccess;getFluidState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/material/FluidState;"),
+      require = 0)
+   private FluidState wgaccel$fluidOf(ChunkAccess chunk, BlockPos pos) {
+      LevelChunkSection[] sections = this.wgaccel$sections;
+      if (chunk != this.center || sections == null || RegionSections.off()) {
+         return chunk.getFluidState(pos);
+      }
+
+      FluidState state = RegionSections.fluid(sections, (pos.getY() >> 4) + this.wgaccel$sectionOffset, pos);
+      return (++this.wgaccel$sectionReads & 255) == 0 ? RegionSections.verify(state, chunk.getFluidState(pos), pos) : state;
    }
 
    /**

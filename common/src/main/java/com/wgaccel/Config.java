@@ -27,6 +27,7 @@ public final class Config {
    public static final Setting<Boolean> FAST_CONQUEST_LANDFORMS;
    public static final Setting<Boolean> FAST_REGION_CHUNKS;
    public static final Setting<Boolean> FAST_REGION_HEIGHTS;
+   public static final Setting<Boolean> FAST_REGION_SECTIONS;
    public static final Setting<Boolean> FAST_ARBOREA_CELLS;
    public static final Setting<Boolean> FAST_LITHOS_ROCKS;
    public static final Setting<Boolean> FAST_SURFACE_LEVELS;
@@ -446,6 +447,13 @@ public final class Config {
             "on (block writes then update only the final ones), so each features region keeps the heights it has read. Every",
             "256th kept height is compared with the region's own answer.")
          .define("fastRegionHeights", true), true, true).under(CPU_IMPROVEMENTS, false);
+      FAST_REGION_SECTIONS = Setting.of(builder
+         .comment("Features read and write most blocks in the chunk their region is generating (Lithos's strata: its whole chunk,",
+            "column after column). Here a features region hands out that chunk without a look-up and reads its blocks and",
+            "fluids straight from the chunk's sections (no height checks or section look-ups through the chunk each time).",
+            "Every 256th chunk and every 256th read are compared with the game's own; a difference turns this off. A JFR",
+            "profile (7 Dec 2026, Conquest EA-5) put the look-ups it skips at ~2% of worker CPU: a small gain, the same world.")
+         .define("fastRegionSections", true), true, true).under(CPU_IMPROVEMENTS, false);
       FAST_ARBOREA_CELLS = Setting.of(builder
          .comment("Minecraft 26.1.2 with Conquest of Arborea: its forest cells (each a new Random seeded from the world seed and the",
             "cell, asked for every cell around a column, column after column: 22.5% of Arborea's time) kept once made and handed",

@@ -111,6 +111,8 @@ final class Improvements {
          "Features find the chunk of each block they read or write without looking it up again every time.", null),
       new Improvement(Config.FAST_REGION_HEIGHTS, "Fast region heights",
          "Features read the ground heights of the terrain (which no longer change at that step) once per column instead of every time.", null),
+      new Improvement(Config.FAST_REGION_SECTIONS, "Fast region sections",
+         "Features read the blocks of the chunk being generated straight from its sections.", null),
       new Improvement(Config.FAST_SURFACE_READS, "Fast surface reads", "Minecraft's surface step reads blocks straight from the chunk's sections.", null),
       new Improvement(Config.GPU_CARVER_BIOMES, "Carver biomes from the chunk",
          "Caves and canyons read nearby biomes from the chunks that already hold them instead of working them out again.", null),
