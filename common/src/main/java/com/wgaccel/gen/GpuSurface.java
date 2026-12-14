@@ -1129,12 +1129,24 @@ public final class GpuSurface {
       // loop; the loop still makes every heightmap update and fluid mark in vanilla's order (a heightmap's downward scan
       // reads blocks below, which vanilla's order has not written yet either).
       boolean scanSections = atOnce && maps != null && com.wgaccel.Config.GPU_BULK_SECTIONS.get();
-      BlockState[][] bulk = scanSections
-         ? bulkSections(current, job, out, table, kinds, defaultBlock, air, sections, lowSection) : null;
-      int[] bulkChanges = scanSections ? current.bulkChanges : null;
       // gpuSurfaceMapsAfter: no per-block updates; each column's highest changed block is noted and the heights are
       // worked out after the writes (mapsAfter).
       boolean after = maps != null && !mapsAfterOff && com.wgaccel.Config.GPU_SURFACE_MAPS_AFTER.get();
+      if (scanSections && after) {
+         int[] tops = new int[256];
+         java.util.Arrays.fill(tops, Integer.MIN_VALUE);
+         set = writeOnePass(current, p, sections, marks, tops, real);
+         mapsAfter(chunk, maps, tops, pos);
+         if (real) {
+            SET_BLOCKS.add(set);
+         }
+
+         return;
+      }
+
+      BlockState[][] bulk = scanSections
+         ? bulkSections(current, job, out, table, kinds, defaultBlock, air, sections, lowSection) : null;
+      int[] bulkChanges = scanSections ? current.bulkChanges : null;
       // Heightmap.update does nothing for a block 2 or more below the map's height (its first test): each map's height
       // in this column is kept here and the call made only above that, then the height read again after a change. The
       // same updates as calling it for every block (the profile of 0.9.49: Heightmap.update 5.8% of all samples).
@@ -1315,6 +1327,189 @@ public final class GpuSurface {
 
       if (real) {
          SET_BLOCKS.add(set);
+      }
+   }
+
+   /**
+    * S3 in one pass (heightmaps after the writes): the loop of {@link #write} collects each section's new blocks in a
+    * buffer, in the same order and with the same fluid marks; then a section changed for the most part (and never to
+    * air) is made at once, its unchanged blocks read from the section, and any other gets its new blocks one by one.
+    * The same blocks as the scan of {@link #bulkSections} followed by the writes, without the scan and without reading
+    * the blocks the surface replaces. Returns the blocks set (as write counts them); {@code changedTop} gets each
+    * column's highest written block.
+    */
+   private static int writeOnePass(Current current, Program p, LevelChunkSection[] sections,
+         it.unimi.dsi.fastutil.shorts.ShortList[] marks, int[] changedTop, boolean real) {
+      SurfaceGpu.Job job = current.job;
+      ChunkAccess chunk = current.chunk;
+      BlockPos.MutableBlockPos pos = current.pos;
+      short[] out = current.out;
+      BlockState[] table = p.table;
+      boolean[] fluid = p.fluid;
+      byte[] kinds = job.kinds;
+      int[] tops = job.tops;
+      int minY = job.minY;
+      int minX = job.minX;
+      int minZ = job.minZ;
+      BlockState defaultBlock = p.defaultBlock;
+      BlockState air = Blocks.AIR.defaultBlockState();
+      int lowSection = chunk.getSectionIndex(minY);
+      int count = (job.height + 15) >> 4;
+      int[] changes = current.bulkChanges;
+      if (changes.length < count) {
+         changes = new int[count];
+         current.bulkChanges = changes;
+      } else {
+         java.util.Arrays.fill(changes, 0, count, 0);
+      }
+
+      BlockState[][] pool = current.bulkPool;
+      if (pool.length < count) {
+         pool = java.util.Arrays.copyOf(pool, count);
+         current.bulkPool = pool;
+      }
+
+      boolean[] toAir = new boolean[count];
+      int maxTop = minY - 1;
+      for (int t = 0; t < 256; t++) {
+         maxTop = Math.max(maxTop, tops[t]);
+      }
+
+      int set = 0;
+      for (int y = Math.min(maxTop, minY + job.height - 1); y >= minY; y--) {
+         int sectionAt = (y - minY) >> 4;
+         int row = (y - minY) * 256;
+         int yBase = (y & 15) << 8;
+         BlockState[] buffer = null;
+         for (int t = 0; t < 256; t++) {
+            if (y > tops[t]) {
+               continue;
+            }
+
+            int at = row + t;
+            int code = out[at];
+            if (code < 0) {
+               continue;
+            }
+
+            BlockState state = table[code];
+            if (kinds[at] == 2 && state == defaultBlock || kinds[at] == 0 && state == air) {
+               set++;
+               if (real) {
+                  SAME_SKIPPED.increment();
+               }
+
+               continue;
+            }
+
+            if (buffer == null) {
+               buffer = pool[sectionAt];
+               if (buffer == null) {
+                  buffer = new BlockState[4096];
+                  pool[sectionAt] = buffer;
+               }
+
+               if (changes[sectionAt] == 0) {
+                  java.util.Arrays.fill(buffer, null);
+               }
+            }
+
+            int lx = t >> 4;
+            int lz = t & 15;
+            buffer[yBase + (lz << 4) + lx] = state;
+            changes[sectionAt]++;
+            if (state == air || state.getBlock() == Blocks.AIR) {
+               toAir[sectionAt] = true;
+            }
+
+            if (y > changedTop[t]) {
+               changedTop[t] = y;
+            }
+
+            if (fluid[code]) {
+               pos.set(minX + lx, y, minZ + lz);
+               if (marks == null) {
+                  chunk.markPosForPostprocessing(pos);
+               } else {
+                  int index = lowSection + sectionAt;
+                  if (marks[index] == null) {
+                     marks[index] = new it.unimi.dsi.fastutil.shorts.ShortArrayList();
+                  }
+
+                  marks[index].add(net.minecraft.world.level.chunk.ProtoChunk.packOffsetCoordinates(pos));
+               }
+            }
+
+            set++;
+         }
+      }
+
+      for (int i = 0; i < count; i++) {
+         int changed = changes[i];
+         if (changed == 0) {
+            continue;
+         }
+
+         BlockState[] buffer = pool[i];
+         LevelChunkSection old = sections[lowSection + i];
+         boolean whole = changed >= 2048 && !toAir[i];
+         if (whole) {
+            if (changed < 4096) {
+               fillUnchanged(buffer, old, air);
+            }
+
+            LevelChunkSection rebuilt = SectionBuilder.buildSection(buffer, old.getBiomes());
+            if (rebuilt != null) {
+               sections[lowSection + i] = rebuilt;
+               if (real) {
+                  BULK_SECTIONS.increment();
+               }
+
+               continue;
+            }
+         }
+
+         // Block by block: a section changed in part, or to air, or one with more than 256 states (its unchanged blocks
+         // filled in above: only those that differ written).
+         for (int b = 0; b < 4096; b++) {
+            BlockState state = buffer[b];
+            if (state == null) {
+               continue;
+            }
+
+            int lx = b & 15;
+            int ly = b >> 8;
+            int lz = (b >> 4) & 15;
+            if (whole) {
+               if (state != old.getBlockState(lx, ly, lz)) {
+                  old.setBlockState(lx, ly, lz, state, false);
+               }
+            } else if (!((state == air || state.getBlock() == Blocks.AIR) && old.hasOnlyAir())) {
+               old.setBlockState(lx, ly, lz, state, false);
+            }
+         }
+      }
+
+      return set;
+   }
+
+   /** The blocks the surface left alone (null in {@code buffer}) as the section has them, as bulkSections starts a section. */
+   private static void fillUnchanged(BlockState[] buffer, LevelChunkSection section, BlockState air) {
+      BlockState first = section.hasOnlyAir() ? air : section.getBlockState(0, 0, 0);
+      if (first == air && section.hasOnlyAir() || !section.getStates().maybeHas(state -> state != first)) {
+         for (int b = 0; b < 4096; b++) {
+            if (buffer[b] == null) {
+               buffer[b] = first;
+            }
+         }
+
+         return;
+      }
+
+      for (int b = 0; b < 4096; b++) {
+         if (buffer[b] == null) {
+            buffer[b] = section.getBlockState(b & 15, b >> 8, (b >> 4) & 15);
+         }
       }
    }
 

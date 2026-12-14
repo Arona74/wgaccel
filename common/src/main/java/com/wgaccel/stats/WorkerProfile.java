@@ -131,13 +131,23 @@ public final class WorkerProfile {
          || frame.startsWith("VanillaWorldGenerationDelegate") || frame.startsWith("Thread.run") || frame.startsWith("ForkJoin");
    }
 
-   /** The three frames below the top one, past the plumbing and repeats of the top's own class. */
+   /**
+    * Block storage on the way down from a write or read (palettes, bit storage, a section, the chunk's and region's
+    * setBlock): left out of the callers, so a palette resize shows who wrote the block.
+    */
+   private static boolean storage(String frame) {
+      return frame.startsWith("PalettedContainer") || frame.contains("Palette.") || frame.startsWith("SimpleBitStorage.")
+         || frame.startsWith("ZeroBitStorage.") || frame.startsWith("LevelChunkSection.") || frame.startsWith("ProtoChunk.setBlockState")
+         || frame.startsWith("WorldGenRegion.setBlock") || frame.startsWith("LevelWriter.setBlock") || frame.startsWith("LevelChunk.setBlockState");
+   }
+
+   /** The three frames below the top one, past the plumbing, block storage and repeats of the top's own class. */
    private static String callers(StackTraceElement[] stack) {
       List<String> path = new ArrayList<>();
       String last = frame(stack[0]);
       for (int i = 1; i < stack.length && path.size() < 3; i++) {
          String frame = frame(stack[i]);
-         if (!plumbing(frame) && !frame.equals(last)) {
+         if (!plumbing(frame) && !storage(frame) && !frame.equals(last)) {
             path.add(frame);
             last = frame;
          }
