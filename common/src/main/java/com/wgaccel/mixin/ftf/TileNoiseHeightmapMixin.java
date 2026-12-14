@@ -20,4 +20,20 @@ public abstract class TileNoiseHeightmapMixin {
    private void wgaccel$exit(Cell cell, float x, float z, CallbackInfo info) {
       com.wgaccel.gen.TileNoise.exit();
    }
+
+   /** T2: a raw chunk's column takes its continent and region from the block's dry pass (FtfRawBlocks, config ftfTerrainReuse). */
+   @org.spongepowered.asm.mixin.injection.Redirect(method = "applyTerrain(Letcodehome/freeterraforged/world/worldgen/cell/Cell;FF)V", require = 0,
+      at = @At(value = "INVOKE", target = "Letcodehome/freeterraforged/world/worldgen/cell/continent/Continent;apply(Letcodehome/freeterraforged/world/worldgen/cell/Cell;FF)V"))
+   private void wgaccel$continent(etcodehome.freeterraforged.world.worldgen.cell.continent.Continent continent, Cell cell, float x, float z) {
+      if (!com.wgaccel.ftf.FtfRawBlocks.reused(cell, x, z)) {
+         continent.apply(cell, x, z);
+      }
+   }
+
+   @org.spongepowered.asm.mixin.injection.Redirect(method = "applyTerrain(Letcodehome/freeterraforged/world/worldgen/cell/Cell;FF)V", require = 0,
+      at = @At(value = "INVOKE", target = "Letcodehome/freeterraforged/world/worldgen/cell/CellPopulator;apply(Letcodehome/freeterraforged/world/worldgen/cell/Cell;FF)V",
+         ordinal = 0))
+   private void wgaccel$region(etcodehome.freeterraforged.world.worldgen.cell.CellPopulator region, Cell cell, float x, float z) {
+      com.wgaccel.ftf.FtfRawBlocks.region(region, cell, x, z);
+   }
 }

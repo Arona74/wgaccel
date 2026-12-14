@@ -46,6 +46,8 @@ public final class FtfRawBlocks {
       final CompletableFuture<TileNoiseGpu.Table> table = new CompletableFuture<>();
       final Object key = new Object();
       final AtomicInteger doneMask = new AtomicInteger();
+      /** The dry pass's cells after the continent and region, by column (null: not kept); a chunk's cleared once it is made. */
+      volatile Cell[] early;
 
       Block(BlockKey blockKey) {
          this.blockKey = blockKey;
@@ -126,17 +128,30 @@ public final class FtfRawBlocks {
          int minX = chunkX << 4;
          int minZ = chunkZ << 4;
          TileNoise.batch(table);
+         Cell[] early = block.early;
+         Reuse reuse = REUSE.get();
          try {
+            reuse.begin(early, Math.floorDiv(chunkX, BLOCK) * BLOCK * 16, Math.floorDiv(chunkZ, BLOCK) * BLOCK * 16, false);
             for (int lz = 0; lz < 16; lz++) {
                int row = lz * 16;
                for (int lx = 0; lx < 16; lx++) {
                   Cell cell = new Cell();
+                  reuse.current = cell;
                   heightmap.apply(cell, minX + lx, minZ + lz, true);
                   cells[row + lx] = cell;
                }
             }
          } finally {
+            reuse.end();
             TileNoise.batch(null);
+         }
+
+         if (early != null) {
+            // This chunk's columns are done with (a second request, after FreeTerraForged's cache dropped it, computes them).
+            int base = (minZ - reuse.lastMinZ) * BLOCK * 16 + (minX - reuse.lastMinX);
+            for (int lz = 0; lz < 16; lz++) {
+               java.util.Arrays.fill(early, base + lz * BLOCK * 16, base + lz * BLOCK * 16 + 16, null);
+            }
          }
 
          put(rawCache, cache, chunkKey, cells);
@@ -162,6 +177,170 @@ public final class FtfRawBlocks {
       return original.get();
    }
 
+   /**
+    * ftfTerrainReuse: a raw chunk's column runs FreeTerraForged's applyTerrain twice, once in its block's dry pass (with
+    * the populators' placeholders) and once for real. The continent and region come first and do not use the populators:
+    * the dry pass keeps each column's cell after them, and the real pass starts from a copy of it (Cell.copyFrom, every
+    * field but preErosionHeight, which neither writes) instead of running them again. Only for the cell our own loops
+    * are on (a fresh cell, as the dry pass's reset one is): FreeTerraForged's other calls are left alone. Every 64th reused
+    * column is also run FreeTerraForged's way and every field compared; a difference turns this off.
+    */
+   private static final class Reuse {
+      Cell[] cells;
+      int minX;
+      int minZ;
+      int lastMinX;
+      int lastMinZ;
+      boolean recording;
+      Cell current;
+      boolean skipRegion;
+      Cell checking;
+      int sinceCheck;
+      int reused;
+
+      void begin(Cell[] cells, int minX, int minZ, boolean recording) {
+         this.cells = cells;
+         this.minX = minX;
+         this.minZ = minZ;
+         this.lastMinX = minX;
+         this.lastMinZ = minZ;
+         this.recording = recording;
+         this.skipRegion = false;
+         this.checking = null;
+      }
+
+      void end() {
+         this.cells = null;
+         this.current = null;
+         this.skipRegion = false;
+         this.checking = null;
+         if (this.reused > 0) {
+            REUSED.add(this.reused);
+            this.reused = 0;
+         }
+      }
+
+      /** The column's index in the block, or -1 when (x, z) is not a column of it or the cell is not our loop's. */
+      int index(Cell cell, float x, float z) {
+         if (this.cells == null || cell != this.current) {
+            return -1;
+         }
+
+         int dx = (int)x - this.minX;
+         int dz = (int)z - this.minZ;
+         int size = BLOCK * 16;
+         if (dx < 0 || dz < 0 || dx >= size || dz >= size || (float)(int)x != x || (float)(int)z != z) {
+            return -1;
+         }
+
+         return dz * size + dx;
+      }
+   }
+
+   private static final ThreadLocal<Reuse> REUSE = ThreadLocal.withInitial(Reuse::new);
+   private static final LongAdder REUSED = new LongAdder();
+   private static final LongAdder REUSE_CHECKED = new LongAdder();
+   private static volatile boolean reuseOff;
+   private static volatile String reuseWhy = "";
+   private static volatile java.lang.reflect.Field[] cellFields;
+
+   private static boolean reuseOn() {
+      return !reuseOff && Config.FTF_TERRAIN_REUSE.getAsBoolean();
+   }
+
+   /** Heightmap.applyTerrain's continent step: true when the cell was made from the dry pass's (continent and region both done). */
+   public static boolean reused(Cell cell, float x, float z) {
+      Reuse reuse = REUSE.get();
+      if (reuse.recording || reuseOff) {
+         return false;
+      }
+
+      int index = reuse.index(cell, x, z);
+      Cell[] cells = reuse.cells;
+      Cell early = index < 0 ? null : cells[index];
+      if (early == null) {
+         return false;
+      }
+
+      if (++reuse.sinceCheck >= 64) {
+         // FreeTerraForged's own continent and region this time, compared after the region.
+         reuse.sinceCheck = 0;
+         reuse.checking = early;
+         return false;
+      }
+
+      cell.copyFrom(early);
+      reuse.skipRegion = true;
+      reuse.reused++;
+      return true;
+   }
+
+   /** Heightmap.applyTerrain's region step (after the continent's). */
+   public static void region(etcodehome.freeterraforged.world.worldgen.cell.CellPopulator region, Cell cell, float x, float z) {
+      Reuse reuse = REUSE.get();
+      if (reuse.skipRegion) {
+         reuse.skipRegion = false;
+         if (cell == reuse.current) {
+            return;
+         }
+      }
+
+      region.apply(cell, x, z);
+      if (reuse.cells == null || cell != reuse.current) {
+         return;
+      }
+
+      if (reuse.recording) {
+         int index = reuse.index(cell, x, z);
+         if (index >= 0) {
+            Cell kept = new Cell();
+            kept.copyFrom(cell);
+            reuse.cells[index] = kept;
+         }
+      } else if (reuse.checking != null) {
+         Cell early = reuse.checking;
+         reuse.checking = null;
+         REUSE_CHECKED.increment();
+         String difference = difference(cell, early);
+         if (difference != null && !reuseOff) {
+            reuseOff = true;
+            reuseWhy = "at (" + x + ", " + z + ") " + difference;
+            WorldgenAccelerator.LOG.warn("WGA GPU raw chunk blocks: terrain reuse off, a difference {}", reuseWhy);
+         }
+      }
+   }
+
+   /** The first field (every instance field of Cell) that differs, or null. */
+   private static String difference(Cell own, Cell early) {
+      java.lang.reflect.Field[] fields = cellFields;
+      try {
+         if (fields == null) {
+            java.util.List<java.lang.reflect.Field> list = new java.util.ArrayList<>();
+            for (java.lang.reflect.Field field : Cell.class.getDeclaredFields()) {
+               if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                  field.setAccessible(true);
+                  list.add(field);
+               }
+            }
+
+            fields = list.toArray(new java.lang.reflect.Field[0]);
+            cellFields = fields;
+         }
+
+         for (java.lang.reflect.Field field : fields) {
+            Object a = field.get(own);
+            Object b = field.get(early);
+            if (!java.util.Objects.equals(a, b)) {
+               return field.getName() + ": FreeTerraForged " + a + ", dry pass " + b;
+            }
+         }
+      } catch (ReflectiveOperationException | RuntimeException failure) {
+         return "(fields not read: " + failure + ")";
+      }
+
+      return null;
+   }
+
    /** The block's table holder: made by the first thread to ask (dry pass and GPU job), waited for by the others. */
    private static Block block(Heightmap heightmap, int blockX, int blockZ) {
       BlockKey blockKey = new BlockKey(heightmap, blockX, blockZ);
@@ -180,12 +359,13 @@ public final class FtfRawBlocks {
 
                Block dropped = BLOCKS_KEPT.remove(oldest);
                if (dropped != null) {
+                  dropped.early = null;
                   TileNoiseGpu.end(dropped.key);
                }
             }
 
             try {
-               mine.table.complete(make(heightmap, mine.key, blockX, blockZ));
+               mine.table.complete(make(heightmap, mine, blockX, blockZ));
             } catch (Throwable failure) {
                mine.table.completeExceptionally(failure);
                throw failure;
@@ -211,7 +391,8 @@ public final class FtfRawBlocks {
    }
 
    /** The block's dry pass over its 64 x 64 columns and the GPU job for what they asked. */
-   private static TileNoiseGpu.Table make(Heightmap heightmap, Object key, int blockX, int blockZ) {
+   private static TileNoiseGpu.Table make(Heightmap heightmap, Block block, int blockX, int blockZ) {
+      Object key = block.key;
       long start = System.nanoTime();
       TileNoiseGpu.allPopulators = true;
       int size = BLOCK * 16;
@@ -226,17 +407,24 @@ public final class FtfRawBlocks {
       TileNoise.batch(table);
       TileNoise.record(true);
       IntArrayList[] needs;
+      Cell[] early = reuseOn() ? new Cell[size * size] : null;
+      Reuse reuse = REUSE.get();
       try {
          Cell scratch = new Cell();
+         reuse.begin(early, minX, minZ, true);
          for (int dz = 0; dz < size; dz++) {
             for (int dx = 0; dx < size; dx++) {
-               heightmap.applyTerrain(scratch.reset(), minX + dx, minZ + dz);
+               reuse.current = scratch.reset();
+               heightmap.applyTerrain(scratch, minX + dx, minZ + dz);
             }
          }
       } finally {
+         reuse.end();
          needs = TileNoise.record(false);
          TileNoise.batch(null);
       }
+
+      block.early = early;
 
       TileNoiseGpu.fill(table, needs);
       BLOCKS.increment();
@@ -358,12 +546,12 @@ public final class FtfRawBlocks {
 
    public static String summary() {
       long blocks = Math.max(1, BLOCKS.sum());
-      return String.format(Locale.ROOT, "WGA GPU raw chunk blocks: %,d chunks made from %,d block tables (dry pass and GPU %.1f ms per table); %s", CHUNKS.sum(),
-         BLOCKS.sum(), TABLE_NANOS.sum() / 1.0e6 / blocks, TileNoiseGpu.summary());
+      return String.format(Locale.ROOT, "WGA GPU raw chunk blocks: %,d chunks made from %,d block tables (dry pass and GPU %.1f ms per table); terrain reuse: %,d columns from the dry pass, checked %,d%s; %s", CHUNKS.sum(),
+         BLOCKS.sum(), TABLE_NANOS.sum() / 1.0e6 / blocks, REUSED.sum(), REUSE_CHECKED.sum(), reuseOff ? " (off: " + reuseWhy + ")" : "", TileNoiseGpu.summary());
    }
 
    public static void clearWorld() {
-      for (Block block : BLOCKS_KEPT.values()) TileNoiseGpu.end(block.key);
+      for (Block block : BLOCKS_KEPT.values()) { block.early = null; TileNoiseGpu.end(block.key); }
       BLOCKS_KEPT.clear(); BLOCK_ORDER.clear();
    }
 }

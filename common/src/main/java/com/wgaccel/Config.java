@@ -96,6 +96,7 @@ public final class Config {
    public static final Setting<Boolean> FTF_FAST_CONTINENTS;
    public static final Setting<Boolean> FTF_COLUMN_SEARCH;
    public static final Setting<Boolean> FTF_LAND_VALUES;
+   public static final Setting<Boolean> FTF_TERRAIN_REUSE;
    public static final Setting<Boolean> FTF_REGION_PREFETCH;
    public static final Setting<Boolean> FTF_REGIONS_AHEAD;
    public static final Setting<Integer> FTF_FILTERED_CHUNK_CACHE;
@@ -596,6 +597,12 @@ public final class Config {
             "per thread. Every 256th kept answer is also asked from the continent and compared, and a difference turns this off.",
             "The same world.")
          .define("ftfLandValues", true), true, true).under(CPU_IMPROVEMENTS, false);
+      FTF_TERRAIN_REUSE = Setting.of(builder
+         .comment("FreeTerraForged's raw chunks with the GPU's populators (gpuTileNoise): each column's terrain runs twice, once in its",
+            "block's dry pass and once for real. The continent and region parts come first and do not use the populators: the real",
+            "pass starts from the dry pass's cell after them instead of running them again. Every 64th column is also run",
+            "FreeTerraForged's way and every field compared, and a difference turns this off. The same world.")
+         .define("ftfTerrainReuse", true), true, true).under(CPU_IMPROVEMENTS, false);
       FTF_REGION_PREFETCH = Setting.of(builder
          .comment("FreeTerraForged 1.0.0013's region filter grids (4 x 4 chunks, from its 23 Oct 2026 build): the region's 36 raw",
             "chunks made in parallel on 4 threads of our own before its one thread walks them, while every other thread wanting",
