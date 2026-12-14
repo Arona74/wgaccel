@@ -168,7 +168,9 @@ public final class GpuBiomes {
          return;
       }
 
-      if (com.wgaccel.ftf.FtfSlowPaths.isTilelessTerraForged(overworld) && !Config.GPU_BIOMES.overriddenNow()) {
+      // Tileless FreeTerraForged before 1.0.0036: the CPU was faster (0.64.1); from 1.0.0036 the GPU settles ties too.
+      if (!com.wgaccel.ftf.FtfVersion.DETERMINISTIC_BIOMES && com.wgaccel.ftf.FtfSlowPaths.isTilelessTerraForged(overworld)
+         && !Config.GPU_BIOMES.overriddenNow()) {
          WorldgenAccelerator.LOG.info("WGA GPU biomes: off on FreeTerraForged tileless preset");
          return;
       }
@@ -314,8 +316,9 @@ public final class GpuBiomes {
             table.extraIds, table.deferredNumber);
       }
 
-      WorldgenAccelerator.LOG.info(String.format(Locale.ROOT, "WGA GPU biomes: %d CellSampler inputs, a table of %,d points (%d biomes), ocean projection to %d",
-         codegen.cellSamplers().size(), table.values.size(), table.biomeCount, table.targetMax));
+      WorldgenAccelerator.LOG.info(String.format(Locale.ROOT, "WGA GPU biomes: %d CellSampler inputs, a table of %,d points (%d biomes), ocean projection to %d; %s",
+         codegen.cellSamplers().size(), table.values.size(), table.biomeCount, table.targetMax,
+         table.placesKept ? "ties settled on the GPU (FreeTerraForged's earliest-entry order)" : "ties left to the CPU"));
       return new Program(random, List.copyOf(codegen.cellSamplers()), table, gpu, vanilla);
    }
 

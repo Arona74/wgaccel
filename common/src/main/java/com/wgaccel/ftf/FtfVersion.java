@@ -21,6 +21,11 @@ public final class FtfVersion {
     * macroBiomeId bias * 1.33334F, and UpliftRiverCarver adds maxZone4RadiusSq early exit plus mountain vertical fadeout.
     */
    public static final boolean MOUNTAIN_FADES = atLeast("1.0.0027");
+   /**
+    * FreeTerraForged 1.0.0036 and later: biome searches go through DeterministicParameterIndex (ties to the earliest table
+    * entry), so the GPU settles ties itself and GPU biomes pay off on the tileless preset too (r1000 0:38 -> 0:34, 14 Dec 2026).
+    */
+   public static final boolean DETERMINISTIC_BIOMES = atLeast("1.0.0036");
 
    private FtfVersion() {
    }

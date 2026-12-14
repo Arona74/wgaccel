@@ -265,6 +265,8 @@ public final class BiomeKernels {
          // The search through Minecraft's R-tree (flattened): depth first, a child entered while its box distance is at most
          // the best so far, so every point at the smallest distance is seen; chosen = its biome's number, tied when points of
          // two biomes share the smallest distance (the CPU's answer then depends on its last result: left to the CPU).
+         // FreeTerraForged 1.0.0036+ (DeterministicParameterIndex): a leaf's first holds -(its place in the table + 1) and
+         // the smallest (distance, place) wins, so such a tie is settled here (0: no place, a tie stays the CPU's).
          extern "C" __global__ void biomeTreeSearch(const long long* in, int n, const int* bounds, const int* first, const int* count, const int* biome,
                                                     int sourceMin, int sourceMax, int targetMax, long long* out, int* chosen, int* tied) {
              int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -280,6 +282,7 @@ public final class BiomeKernels {
              for (int k = 0; k < 6; k++) out[i * 6 + k] = t[k];
              long long best = 0x7fffffffffffffffLL;
              int bestBiome = -1;
+             int bestPlace = 0;
              int tie = 0;
              // Nearest children first (each node's children by box distance, the nearest on top), so the first leaf
              // reached is already close and far branches are cut; a node is still entered while its distance is at
@@ -297,10 +300,18 @@ public final class BiomeKernels {
                  if (d > best) continue;
                  int c = count[node];
                  if (c == 0) {
+                     int place = first[node];
                      if (d < best) {
                          best = d;
                          bestBiome = biome[node];
+                         bestPlace = place;
                          tie = 0;
+                     } else if (place < 0 && bestPlace < 0) {
+                         // The same distance: the earlier place in the table (-(place + 1) is larger) wins.
+                         if (place > bestPlace) {
+                             bestBiome = biome[node];
+                             bestPlace = place;
+                         }
                      } else if (biome[node] != bestBiome) {
                          tie = 1;
                      }
@@ -378,10 +389,12 @@ public final class BiomeKernels {
              return bq_occupancy(seed, bx, by, bz, size, vsize);
          }
          // Climate.ParameterList.findValue through its R-tree from a root (nearest children first; every node at most the
-         // best distance entered, so ties are found): the biome's number, *tie set when two biomes share the smallest distance.
+         // best distance entered, so ties are found): the biome's number, *tie set when two biomes share the smallest distance
+         // (unless the leaves carry their places in the table, FreeTerraForged 1.0.0036+, as in biomeTreeSearch).
          __device__ int bq_treeFind(const long long* t, int root, const int* bounds, const int* first, const int* count, const int* biome, int* tie) {
              long long best = 0x7fffffffffffffffLL;
              int bestBiome = -1;
+             int bestPlace = 0;
              int tied = 0;
              int stack[96];
              long long stackD[96];
@@ -395,10 +408,18 @@ public final class BiomeKernels {
                  if (d > best) continue;
                  int c = count[node];
                  if (c == 0) {
+                     int place = first[node];
                      if (d < best) {
                          best = d;
                          bestBiome = biome[node];
+                         bestPlace = place;
                          tied = 0;
+                     } else if (place < 0 && bestPlace < 0) {
+                         // FreeTerraForged 1.0.0036+: the same distance, the earlier place in the table wins.
+                         if (place > bestPlace) {
+                             bestBiome = biome[node];
+                             bestPlace = place;
+                         }
                      } else if (biome[node] != bestBiome) {
                          tied = 1;
                      }

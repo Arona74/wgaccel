@@ -47,6 +47,11 @@ public final class BiomeTable {
    public int[] extraRoots = new int[0];
    public long[] extraTargetMax = new long[0];
    public int deferredNumber = -1;
+   /**
+    * FreeTerraForged 1.0.0036+: its searches are DeterministicParameterIndex's (the smallest distance, then the earliest
+    * place in the table), so the leaves carry their places and the GPU settles ties itself (else ties are the CPU's).
+    */
+   public boolean placesKept;
    /** C1: FreeTerraForged's spatial resolver (region cell -> provider), or null. */
    public Object spatialResolver;
 
@@ -111,7 +116,28 @@ public final class BiomeTable {
          extraTargetMax[i - 1] = otherProjection == null ? sourceMax : (Long)field(otherProjection, "targetMax");
       }
 
-      BiomeTable result = of(id, table, sourceMin, sourceMax, targetMax, extras);
+      // FreeTerraForged 1.0.0036+ searches each provider's table with its own DeterministicParameterIndex (kept per
+      // provider in candidateIndices): ties go to the earliest entry, whatever the thread searched before.
+      boolean places;
+      try {
+         places = field(selection, "candidateIndices") != null;
+      } catch (NoSuchFieldException absent) {
+         places = false;
+      }
+
+      BiomeTable result;
+      try {
+         result = of(id, table, sourceMin, sourceMax, targetMax, extras, places);
+      } catch (IllegalStateException unmatched) {
+         if (!places) {
+            throw unmatched;
+         }
+
+         // The leaves could not be matched to their table places: ties stay the CPU's, as before 1.0.0036.
+         com.wgaccel.WorldgenAccelerator.LOG.warn("WGA GPU biomes: ties stay on the CPU ({})", unmatched.getMessage());
+         result = of(id, table, sourceMin, sourceMax, targetMax, extras, false);
+      }
+
       result.extraIds.addAll(extraIds);
       result.extraCandidates.addAll(extras);
       result.extraTargetMax = extraTargetMax;
@@ -129,11 +155,11 @@ public final class BiomeTable {
     * kernels skip it when the target and source maxima are equal).
     */
    public static BiomeTable ofParameters(Object id, Climate.ParameterList<?> table) throws ReflectiveOperationException {
-      return of(id, table, 0L, 0L, 0L, List.of());
+      return of(id, table, 0L, 0L, 0L, List.of(), false);
    }
 
-   private static BiomeTable of(Object id, Climate.ParameterList<?> table, long sourceMin, long sourceMax, long targetMax, List<Climate.ParameterList<?>> extras)
-         throws ReflectiveOperationException {
+   private static BiomeTable of(Object id, Climate.ParameterList<?> table, long sourceMin, long sourceMax, long targetMax, List<Climate.ParameterList<?>> extras,
+         boolean places) throws ReflectiveOperationException {
       List<? extends Pair<Climate.ParameterPoint, ?>> values = table.values();
       int[] points = new int[values.size() * 14];
       int[] biomeIds = new int[values.size()];
@@ -157,6 +183,7 @@ public final class BiomeTable {
 
       // Minecraft's R-tree over the same table, breadth first so every node's children are contiguous.
       Trees trees = new Trees(distinct, biomes);
+      trees.places = places;
       trees.add(table);
       int[] roots = new int[extras.size()];
       for (int i = 0; i < extras.size(); i++) {
@@ -166,13 +193,15 @@ public final class BiomeTable {
       BiomeTable result = new BiomeTable(id, table, values, points, biomeIds, distinct.size(), sourceMin, sourceMax, targetMax, biomes, trees.bounds(),
          trees.first(), trees.count(), trees.biome(), distinct);
       result.extraRoots = roots;
+      result.placesKept = places;
       return result;
    }
 
    /**
     * Minecraft R-trees flattened one after another into one set of node arrays (each tree's nodes breadth first, so a
     * node's children are contiguous; leaves numbered by biome, a new biome added to the numbering). The first tree's
-    * root is node 0.
+    * root is node 0. With {@link #places} a leaf's first holds -(its place in its table + 1) (FreeTerraForged
+    * 1.0.0036+'s tie order); else 0, as a leaf has no children.
     */
    public static final class Trees {
       private final Map<Object, Integer> numbering;
@@ -181,6 +210,8 @@ public final class BiomeTable {
       private final it.unimi.dsi.fastutil.ints.IntArrayList first = new it.unimi.dsi.fastutil.ints.IntArrayList();
       private final it.unimi.dsi.fastutil.ints.IntArrayList count = new it.unimi.dsi.fastutil.ints.IntArrayList();
       private final it.unimi.dsi.fastutil.ints.IntArrayList biome = new it.unimi.dsi.fastutil.ints.IntArrayList();
+      /** Whether leaves get their places in the table (see the class comment). */
+      public boolean places;
 
       public Trees(Map<Object, Integer> numbering, List<Object> biomes) {
          this.numbering = numbering;
@@ -191,6 +222,18 @@ public final class BiomeTable {
       public int add(Climate.ParameterList<?> table) throws ReflectiveOperationException {
          Object root = field(field(table, "index"), "root");
          int base = this.count.size();
+         // Each entry's place, by its value and its seven parameters as its leaf has them (equal entries: earliest first).
+         Map<Object, Map<List<Long>, java.util.ArrayDeque<Integer>>> places = this.places ? new IdentityHashMap<>() : null;
+         if (places != null) {
+            List<? extends Pair<Climate.ParameterPoint, ?>> values = table.values();
+            for (int i = 0; i < values.size(); i++) {
+               Climate.ParameterPoint point = values.get(i).getFirst();
+               places.computeIfAbsent(values.get(i).getSecond(), key -> new java.util.HashMap<>())
+                  .computeIfAbsent(key(new Object[] {point.temperature(), point.humidity(), point.continentalness(), point.erosion(), point.depth(),
+                     point.weirdness(), new Climate.Parameter(point.offset(), point.offset())}), key -> new java.util.ArrayDeque<>()).add(i);
+            }
+         }
+
          List<Object> nodes = new java.util.ArrayList<>();
          nodes.add(root);
          List<int[]> ranges = new java.util.ArrayList<>();
@@ -221,11 +264,20 @@ public final class BiomeTable {
                this.bounds.add(Math.toIntExact(parameter.max()));
             }
 
-            this.first.add(ranges.get(i)[0]);
-            this.count.add(ranges.get(i)[1]);
             int number = 0;
+            int first = ranges.get(i)[0];
             if (ranges.get(i)[1] == 0) {
                Object value = field(node, "value");
+               if (places != null) {
+                  Map<List<Long>, java.util.ArrayDeque<Integer>> byPoint = places.get(value);
+                  java.util.ArrayDeque<Integer> at = byPoint == null ? null : byPoint.get(key(space));
+                  if (at == null || at.isEmpty()) {
+                     throw new IllegalStateException("an R-tree leaf with no entry of its own in the table (" + value + ")");
+                  }
+
+                  first = -(at.poll() + 1);
+               }
+
                Integer known = this.numbering.get(value);
                if (known == null) {
                   known = this.numbering.size();
@@ -236,10 +288,34 @@ public final class BiomeTable {
                number = known;
             }
 
+            this.first.add(first);
+            this.count.add(ranges.get(i)[1]);
             this.biome.add(number);
          }
 
+         if (places != null) {
+            for (Map<List<Long>, java.util.ArrayDeque<Integer>> byPoint : places.values()) {
+               for (java.util.ArrayDeque<Integer> left : byPoint.values()) {
+                  if (!left.isEmpty()) {
+                     throw new IllegalStateException("table entries with no R-tree leaf (" + left.size() + " at place " + left.peek() + ")");
+                  }
+               }
+            }
+         }
+
          return base;
+      }
+
+      /** A point's seven parameters (offset last), as min and max each. */
+      private static List<Long> key(Object[] space) {
+         Long[] key = new Long[14];
+         for (int k = 0; k < 7; k++) {
+            Climate.Parameter parameter = (Climate.Parameter)space[k];
+            key[2 * k] = parameter.min();
+            key[2 * k + 1] = parameter.max();
+         }
+
+         return List.of(key);
       }
 
       public int[] bounds() {

@@ -137,7 +137,7 @@ public final class BiomesAhead {
          return;
       }
 
-      if (com.wgaccel.ftf.FtfSlowPaths.isTilelessTerraForged(overworld)
+      if (!com.wgaccel.ftf.FtfVersion.DETERMINISTIC_BIOMES && com.wgaccel.ftf.FtfSlowPaths.isTilelessTerraForged(overworld)
          && !Config.GPU_BIOMES_AHEAD.overriddenNow()
          && !Config.GPU_BIOMES.overriddenNow()) {
          WorldgenAccelerator.LOG.info("WGA biomes ahead: off on FreeTerraForged tileless preset");

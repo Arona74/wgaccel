@@ -70,7 +70,7 @@ Generating a chunk runs through several stages: biomes, 3D noise fill (stone, aq
 | Stage | GPU (OpenCL default; CUDA/HIP optional) | CPU |
 | --- | --- | --- |
 | **FTF tiles / cells** | Tile noise & erosion/cliff filters (`1.0.0010` tiled builds) | Larger tile/region caches (`tileCacheTiles`, `FtfRegionsAhead`), river noise fade skips (`FtfRiverSkip`) |
-| **Biomes** | Biome climate & decoration kernels (`gpuBiomes` off by default on tileless FTF where CPU is faster) | Flattened R-tree search (`ClimateSearch`), column climate + Still Life bridge cache (`ClimateColumns`), reused column terrain/roles/underground banding (`BiomeFill`) |
+| **Biomes** | Biome climate & decoration kernels (`gpuBiomes` off by default on tileless FTF before `1.0.0036`, where the CPU is faster; on from `1.0.0036`, ties settled on the GPU) | Flattened R-tree search (`ClimateSearch`), column climate + Still Life bridge cache (`ClimateColumns`), reused column terrain/roles/underground banding (`BiomeFill`) |
 | **3D noise fill** | Final density, aquifers, ore veins, structure Beardifier (`GpuNoiseFill` + aligned `clampWrapCells` look-ahead) | Cut fill height above ground (`FillToGround`), indexed interpolator loops (`FastNoiseInterpolator`) |
 | **Surface** | Batched OpenCL surface rule trees & prepass column warps (`GpuSurface` + `SurfaceCodegen`) | Direct section block/biome reads (`RegionSectionCache`), Nature's Spirit pillar fast-path (`NaturesSpiritPillars`) |
 | **Features & Carvers** | — | Hoisted `OreFeature` spans (`FastOreDoPlace`), whole-box `DiskFeature` batching (`DiskColumns`), compiled predicate/placement streams (`FastPredicates`, `PlacementStreams`), sculk & dripstone section scans, carver band skip (`WorldCarverMixin`) |
@@ -102,7 +102,7 @@ WGAccel includes `[version_support]` checks (`warnUnsupportedVersions = true` by
 | Mod | Verified Version(s) | Notes |
 | --- | --- | --- |
 | **Minecraft / loader** | `1.21.1` NeoForge (`21.1.x`) and Fabric; `26.1.2` NeoForge and Fabric | `wgaccel-neoforge-<version>+mc<minecraft>.jar` or `wgaccel-fabric-...` (Fabric needs Fabric API). On `26.1.2` the GPU runs through OpenCL (no CUDA) |
-| **FreeTerraForged** | `1.0.0010` – `1.0.0034` | Full support including tileless chunk cells and `experimentalMountainFades` (`1.0.0027+`) |
+| **FreeTerraForged** | `1.0.0010` – `1.0.0038` | Full support including tileless chunk cells and `experimentalMountainFades` (`1.0.0027+`) |
 | **C2ME** | `0.4.0-alpha.0.122` – `0.124`; on `26.1.2` also `0.4.0-alpha.0.65` and `0.78` (Conquest Reforged EA-5) | Recommended. Its aquifer rewrite runs on the GPU too. Do **not** install `c2me-opts-accel-opencl` |
 | **Lithium / ScalableLux / FerriteCore** | `0.15.4` / `0.3.0-alpha.0.8` / `7.0.3` | Strongly recommended (`ScalableLux` prevents heavy chunk lighting stalls on servers) |
 | **Chunky** | `1.4.23` | Supported; WGAccel tunes `chunky.maxWorkingCount` automatically when `0` |
