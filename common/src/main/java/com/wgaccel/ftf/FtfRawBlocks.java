@@ -425,6 +425,16 @@ public final class FtfRawBlocks {
       }
 
       block.early = early;
+      // The climate's rows (ftfClimateGpu): every column of the block (the real pass samples it at each).
+      int climate = TileNoiseGpu.climateNumber(table);
+      if (climate >= 0 && needs != null && climate < needs.length && FtfClimateGpu.on()) {
+         IntArrayList all = new IntArrayList(size * size);
+         for (int i = 0; i < size * size; i++) {
+            all.add(i);
+         }
+
+         needs[climate] = all;
+      }
 
       TileNoiseGpu.fill(table, needs);
       BLOCKS.increment();
@@ -547,7 +557,7 @@ public final class FtfRawBlocks {
    public static String summary() {
       long blocks = Math.max(1, BLOCKS.sum());
       return String.format(Locale.ROOT, "WGA GPU raw chunk blocks: %,d chunks made from %,d block tables (dry pass and GPU %.1f ms per table); terrain reuse: %,d columns from the dry pass, checked %,d%s; %s", CHUNKS.sum(),
-         BLOCKS.sum(), TABLE_NANOS.sum() / 1.0e6 / blocks, REUSED.sum(), REUSE_CHECKED.sum(), reuseOff ? " (off: " + reuseWhy + ")" : "", TileNoiseGpu.summary());
+         BLOCKS.sum(), TABLE_NANOS.sum() / 1.0e6 / blocks, REUSED.sum(), REUSE_CHECKED.sum(), reuseOff ? " (off: " + reuseWhy + ")" : "", TileNoiseGpu.summary() + FtfClimateGpu.summary());
    }
 
    public static void clearWorld() {

@@ -54,6 +54,8 @@ public final class TileNoiseGpu {
       final Gpu gpu;
       final long epoch;
       final ResourcePool<Evaluation> buffers;
+      /** The climate's number (its four rows at raw block columns: {@link com.wgaccel.ftf.FtfClimateGpu}), or -1. */
+      int climate = -1;
 
       Program(float frequency, List<Object> populators, long[] costs, Gpu gpu) {
          this.frequency = frequency;
@@ -261,6 +263,7 @@ public final class TileNoiseGpu {
          PROGRAMS.clear();
       }
       TABLES.clear(); BUILDING.clear();
+      com.wgaccel.ftf.FtfClimateGpu.clearWorld();
       for (Object value : old) if (value instanceof Program p && p.buffers != null) {
          try { p.buffers.close(); }
          catch (RuntimeException problem) { WorldgenAccelerator.LOG.warn("WGA populator buffer cleanup: {}", problem.toString()); }
@@ -318,10 +321,12 @@ public final class TileNoiseGpu {
             int points = cells.size();
             float[] x = new float[points];
             float[] z = new float[points];
+            // The climate's rows take the block column itself (its warp and frequency are in its trees).
+            float frequency = n == p.climate ? 1.0F : p.frequency;
             for (int i = 0; i < points; i++) {
                int cell = cells.getInt(i);
-               x[i] = (float)(table.minX + cell % table.size) * p.frequency;
-               z[i] = (float)(table.minZ + cell / table.size) * p.frequency;
+               x[i] = (float)(table.minX + cell % table.size) * frequency;
+               z[i] = (float)(table.minZ + cell / table.size) * frequency;
             }
 
             float[] out = new float[4 * points];
@@ -371,6 +376,32 @@ public final class TileNoiseGpu {
 
       int cell = table.cell(worldX, worldZ);
       if (state[cell] != 1) {
+         return false;
+      }
+
+      float[] values = table.values[n];
+      for (int k = 0; k < 4; k++) {
+         out[k] = values[4 * cell + k];
+      }
+
+      return true;
+   }
+
+   /** The table's climate number, or -1 when the climate is not on the GPU. */
+   public static int climateNumber(Table table) {
+      return table.program.climate;
+   }
+
+   /** The climate's four values at the block column (macro biome, moisture, temperature, erosion) when the GPU made them sure. */
+   public static boolean climate(Table table, int worldX, int worldZ, float[] out) {
+      int n = table.program.climate;
+      if (n < 0 || table.program.epoch != EPOCH.get() || !table.contains(worldX, worldZ)) {
+         return false;
+      }
+
+      byte[] state = table.state[n];
+      int cell = table.cell(worldX, worldZ);
+      if (state == null || state[cell] != 1) {
          return false;
       }
 
@@ -525,6 +556,32 @@ public final class TileNoiseGpu {
          }
       }
 
+      // The climate's noises (ftfClimateGpu): one more entry of four rows, made at every block column.
+      Object climateKey = null;
+      if (Config.FTF_CLIMATE_GPU.getAsBoolean()) {
+         try {
+            Object module = NoiseCodegen.invoke(NoiseCodegen.invoke(heightmap, "climate"), "biomeNoise");
+            Object[] rows = com.wgaccel.ftf.FtfClimateGpu.rows(module);
+            long[] cost = new long[4];
+            for (int k = 0; k < 4; k++) {
+               codegen.function(rows[k]);
+               cost[k] = Math.max(1, codegen.cost(rows[k]));
+            }
+
+            for (int k = 0; k < 4; k++) {
+               names.add(codegen.function(rows[k]));
+               rowCosts.add(cost[k]);
+            }
+
+            chosen.add(module);
+            climateKey = module;
+         } catch (NoiseCodegen.Unsupported missing) {
+            WorldgenAccelerator.LOG.info("WGA GPU tile noise: the climate stays on the CPU (no GPU version of {})", missing.kind);
+         } catch (Exception failure) {
+            WorldgenAccelerator.LOG.info("WGA GPU tile noise: the climate stays on the CPU ({})", failure.toString());
+         }
+      }
+
       if (chosen.isEmpty()) {
          WorldgenAccelerator.LOG.info("WGA GPU tile noise: none of the {} terrain populators found has a GPU version ({} unsupported; kinds without one: {})",
             found.size(), unsupported, missingKinds);
@@ -543,7 +600,14 @@ public final class TileNoiseGpu {
       WorldgenAccelerator.LOG.info(String.format(Locale.ROOT,
          "WGA GPU tile noise: %d of %d terrain populators on the GPU (%d without a GPU version: %s; the rest cheap), costliest %,d noise samples per column; compiled in %.0f ms",
          chosen.size(), found.size(), unsupported, missingKinds, maxCost, (System.nanoTime() - compileStart) / 1.0e6));
-      return new Program(frequency, chosen, rowCosts.stream().mapToLong(Long::longValue).toArray(), gpu);
+      Program made = new Program(frequency, chosen, rowCosts.stream().mapToLong(Long::longValue).toArray(), gpu);
+      if (climateKey != null) {
+         made.climate = made.numbers.get(climateKey);
+         com.wgaccel.ftf.FtfClimateGpu.ready(climateKey);
+         WorldgenAccelerator.LOG.info("WGA GPU tile noise: the climate's noises on the GPU too (every block column)");
+      }
+
+      return made;
    }
 
    /** The populator's noise tree for this part (base, height, erosion, weirdness); the erosion one replaced when unused is given. */

@@ -97,6 +97,7 @@ public final class Config {
    public static final Setting<Boolean> FTF_COLUMN_SEARCH;
    public static final Setting<Boolean> FTF_LAND_VALUES;
    public static final Setting<Boolean> FTF_TERRAIN_REUSE;
+   public static final Setting<Boolean> FTF_CLIMATE_GPU;
    public static final Setting<Boolean> FTF_REGION_PREFETCH;
    public static final Setting<Boolean> FTF_REGIONS_AHEAD;
    public static final Setting<Integer> FTF_FILTERED_CHUNK_CACHE;
@@ -603,6 +604,12 @@ public final class Config {
             "pass starts from the dry pass's cell after them instead of running them again. Every 64th column is also run",
             "FreeTerraForged's way and every field compared, and a difference turns this off. The same world.")
          .define("ftfTerrainReuse", true), true, true).under(CPU_IMPROVEMENTS, false);
+      FTF_CLIMATE_GPU = Setting.of(builder
+         .comment("FreeTerraForged's climate noises (macro biome, moisture, temperature, erosion, with their warps) made on the GPU",
+            "with the raw chunk blocks' populators (gpuTileNoise), at every column; the climate of the column being made takes",
+            "them (2.7% of all CPU in a 14 Dec 2026 profile, r1000). Every 64th column is also worked out by FreeTerraForged and",
+            "compared bit for bit, and a difference turns this off. Read when the GPU program is made (a world's start). The same world.")
+         .define("ftfClimateGpu", true), true, true).under(CPU_IMPROVEMENTS, false);
       FTF_REGION_PREFETCH = Setting.of(builder
          .comment("FreeTerraForged 1.0.0013's region filter grids (4 x 4 chunks, from its 23 Oct 2026 build): the region's 36 raw",
             "chunks made in parallel on 4 threads of our own before its one thread walks them, while every other thread wanting",

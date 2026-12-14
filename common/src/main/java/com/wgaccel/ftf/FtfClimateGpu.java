@@ -1,0 +1,202 @@
+package com.wgaccel.ftf;
+
+import com.wgaccel.Config;
+import com.wgaccel.WorldgenAccelerator;
+import com.wgaccel.gen.TileNoise;
+import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
+import etcodehome.freeterraforged.world.worldgen.noise.module.Noises;
+import java.lang.reflect.Field;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.atomic.LongAdder;
+
+/**
+ * FreeTerraForged's climate noises on the GPU (config ftfClimateGpu, with the raw chunk blocks' GPU populators). For
+ * every column ClimateModule.apply warps the column ({@code x + warpX(x, z) * warpStrength}), scales it by the biome
+ * frequency and samples four noises there: the macro biome, moisture, temperature and erosion, each with two
+ * warpPerlin layers (about 2.7% of all CPU in a 14 Dec 2026 profile, r1000). Each is written as one tree of
+ * FreeTerraForged's own nodes, Warp(Frequency(noise, biomeFreq), DomainWarp(warpX, warpZ, warpStrength)), the same
+ * float operations at the raw column, and made with the block's populators at every column ({@link
+ * com.wgaccel.gpu.TileNoiseGpu}). In the real pass, ClimateModule's own call for the column being made (not its edge
+ * call at shifted coordinates, nor anyone else's) takes the four values; every 64th column is worked out by
+ * FreeTerraForged too and compared bit for bit, and a difference turns this off.
+ */
+public final class FtfClimateGpu {
+   private static final int CHECK_EVERY = 64;
+
+   private static final class State {
+      Object module;
+      Noise[] noises;
+      final float[] values = new float[4];
+      boolean have;
+      boolean checking;
+      int checked;
+      long columns;
+      int used;
+   }
+
+   private static final ThreadLocal<State> STATE = ThreadLocal.withInitial(State::new);
+   /** Per ClimateModule: its four noises (macro biome, moisture, temperature, erosion or null), once its rows are on the GPU. */
+   private static final Map<Object, Noise[]> NOISES = Collections.synchronizedMap(new IdentityHashMap<>());
+   private static volatile Object lastModule;
+   private static volatile Noise[] lastNoises;
+   /** Made while a program is built: the module's noises, until {@link #ready}. */
+   private static final Map<Object, Noise[]> PENDING = Collections.synchronizedMap(new IdentityHashMap<>());
+   private static final LongAdder USED = new LongAdder();
+   private static final LongAdder CHECKED = new LongAdder();
+   private static volatile boolean off;
+   private static volatile String why = "";
+
+   private FtfClimateGpu() {
+   }
+
+   public static boolean on() {
+      return !off && Config.FTF_CLIMATE_GPU.getAsBoolean() && TileNoise.on();
+   }
+
+   /** The module's four rows for the GPU (erosion a constant 0 where the module has none: then it stays the CPU's). */
+   public static Object[] rows(Object module) throws ReflectiveOperationException {
+      float biomeFreq = field(module, "biomeFreq").getFloat(module);
+      float warpStrength = field(module, "warpStrength").getFloat(module);
+      Noise warpX = (Noise)field(module, "warpX").get(module);
+      Noise warpZ = (Noise)field(module, "warpZ").get(module);
+      Noise[] noises = {(Noise)field(module, "macroBiomeNoise").get(module), (Noise)field(module, "moisture").get(module),
+         (Noise)field(module, "temperature").get(module), erosion(module)};
+      // DomainWarp's own constructor with the warps as they are (Domains.domain would map them to -0.5..0.5 first).
+      Class<?> type = Class.forName("etcodehome.freeterraforged.world.worldgen.noise.domain.DomainWarp");
+      java.lang.reflect.Constructor<?> make = type.getDeclaredConstructor(Noise.class, Noise.class, Noise.class, Noise.class, Noise.class);
+      make.setAccessible(true);
+      Object domain = make.newInstance(warpX, warpZ, warpX, warpZ, Noises.constant(warpStrength));
+      Object[] rows = new Object[4];
+      for (int k = 0; k < 4; k++) {
+         rows[k] = noises[k] == null ? Noises.zero()
+            : Noises.warp(Noises.frequency(noises[k], biomeFreq, biomeFreq), (etcodehome.freeterraforged.world.worldgen.noise.domain.Domain)domain);
+      }
+
+      PENDING.put(module, noises);
+      return rows;
+   }
+
+   /** The module's rows are in a program now. */
+   public static void ready(Object module) {
+      Noise[] noises = PENDING.remove(module);
+      if (noises != null) {
+         NOISES.put(module, noises);
+      }
+   }
+
+   private static Noise erosion(Object module) throws IllegalAccessException {
+      try {
+         return (Noise)field(module, "erosion").get(module);
+      } catch (NoSuchFieldException older) {
+         return null;
+      }
+   }
+
+   /**
+    * ClimateModule.apply starts at (x, z) (sampling the climate or not): its four values from the GPU when this is the
+    * block column being made.
+    */
+   public static void enter(Object module, float x, float z, boolean sampleClimate) {
+      State state = STATE.get();
+      state.have = false;
+      state.checking = false;
+      if (!sampleClimate || off) {
+         return;
+      }
+
+      Noise[] noises = noises(module);
+      if (noises == null || !on() || !TileNoise.climate(x, z, state.values)) {
+         return;
+      }
+
+      state.module = module;
+      state.noises = noises;
+      if (++state.columns % CHECK_EVERY == 0) {
+         state.checking = true;
+         state.checked = 0;
+      } else {
+         state.have = true;
+      }
+   }
+
+   /** One of ClimateModule.apply's Noise.compute calls. */
+   public static float compute(Object module, Noise noise, float x, float z, int seed) {
+      State state = STATE.get();
+      if (!(state.have || state.checking) || state.module != module || seed != 0) {
+         return noise.compute(x, z, seed);
+      }
+
+      Noise[] noises = state.noises;
+      int k = noise == noises[0] ? 0 : noise == noises[1] ? 1 : noise == noises[2] ? 2 : noise == noises[3] ? 3 : -1;
+      if (k < 0) {
+         return noise.compute(x, z, seed);
+      }
+
+      if (state.have) {
+         if (++state.used >= 4096) {
+            USED.add(state.used);
+            state.used = 0;
+         }
+
+         return state.values[k];
+      }
+
+      float own = noise.compute(x, z, seed);
+      if (Float.floatToRawIntBits(own) != Float.floatToRawIntBits(state.values[k])) {
+         turnOff(String.format(Locale.ROOT, "%s at (%s, %s): FreeTerraForged %s, GPU %s", new String[]{"macro biome", "moisture", "temperature", "erosion"}[k],
+            x, z, own, state.values[k]));
+         state.checking = false;
+      } else if (++state.checked == (noises[3] == null ? 3 : 4)) {
+         CHECKED.increment();
+      }
+
+      return own;
+   }
+
+   private static Noise[] noises(Object module) {
+      if (module == lastModule) {
+         return lastNoises;
+      }
+
+      Noise[] noises = NOISES.get(module);
+      if (noises != null) {
+         lastNoises = noises;
+         lastModule = module;
+      }
+
+      return noises;
+   }
+
+   public static String summary() {
+      if (USED.sum() == 0L && CHECKED.sum() == 0L && !off) {
+         return "";
+      }
+
+      return String.format(Locale.ROOT, "; climate from the GPU: about %,d noise values, %,d columns checked%s", USED.sum(), CHECKED.sum(),
+         off ? " (off: " + why + ")" : "");
+   }
+
+   public static void clearWorld() {
+      NOISES.clear();
+      PENDING.clear();
+      lastModule = null;
+      lastNoises = null;
+   }
+
+   private static void turnOff(String reason) {
+      if (!off) {
+         off = true;
+         why = reason;
+         WorldgenAccelerator.LOG.warn("WGA GPU climate off, FreeTerraForged's climate on the CPU again: {}", reason);
+      }
+   }
+
+   private static Field field(Object target, String name) throws NoSuchFieldException {
+      Field field = target.getClass().getDeclaredField(name);
+      field.setAccessible(true);
+      return field;
+   }
+}

@@ -79,6 +79,20 @@ public final class TileNoise {
    }
 
    /**
+    * The climate's four GPU values for (x, z) when that is the block column this thread's raw chunk pass is on (its
+    * table has them made sure); false otherwise (the CPU works them out).
+    */
+   public static boolean climate(float x, float z, float[] out) {
+      State state = STATE.get();
+      TileNoiseGpu.Table table = state.table;
+      if (table == null || state.needs != null || x != (float)state.worldX || z != (float)state.worldZ) {
+         return false;
+      }
+
+      return TileNoiseGpu.climate(table, state.worldX, state.worldZ, out);
+   }
+
+   /**
     * TerrainPopulator.apply(cell, x, z) starts: true when the cell was filled here (from the GPU, or a placeholder in the
     * dry pass; the method is then skipped), false when FreeTerraForged works it out (for a check, {@link #after} compares).
     */
