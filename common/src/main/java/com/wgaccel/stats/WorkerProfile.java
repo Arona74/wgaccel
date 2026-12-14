@@ -32,6 +32,8 @@ public final class WorkerProfile {
    private final Map<String, Integer> groups = new HashMap<>();
    private final Map<String, Integer> steps = new HashMap<>();
    private final Map<String, Map<String, Integer>> callers = new HashMap<>();
+   /** Per step: the methods on the stack in that step's samples (what the step's time goes to). */
+   private final Map<String, Map<String, Integer>> inside = new HashMap<>();
    private int cpuSamples;
    private int waitSamples;
    private int rounds;
@@ -112,13 +114,16 @@ public final class WorkerProfile {
       String top = frame(stack[0]);
       add(this.self, top);
       add(this.owners, owner(stack));
-      add(this.steps, step(stack));
+      String step = step(stack);
+      add(this.steps, step);
       add(this.callers.computeIfAbsent(top, key -> new HashMap<>()), callers(stack));
+      Map<String, Integer> within = this.inside.computeIfAbsent(step, key -> new HashMap<>());
       Set<String> seen = new HashSet<>();
       for (StackTraceElement element : stack) {
          String frame = frame(element);
          if (!plumbing(frame) && seen.add(frame)) {
             add(this.total, frame);
+            add(within, frame);
          }
       }
    }
@@ -237,6 +242,16 @@ public final class WorkerProfile {
       }
 
       lines.add("WGA profile running, total (methods on the stack, wrappers and those in over 90% of samples left out): " + top(this.total, this.cpuSamples, 60, 0.9));
+      List<Map.Entry<String, Integer>> biggest = new ArrayList<>(this.steps.entrySet());
+      biggest.sort(Map.Entry.<String, Integer>comparingByValue().reversed());
+      for (Map.Entry<String, Integer> entry : biggest.subList(0, Math.min(5, biggest.size()))) {
+         // Shares of all running samples (comparable with the lists above); frames in nearly all of the step's samples left out.
+         Map<String, Integer> within = new HashMap<>(this.inside.getOrDefault(entry.getKey(), Map.of()));
+         within.values().removeIf(count -> count > 0.95 * entry.getValue());
+         lines.add(String.format(Locale.ROOT, "WGA profile inside %s %.1f%%: %s", entry.getKey(), 100.0 * entry.getValue() / Math.max(1, this.cpuSamples),
+            top(within, this.cpuSamples, 40, 1.0)));
+      }
+
       lines.add("WGA profile waiting, by the first frame above the JDK's waiting code: " + top(this.waits, this.waitSamples, 20, 1.0));
       // Asked for with a command: past the Normal debug level's every-10th rule.
       lines.forEach(line -> WorldgenAccelerator.LOG.info(com.wgaccel.LevelLogger.ALWAYS, line));

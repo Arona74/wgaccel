@@ -95,6 +95,7 @@ public final class Config {
    public static final Setting<Boolean> FTF_FAST_RIVERS;
    public static final Setting<Boolean> FTF_FAST_CONTINENTS;
    public static final Setting<Boolean> FTF_COLUMN_SEARCH;
+   public static final Setting<Boolean> FTF_LAND_VALUES;
    public static final Setting<Boolean> FTF_REGION_PREFETCH;
    public static final Setting<Boolean> FTF_REGIONS_AHEAD;
    public static final Setting<Integer> FTF_FILTERED_CHUNK_CACHE;
@@ -589,6 +590,12 @@ public final class Config {
             "answer (smallest distance, then earliest entry). Every 256th answer is also searched FreeTerraForged's way and",
             "compared, and a difference turns this off. The same world.")
          .define("ftfColumnSearch", true), true, true).under(CPU_IMPROVEMENTS, false);
+      FTF_LAND_VALUES = Setting.of(builder
+         .comment("FreeTerraForged's climate: the continent's land value at a biome cell's centre (the same for every column of the",
+            "cell, yet asked for each: a continent warp and coast distance, 1.5% of all CPU in a 14 Dec 2026 profile, r1000) kept",
+            "per thread. Every 256th kept answer is also asked from the continent and compared, and a difference turns this off.",
+            "The same world.")
+         .define("ftfLandValues", true), true, true).under(CPU_IMPROVEMENTS, false);
       FTF_REGION_PREFETCH = Setting.of(builder
          .comment("FreeTerraForged 1.0.0013's region filter grids (4 x 4 chunks, from its 23 Oct 2026 build): the region's 36 raw",
             "chunks made in parallel on 4 threads of our own before its one thread walks them, while every other thread wanting",
