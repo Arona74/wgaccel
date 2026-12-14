@@ -16,6 +16,8 @@ public final class FtfMixinPlugin implements IMixinConfigPlugin {
    private boolean rivers26;
    /** FreeTerraForged 1.0.0027 or later (UpliftRiverCarver maxZone4RadiusSq + mountain fadeout: RiverSkip27Mixin). */
    private boolean rivers27;
+   /** FreeTerraForged 1.0.0036 or later (DeterministicParameterIndex in the underground layout: UndergroundSearchMixin). */
+   private boolean index36;
 
    @Override
    public void onLoad(String mixinPackage) {
@@ -24,6 +26,7 @@ public final class FtfMixinPlugin implements IMixinConfigPlugin {
          this.continents24 = this.present && Platform.get().modAtLeast("freeterraforged", "1.0.0024");
          this.rivers26 = this.present && Platform.get().modAtLeast("freeterraforged", "1.0.0026");
          this.rivers27 = this.present && Platform.get().modAtLeast("freeterraforged", "1.0.0027");
+         this.index36 = this.present && Platform.get().modAtLeast("freeterraforged", "1.0.0036");
       } catch (RuntimeException | LinkageError failure) {
          this.present = false;
       }
@@ -37,6 +40,7 @@ public final class FtfMixinPlugin implements IMixinConfigPlugin {
    @Override
    public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
       if (mixinClassName.endsWith(".CliffRelaxationGridMixin") && !this.rivers26) return false;
+      if (mixinClassName.endsWith(".UndergroundSearchMixin") && !this.index36) return false;
       if (mixinClassName.endsWith(".ContinentCoastMixin") && !this.continents24) {
          return false;
       }

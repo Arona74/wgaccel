@@ -13,6 +13,7 @@
     "BiomeSelectionMixin",
     "LithostitchedCriteriaMixin",
     "BiomeDecorationMixin",
+    "UndergroundSearchMixin",
     "BiomeCoverageMixin",
     "BiomeRolesMixin",
     "ClimateDepthMixin",
