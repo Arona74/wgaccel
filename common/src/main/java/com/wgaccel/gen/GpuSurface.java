@@ -121,6 +121,8 @@ public final class GpuSurface {
    private static final LongAdder SET_BLOCKS = new LongAdder();
    private static final LongAdder DIFFERENT = new LongAdder();
    private static final LongAdder SKIP_SPECIAL = new LongAdder();
+   /** Chunks left to the CPU because a rule turns a column's top block into air ({@link #topBecomesAir}). */
+   private static final LongAdder SKIP_TOP_AIR = new LongAdder();
    private static final LongAdder SKIP_OTHER = new LongAdder();
    private static final LongAdder SKIP_BUSY = new LongAdder();
    private static final LongAdder PREP_NANOS = new LongAdder();
@@ -628,6 +630,31 @@ public final class GpuSurface {
       return false;
    }
 
+   /**
+    * Whether a rule turns the top block of a column into air (Biomes O' Plenty's gravel_beach, from y 63 up). The game's
+    * loop writes as it goes, so the column's WORLD_SURFACE_WG height drops there and then, and what reads it afterwards
+    * (FreeTerraForged's strata, the steep and slope conditions of the columns beside) sees the new one; the GPU works
+    * from the heights before the surface. Such a chunk gets its surface on the CPU.
+    */
+   private static boolean topBecomesAir(Current current, Program p) {
+      SurfaceGpu.Job job = current.job;
+      short[] out = current.out;
+      for (int t = 0; t < 256; t++) {
+         int ly = job.heights[t] - job.minY;
+         if (ly < 0 || ly >= job.height) {
+            continue;
+         }
+
+         int code = out[ly * 256 + t];
+         if (code >= 0 && code < p.table.length && p.table[code] != null && p.table[code].isAir()) {
+            SKIP_TOP_AIR.increment();
+            return true;
+         }
+      }
+
+      return false;
+   }
+
    public static void rulesMade() {
       Current current = CURRENT.get();
       if (!current.active) {
@@ -669,6 +696,10 @@ public final class GpuSurface {
                }
 
                System.arraycopy(ahead.out, 0, current.out, 0, n);
+               if (topBecomesAir(current, p)) {
+                  return;
+               }
+
                current.checkReady = true;
                TRACED.add(current.chunk);
                return;
@@ -684,7 +715,7 @@ public final class GpuSurface {
             System.arraycopy(ahead.job.heights, 0, job.heights, 0, 256);
             System.arraycopy(ahead.job.minBase, 0, job.minBase, 0, 256);
             current.out = ahead.out;
-            if (badOut(current, p, "made ahead")) {
+            if (badOut(current, p, "made ahead") || topBecomesAir(current, p)) {
                return;
             }
 
@@ -744,12 +775,16 @@ public final class GpuSurface {
          }
 
          if (check) {
+            if (topBecomesAir(current, p)) {
+               return;
+            }
+
             current.checkReady = true;
                TRACED.add(current.chunk);
             return;
          }
 
-         if (badOut(current, p, "its batch")) {
+         if (badOut(current, p, "its batch") || topBecomesAir(current, p)) {
             return;
          }
 
@@ -2102,7 +2137,7 @@ public final class GpuSurface {
       }
 
       long checked = CHECKED.sum();
-      long gpuChunks = Math.max(1, done + SKIP_SPECIAL.sum());
+      long gpuChunks = Math.max(1, done + SKIP_SPECIAL.sum() + SKIP_TOP_AIR.sum());
       Program p = program;
       double[] kernels = p == null ? null : p.gpu.kernelMillis();
       String split = kernels == null ? "" : String.format(Locale.ROOT, " (on the GPU, sampled: strata %.2f, prepass %.2f, blocks %.2f, copy out %.2f)", kernels[0],
@@ -2119,9 +2154,9 @@ public final class GpuSurface {
             + " waking up after %.2f)", batchHost[0], batchHost[1], batchHost[2], batchHost[3], batchHost[4]);
       }
       WorldgenAccelerator.LOG.info(String.format(Locale.ROOT,
-         "WGA GPU surface: %,d chunks (%,d written from the GPU, %,d checked: %s, %,d blocks; %,d blocks set by the rules); on the CPU: %,d with eroded badlands, frozen ocean or unsure strata, %,d other, %,d while the GPU was busy; per chunk: CPU inputs %.2f ms, GPU %.2f ms%s, writing %.2f ms%s",
+         "WGA GPU surface: %,d chunks (%,d written from the GPU, %,d checked: %s, %,d blocks; %,d blocks set by the rules); on the CPU: %,d with eroded badlands, frozen ocean or unsure strata, %,d where a rule takes a column's top block away, %,d other, %,d while the GPU was busy; per chunk: CPU inputs %.2f ms, GPU %.2f ms%s, writing %.2f ms%s",
          done, WRITTEN.sum(), checked, DIFFERENT.sum() == 0 ? "IDENTICAL" : String.format(Locale.ROOT, "%,d DIFFER", DIFFERENT.sum()), CHECKED_BLOCKS.sum(),
-         SET_BLOCKS.sum(), SKIP_SPECIAL.sum(), SKIP_OTHER.sum(), SKIP_BUSY.sum(), PREP_NANOS.sum() / 1.0e6 / gpuChunks, GPU_NANOS.sum() / 1.0e6 / gpuChunks, split,
+         SET_BLOCKS.sum(), SKIP_SPECIAL.sum(), SKIP_TOP_AIR.sum(), SKIP_OTHER.sum(), SKIP_BUSY.sum(), PREP_NANOS.sum() / 1.0e6 / gpuChunks, GPU_NANOS.sum() / 1.0e6 / gpuChunks, split,
          WRITE_NANOS.sum() / 1.0e6 / Math.max(1, WRITTEN.sum()), checked == 0 ? "" : String.format(Locale.ROOT, ", the whole surface step of checked chunks %.2f ms",
             CPU_NANOS.sum() / 1.0e6 / checked)) + (p != null && p.batcher() != null ? p.batcher().summary() : "") + SurfaceAhead.summary()
             + com.wgaccel.gpu.GpuQueue.summary()
