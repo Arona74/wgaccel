@@ -336,7 +336,7 @@ public final class ErosionFilterGpu {
          if (job.unsure.get(i) != 0) {
             unsure++;
          } else {
-            Cell gpu = gpuCell(job, i, cell);
+            Cell gpu = gpuCell(job, i, pristine[i]);
             if (!sameResult(gpu, cell) || !same(job.height.get(i), cell.preErosionHeight)) {
                gpuDifferent++;
                report("GPU", job, x, z, gpu.height, gpu.heightErosion, gpu.sediment, cell);
@@ -387,7 +387,7 @@ public final class ErosionFilterGpu {
                again++;
             }
 
-            if (job.unsure.get(i) == 0 && !sameResult(gpuCell(job, i, cell), cell)) {
+            if (job.unsure.get(i) == 0 && !sameResult(gpuCell(job, i, pristine[i]), cell)) {
                gpuAgain++;
             }
          }
@@ -418,10 +418,10 @@ public final class ErosionFilterGpu {
       return gpuDifferent + cpuDifferent;
    }
 
-   /** The GPU's cell i as use() would write it (on a copy of like: its mask and macro biome are the filter's inputs). */
-   private static Cell gpuCell(Job job, int i, Cell like) {
+   /** The GPU's cell i as use() would write it (on a copy of the cell before the filter: its mask, macro biome and erosion are inputs). */
+   private static Cell gpuCell(Job job, int i, Cell before) {
       Cell gpu = new Cell();
-      gpu.copyFrom(like);
+      gpu.copyFrom(before);
       gpu.height = job.outHeight.get(i);
       gpu.heightErosion = job.outHeightErosion.get(i);
       gpu.sediment = job.outSediment.get(i);
@@ -432,9 +432,10 @@ public final class ErosionFilterGpu {
       return gpu;
    }
 
-   /** The filter's results the same (and its weirdness, for FreeTerraForged 1.0.0025's grids). */
+   /** The filter's results the same (and its weirdness, for FreeTerraForged 1.0.0025's grids, and erosion, for 1.0.0041's). */
    private static boolean sameResult(Cell a, Cell b) {
-      return same(a.height, b.height) && same(a.heightErosion, b.heightErosion) && same(a.sediment, b.sediment) && same(a.weirdness, b.weirdness);
+      return same(a.height, b.height) && same(a.heightErosion, b.heightErosion) && same(a.sediment, b.sediment) && same(a.weirdness, b.weirdness)
+         && same(a.erosion, b.erosion);
    }
 
    private static final java.util.concurrent.atomic.AtomicBoolean DIAGNOSED =new java.util.concurrent.atomic.AtomicBoolean();
@@ -735,6 +736,8 @@ public final class ErosionFilterGpu {
       final boolean v26;
       /** FreeTerraForged 1.0.0027 and later ({@link com.wgaccel.ftf.FtfVersion#MOUNTAIN_FADES}) ReferenceWeirdness formula. */
       final boolean v27;
+      /** FreeTerraForged 1.0.0041 and later ({@link com.wgaccel.ftf.FtfVersion#PEAK_WEIRDNESS}). */
+      final boolean v41;
       final FloatBuffer packed;
 
       Params(Object erosion, int algorithm) throws ReflectiveOperationException {
@@ -780,6 +783,7 @@ public final class ErosionFilterGpu {
          this.weirdness = algorithm == 3 && com.wgaccel.ftf.FtfVersion.CLIMATE_EROSION;
          this.v26 = algorithm == 3 && com.wgaccel.ftf.FtfVersion.GRID_WATER;
          this.v27 = algorithm == 3 && com.wgaccel.ftf.FtfVersion.MOUNTAIN_FADES;
+         this.v41 = algorithm == 3 && com.wgaccel.ftf.FtfVersion.PEAK_WEIRDNESS;
          float minRelief = 3.0F / this.worldHeight;
          float maxRelief = 8.0F / this.worldHeight;
          float invRange = 1.0F / Math.max(1.0E-5F, maxRelief - minRelief);
@@ -832,7 +836,8 @@ public final class ErosionFilterGpu {
     * (ReferenceWeirdness.fromSediment: its magnitude clamp(sediment + 0.5, 0, 1), negative unless macroBiomeId > 0.5). The
     * weirdness the filter's loop writes before it is always overwritten here, so the GPU need not make it. 1.0.0026: river,
     * lake and wetland cells at or below their water level (riverWaterLevel when above 0, else the sea's) are water too,
-    * and the magnitude is at least 0.055.
+    * and the magnitude is at least 0.055. 1.0.0041: the magnitude goes from 0.055 to 2/3 over sediment -0.6..0.55, macroBiomeId
+    * only chooses the sign, and river, lake and wetland water gets an erosion of at least -0.37.
     */
    private static void weirdness(Params p, Cell cell) {
       boolean water = cell.erosionMask || cell.height <= p.ground;
@@ -845,6 +850,13 @@ public final class ErosionFilterGpu {
       if (water) {
          cell.sediment = -0.5F;
          cell.weirdness = 0.0F;
+         if (p.v41 && cell.erosion < -0.37F && (cell.terrain.isRiver() || cell.terrain.isLake() || cell.terrain.isWetland())) {
+            cell.erosion = -0.37F;
+         }
+      } else if (p.v41) {
+         float t = NoiseUtil.clamp((cell.sediment - -0.60F) / (0.55F - -0.60F), 0.0F, 1.0F);
+         float magnitude = NoiseUtil.lerp(0.055F, 2.0F / 3.0F, t);
+         cell.weirdness = cell.macroBiomeId >= 0.5F ? magnitude : -magnitude;
       } else if (p.v27) {
          float magnitude = NoiseUtil.clamp(0.35F + 0.45F * cell.sediment, 0.055F, 0.95F);
          float macroBias = NoiseUtil.clamp((cell.macroBiomeId - 0.5F) * 2.0F, -1.0F, 1.0F);

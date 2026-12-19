@@ -26,6 +26,11 @@ public final class FtfVersion {
     * entry), so the GPU settles ties itself and GPU biomes pay off on the tileless preset too (r1000 0:38 -> 0:34, 14 Dec 2026).
     */
    public static final boolean DETERMINISTIC_BIOMES = atLeast("1.0.0036");
+   /**
+    * FreeTerraForged 1.0.0041 and later: ReferenceWeirdness.fromSediment's magnitude goes from 0.055 to 2/3 (sediment -0.6 to
+    * 0.55) with macroBiomeId only its sign, and river, lake and wetland water cells get an erosion of at least -0.37.
+    */
+   public static final boolean PEAK_WEIRDNESS = atLeast("1.0.0041");
 
    private FtfVersion() {
    }
