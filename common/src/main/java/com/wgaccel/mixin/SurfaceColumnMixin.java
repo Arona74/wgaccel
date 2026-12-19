@@ -149,10 +149,7 @@ public abstract class SurfaceColumnMixin {
       }
 
       BlockState prev = section.setBlockState(lx, y & 15, lz, state, false);
-      if (!state.getFluidState().isEmpty()) {
-         chunk.markPosForPostprocessing(pos);
-      }
-
+      // No markPosForPostprocessing here: vanilla's setBlock marks a fluid itself right after this call.
       if (y > this.wgaccel$floor - 2) {
          boolean changed = false;
          for (int m = 0; m < maps.length; m++) {
