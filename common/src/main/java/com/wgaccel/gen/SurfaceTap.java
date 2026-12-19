@@ -28,7 +28,7 @@ import net.minecraft.world.level.block.state.BlockState;
  */
 public final class SurfaceTap {
    public static final int STRATA_MAX = 64;
-   public static final int FIELDS = 14;
+   public static final int FIELDS = 15;
 
    /** A tapped chunk's calls (FIELDS ints each), results (state index, -1 for null), and per-column secondary and strata. */
    public static final class Tap {
@@ -193,6 +193,16 @@ public final class SurfaceTap {
       return min - 1;
    }
 
+   /** Nature's Spirit's Slope input: the larger of the north to south and west to east height differences. */
+   private static int rise(net.minecraft.world.level.chunk.ChunkAccess chunk, int x, int z) {
+      net.minecraft.world.level.levelgen.Heightmap.Types type = net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG;
+      int north = chunk.getHeight(type, x, Math.max(z - 1, 0));
+      int south = chunk.getHeight(type, x, Math.min(z + 1, 15));
+      int west = chunk.getHeight(type, Math.max(x - 1, 0), z);
+      int east = chunk.getHeight(type, Math.min(x + 1, 15), z);
+      return Math.max(Math.abs(south - north), Math.abs(east - west));
+   }
+
    private static int slope(net.minecraft.world.level.chunk.ChunkAccess chunk, int x, int z) {
       net.minecraft.world.level.levelgen.Heightmap.Types type = net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG;
       int north = chunk.getHeight(type, x, Math.max(z - 1, 0));
@@ -291,6 +301,7 @@ public final class SurfaceTap {
       }
 
       tap.calls[at + 13] = current.solidTop;
+      tap.calls[at + 14] = rise(current.chunk, x & 15, z & 15);
       tap.secondary[column] = c.wgaccel$secondary();
       tap.results[tap.count] = state == null ? -1 : codegen.state(state);
       tap.count++;

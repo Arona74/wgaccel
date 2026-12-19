@@ -115,7 +115,7 @@ WGAccel includes `[version_support]` checks (`warnUnsupportedVersions = true` by
 | **Oh The Biomes We've Gone** | `2.6.3` | Surface rules on the GPU |
 | **Exotic Worlds** | `1.4.6` | Exact parity in normal worlds; looped worlds fill on the CPU (their noises repeat with the loop) |
 | **WWOO (William Wythers')** | `2.6.7` | Exact parity |
-| **Nature's Spirit + Lithostitched** | `2.3.1`–`2.3.2` / `1.8.0`–`1.8.1` | Exact parity (`NaturesSpiritPillars` accelerates pillar biomes) |
+| **Nature's Spirit + Lithostitched** | `2.3.1`–`2.4.2` / `1.8.0`–`1.8.1` | Exact parity (`NaturesSpiritPillars` accelerates pillar biomes) |
 | **No Man's Land + Biolith** | `1.6.2` / `3.0.14` | Exact parity |
 | **RoadWeaver** | `2.3.x` (`2.3.2` tested) | Exact parity (road cut-and-fill chunks fall back cleanly to CPU; shaded LWJGL avoids clashes) |
 | **VanillaBackport / Streams Reflowing / Worldgen Patches** | `1.2.1`–`1.2.2` / `2.15.2` / `1.1.0` | Compatible |

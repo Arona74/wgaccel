@@ -815,6 +815,7 @@ public final class GpuSurface {
       for (int t = 0; t < 256; t++) {
          int height = chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, t / 16, t % 16);
          job.heights[t] = height;
+         job.raised[t] = 0;
          job.tops[t] = height + 1;
          maxTop = Math.max(maxTop, height + 1);
       }
@@ -1021,6 +1022,7 @@ public final class GpuSurface {
                   break;
                }
             }
+            job.raised[t] = Math.max(0, j - job.heights[t]);
             job.heights[t] = Math.max(job.heights[t], j);
             job.tops[t] = Math.max(job.tops[t], j + 1);
          }

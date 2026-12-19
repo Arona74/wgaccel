@@ -174,7 +174,8 @@ public final class StrataGpu {
              for (int l = 0; l < %5$d; l++) u |= unsureLayer[t * %5$d + l];
              unsureOut[t] = u;
              if (n <= 0) return;
-             int height = heights[t];
+             // SurfaceGpu.Job.putHeights: the column's height is its low 16 bits.
+             int height = (int)(short)(heights[t] & 65535);
              float* d = depthOut + t * %5$d;
              float sum = 0.0f;
              for (int i = 0; i < n; i++) sum += d[i];

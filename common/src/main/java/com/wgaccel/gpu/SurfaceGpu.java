@@ -33,6 +33,8 @@ public final class SurfaceGpu {
       public int minZ;
       public final int[] tops = new int[256];
       public final int[] heights = new int[256];
+      /** How much of a column's height the surface step itself adds (Nature's Spirit's pillars): height - raised is before it. */
+      public final int[] raised = new int[256];
       public final int[] minBase = new int[256];
       /** The quart biome ids and their count. */
       public int[] quarts = new int[1];
@@ -40,6 +42,16 @@ public final class SurfaceGpu {
       /** The quart grid: origin and sizes, as the check kernels take it. */
       public final int[] grid = new int[6];
       public long zoomSeed;
+
+      /**
+       * The heights as the kernels take them: the height plus raised << 16. The plain height where nothing is raised;
+       * SurfaceCodegen's sf_height and sf_height_before read the two back.
+       */
+      void putHeights(IntBuffer ints, int at) {
+         for (int t = 0; t < 256; t++) {
+            ints.put(at + t, this.heights[t] + (this.raised[t] << 16));
+         }
+      }
    }
 
    private final class Lane {
@@ -470,7 +482,8 @@ public final class SurfaceGpu {
          int n = 256 * job.height;
          MemoryUtil.memByteBuffer(lane.inSlabHost + offKinds + blocks * c, n).put(0, job.kinds, 0, n);
          IntBuffer ints = MemoryUtil.memIntBuffer(lane.inSlabHost + offInts + 4L * (3 * 256 + 6) * c, 3 * 256 + 6);
-         ints.put(0, job.tops).put(256, job.heights).put(512, job.minBase).put(768, job.grid);
+         ints.put(0, job.tops).put(512, job.minBase).put(768, job.grid);
+         job.putHeights(ints, 256);
          MemoryUtil.memIntBuffer(lane.inSlabHost + offQuarts + 4L * quartsStride * c, Math.max(1, job.quartCount)).put(0, job.quarts, 0, job.quartCount);
          long intsAt = lane.inSlabDevice + offInts + 4L * (3 * 256 + 6) * c;
          int base = PARAMS * c;
@@ -712,7 +725,8 @@ public final class SurfaceGpu {
       lane.ensure(job.height, job.quartCount);
       MemoryUtil.memByteBuffer(lane.kindsHost, n).put(0, job.kinds, 0, n);
       IntBuffer ints = MemoryUtil.memIntBuffer(lane.intsHost, 3 * 256 + 6);
-      ints.put(0, job.tops).put(256, job.heights).put(512, job.minBase).put(768, job.grid);
+      ints.put(0, job.tops).put(512, job.minBase).put(768, job.grid);
+      job.putHeights(ints, 256);
       MemoryUtil.memIntBuffer(lane.quartsHost, Math.max(1, job.quartCount)).put(0, job.quarts, 0, job.quartCount);
       GpuSelfTest.check(ncuMemcpyHtoDAsync(lane.kindsDevice, lane.kindsHost, n, lane.stream), "copy in");
       GpuSelfTest.check(ncuMemcpyHtoDAsync(lane.intsDevice, lane.intsHost, 4L * (3 * 256 + 6), lane.stream), "copy in");

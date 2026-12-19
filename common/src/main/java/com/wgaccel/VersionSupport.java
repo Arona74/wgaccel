@@ -42,7 +42,7 @@ public final class VersionSupport {
       new SupportedMod("reterraforged", "Conquest ReTerraForged", Category.TERRAIN, "0.1.0", "0.1.99", "0.1.0"),
       new SupportedMod("roadweaver", "RoadWeaver", Category.TERRAIN, "2.3.0", "2.3.99", "2.3.2"),
       new SupportedMod("wwoo", "William Wythers' Overhauled Overworld (WWOO)", Category.BIOME, "2.6.0", "2.6.99", "2.6.7"),
-      new SupportedMod("natures_spirit", "Nature's Spirit", Category.BIOME, "2.3.0", "2.3.99", "2.3.1 - 2.3.2"),
+      new SupportedMod("natures_spirit", "Nature's Spirit", Category.BIOME, "2.3.0", "2.4.99", "2.3.1 - 2.4.2"),
       new SupportedMod("biomesoplenty", "Biomes O' Plenty", Category.BIOME, "21.1.0.0", "21.1.0.99", "21.1.0.14"),
       new SupportedMod("regions_unexplored", "Regions Unexplored", Category.BIOME, "0.6.0", "0.6.99", "0.6.2 - 0.6.3"),
       new SupportedMod("biomeswevegone", "Oh The Biomes We've Gone", Category.BIOME, "2.6.0", "2.6.99", "2.6.3"),

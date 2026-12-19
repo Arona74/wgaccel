@@ -238,7 +238,7 @@ public final class SurfaceCodegen {
                                                  const int* strataCount, int strataMax, const double* nd, const int* np, int* out) {
              int t = blockIdx.x * blockDim.x + threadIdx.x;
              if (t >= count) return;
-             const int* r = calls + t * 14;
+             const int* r = calls + t * 15;
              SCtx c;
              c.fastFlags = ((unsigned int)r[11]) >> 24;
              c.solidTop = r[13];
@@ -253,6 +253,7 @@ public final class SurfaceCodegen {
              c.cold = r[8];
              c.steep = r[9];
              c.slope = r[12];
+             c.rise = r[14];
              c.minSurface = r[10];
              // The column (bits 0..7), ColumnConditions' bits (bits 8..23), and fastFlags (bits 24..31).
              int column = r[11] & 255;
@@ -356,6 +357,8 @@ public final class SurfaceCodegen {
                  int se = heights[min(lx + 1, 15) * 16 + lz];
                  int sw = heights[max(lx - 1, 0) * 16 + lz];
                  c.slope = max(max(sn, ss), max(se, sw)) - min(min(sn, ss), min(se, sw));
+                 // Nature's Spirit's Slope: the larger of the two differences across the column.
+                 c.rise = max(abs(ss - sn), abs(se - sw));
              }
              // minBase: the preliminary surface base in its low 16 bits (signed), ColumnConditions' bits above.
              c.minSurface = (int)(short)(minBase[t] & 65535) + depth - 8;
@@ -710,14 +713,20 @@ public final class SurfaceCodegen {
              int x = minX + lx;
              int z = minZ + lz;
              int y = minY + ly;
-             int hn = heights[lx * 16 + max(lz - 1, 0)];
-             int hs = heights[lx * 16 + min(lz + 1, 15)];
+             // The heights as vanilla's column loop leaves them when it reaches this column (x, then z): the pillars of the
+             // columns before it and its own are there, those to the south and east are not yet (SurfaceGpu.Job.raised).
+             int heightNorth = sf_height(heights[lx * 16 + max(lz - 1, 0)]);
+             int heightSouth = lz < 15 ? sf_height_before(heights[lx * 16 + lz + 1]) : sf_height(heights[t]);
+             int heightWest = sf_height(heights[max(lx - 1, 0) * 16 + lz]);
+             int heightEast = lx < 15 ? sf_height_before(heights[(lx + 1) * 16 + lz]) : sf_height(heights[t]);
+             int hn = heightNorth;
+             int hs = heightSouth;
              int steep;
              if (abs(hs - hn) >= 4) {
                  steep = 1;
              } else {
-                 int hw = heights[max(lx - 1, 0) * 16 + lz];
-                 int he = heights[min(lx + 1, 15) * 16 + lz];
+                 int hw = heightWest;
+                 int he = heightEast;
                  steep = abs(hw - he) >= 4 ? 1 : 0;
              }
              SxData sx;
@@ -736,11 +745,13 @@ public final class SurfaceCodegen {
              c.steep = steep;
              {
                  // C1: Lithostitched's SlopeCondition: the highest minus the lowest of the four neighbours' heights.
-                 int sn = heights[lx * 16 + max(lz - 1, 0)];
-                 int ss = heights[lx * 16 + min(lz + 1, 15)];
-                 int se = heights[min(lx + 1, 15) * 16 + lz];
-                 int sw = heights[max(lx - 1, 0) * 16 + lz];
+                 int sn = heightNorth;
+                 int ss = heightSouth;
+                 int se = heightEast;
+                 int sw = heightWest;
                  c.slope = max(max(sn, ss), max(se, sw)) - min(min(sn, ss), min(se, sw));
+                 // Nature's Spirit's Slope: the larger of the two differences across the column.
+                 c.rise = max(abs(ss - sn), abs(se - sw));
              }
              c.minSurface = (int)(short)(minBase[t] & 65535) + c.depth - 8;
              c.colFlags = ((unsigned int)minBase[t]) >> 16;
@@ -754,7 +765,7 @@ public final class SurfaceCodegen {
              c.cold = c.biome >= 0 ? bm_cold(sx, temperature, modifier, c.biome, x, y, z) : 0;
              c.solidTop = minY - 1;
          #ifdef WGA_SOLID_TOP
-             for (int y2 = min(heights[t], minY + height - 1); y2 >= minY; y2--) {
+             for (int y2 = min(sf_height(heights[t]), minY + height - 1); y2 >= minY; y2--) {
                  if ((kinds[(y2 - minY) * 256 + t] & 3) >= 2) {
                      c.solidTop = y2;
                      break;
@@ -817,6 +828,7 @@ public final class SurfaceCodegen {
           int cold;
           int steep;
           int slope;
+          int rise;
           int minSurface;
           int fastFlags;
           // The column's highest solid block (the Still Life FTF bridge's surface_layer; minY - 1 when none).
@@ -830,6 +842,14 @@ public final class SurfaceCodegen {
           const double* nd;
           const int* np;
       };
+      // A column's height from SurfaceGpu.Job.putHeights: with the pillar the surface step puts on it, and before it.
+      __device__ __forceinline__ int sf_height(int packed) {
+          return (int)(short)(packed & 65535);
+      }
+      __device__ __forceinline__ int sf_height_before(int packed) {
+          int now = (int)(short)(packed & 65535);
+          return now - ((packed - now) >> 16);
+      }
       // Mth.map: lerp(inverseLerp(v, a, b), c, d).
       __device__ __forceinline__ double sf_map(double v, double a, double b, double c, double d) {
           double t = (v - a) / (b - a);
@@ -1226,6 +1246,20 @@ public final class SurfaceCodegen {
          case "SlopeCondition" -> {
             Object range = field(node, "threshold");
             yield line("return c.slope >= %d && c.slope <= %d;", (Integer)field(range, "minInclusive"), (Integer)field(range, "maxInclusive"));
+         }
+         // Nature's Spirit 2.4's slope (cliff rock): the height difference north to south or west to east, either way, at
+         // least this much; the neighbours clamped to the chunk as vanilla's steep test does.
+         case "Slope" -> {
+            if (!node.getClass().getName().equals("net.hibiscus.natures_spirit.world.misc.Slope")) {
+               throw new DensityCodegen.Unsupported("surface condition " + described(node, kind));
+            }
+
+            int distance = (Integer)field(node, "sampleDistance");
+            if (distance != 1) {
+               throw new DensityCodegen.Unsupported("surface condition " + described(node, kind) + " with sample_distance " + distance);
+            }
+
+            yield line("return c.rise >= %d;", (Integer)field(node, "heightDifference"));
          }
          case "SurfaceRules$NotConditionSource" -> line("return !%s(c);", this.condition(field(node, "target")));
          case "SurfaceRules$Hole" -> line("return c.depth <= 0;");

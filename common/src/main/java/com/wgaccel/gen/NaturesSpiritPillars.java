@@ -89,14 +89,26 @@ public final class NaturesSpiritPillars {
             return null;
          }
 
-         Class<?> cfgClass = Names.forName("net.hibiscus.naturespirit.config.NSConfig");
-         Field flag = Names.declaredField(cfgClass, "sugiAndStratifiedPillars");
-         flag.setAccessible(true);
+         Field flag = configFlag();
          NaturesSpiritPillars instance = new NaturesSpiritPillars(sp, spr, ss, dp, dpr, ds, flag, biomes);
          return instance.allBiomes.isEmpty() ? null : instance;
       } catch (ReflectiveOperationException | LinkageError ignored) {
          return null;
       }
+   }
+
+   /** NSConfig.sugiAndStratifiedPillars: Nature's Spirit 2.4 renamed its packages (naturespirit.config to natures_spirit). */
+   private static Field configFlag() throws ReflectiveOperationException {
+      Class<?> config;
+      try {
+         config = Names.forName("net.hibiscus.natures_spirit.NSConfig");
+      } catch (ClassNotFoundException before24) {
+         config = Names.forName("net.hibiscus.naturespirit.config.NSConfig");
+      }
+
+      Field flag = Names.declaredField(config, "sugiAndStratifiedPillars");
+      flag.setAccessible(true);
+      return flag;
    }
 
    private static NormalNoise noise(SurfaceSystem system, String name) throws ReflectiveOperationException {
@@ -270,9 +282,7 @@ public final class NaturesSpiritPillars {
          if (sp == null || spr == null || ss == null || dp == null || dpr == null || ds == null) {
             return null;
          }
-         Class<?> cfgClass = Names.forName("net.hibiscus.naturespirit.config.NSConfig");
-         Field flag = Names.declaredField(cfgClass, "sugiAndStratifiedPillars");
-         flag.setAccessible(true);
+         Field flag = configFlag();
          NaturesSpiritPillars instance = new NaturesSpiritPillars(sp, spr, ss, dp, dpr, ds, flag, null);
          INSTANCE_CACHE.put(system, instance);
          return instance;

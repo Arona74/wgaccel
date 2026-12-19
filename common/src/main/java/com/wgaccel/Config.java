@@ -370,7 +370,7 @@ public final class Config {
          "    - RoadWeaver (roadweaver): 2.3.2",
          "  Biome & Worldgen Mods:",
          "    - William Wythers' Overhauled Overworld (wwoo): 2.6.7",
-         "    - Nature's Spirit (natures_spirit): 2.3.1 - 2.3.2 (with Lithostitched 1.8.0 - 1.8.1)",
+         "    - Nature's Spirit (natures_spirit): 2.3.1 - 2.4.2 (with Lithostitched 1.8.0 - 1.8.1)",
          "    - Biomes O' Plenty (biomesoplenty): 21.1.0.14 (with TerraBlender 4.1.0.8, GlitchCore 2.1.0.2)",
          "    - Regions Unexplored (regions_unexplored): 0.6.2 (with Lithostitched 1.8.0 - 1.8.1)",
          "    - Terralith (terralith): 2.6.2 (with Lithostitched 1.8.0)",
