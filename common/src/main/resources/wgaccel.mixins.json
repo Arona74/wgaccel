@@ -29,6 +29,7 @@
     "NoiseCacheAllInCellMixin",
     "NoiseChunkProbeMixin",
     "SurfaceSystemProbeMixin",
+    "SurfaceCheckEndMixin",
     "NaturesSpiritSurfaceMixin",
     "OreFeatureMixin",
     "CountOnEveryLayerMixin",

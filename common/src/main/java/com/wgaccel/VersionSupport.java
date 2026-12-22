@@ -54,6 +54,8 @@ public final class VersionSupport {
       new SupportedMod("still_life_naturalized", "Still Life: Naturalized", Category.BIOME, "1.3.0", "1.3.99", "1.3.2-ftf"),
       new SupportedMod("nomansland", "No Man's Land", Category.BIOME, "1.6.0", "1.6.99", "1.6.2"),
       new SupportedMod("bloomingnature", "[Let's Do] Blooming Nature", Category.BIOME, "1.1.12", "1.1.99", "1.1.15"),
+      new SupportedMod("meadow", "[Let's Do] Meadow", Category.BIOME, "1.4.0", "1.4.99", "1.4.13"),
+      new SupportedMod("beachparty", "[Let's Do] Beachparty", Category.BIOME, "2.1.0", "2.1.99", "2.1.7"),
       new SupportedMod("terrablender", "TerraBlender", Category.BIOME, "4.1.0.0", "4.1.0.99", "4.1.0.8"),
       new SupportedMod("lithostitched", "Lithostitched", Category.BIOME, "1.8.0", "1.8.99", "1.8.0 - 1.8.1"),
       new SupportedMod("biolith", "Biolith", Category.BIOME, "3.0.0", "3.0.99", "3.0.14"),
@@ -87,8 +89,6 @@ public final class VersionSupport {
       new UnsupportedMod("terrestria", "Terrestria", Category.BIOME),
       new UnsupportedMod("wilderwild", "Wilder Wild", Category.BIOME),
       new UnsupportedMod("geophilic", "Geophilic", Category.BIOME),
-      new UnsupportedMod("beachparty", "Beachparty", Category.BIOME),
-      new UnsupportedMod("meadow", "Meadow", Category.BIOME),
       new UnsupportedMod("nyctophobia", "Nyctophobia", Category.BIOME),
       new UnsupportedMod("alexscaves", "Alex's Caves", Category.BIOME)
    );
