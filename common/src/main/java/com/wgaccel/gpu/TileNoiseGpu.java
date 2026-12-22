@@ -517,9 +517,9 @@ public final class TileNoiseGpu {
       long maxCost = 0;
       int unsupported = 0;
       Map<String, Integer> missingKinds = new java.util.TreeMap<>();
-      // FreeTerraForged 1.0.0025 and later never works the populators' erosion noise out (the climate sets a cell's
+      // FreeTerraForged 1.0.0025 to 1.0.0053 never works the populators' erosion noise out (the climate sets a cell's
       // erosion): its row is a constant 0, not the mountains' costly Erosion module made for nothing.
-      Object unusedErosion = com.wgaccel.ftf.FtfVersion.CLIMATE_EROSION ? etcodehome.freeterraforged.world.worldgen.noise.module.Noises.zero() : null;
+      Object unusedErosion = com.wgaccel.ftf.FtfVersion.POPULATOR_EROSION ? null : etcodehome.freeterraforged.world.worldgen.noise.module.Noises.zero();
       for (Object populator : found) {
          long[] cost = new long[4];
          try {

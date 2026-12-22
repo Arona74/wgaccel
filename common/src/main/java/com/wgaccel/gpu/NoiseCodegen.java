@@ -262,7 +262,7 @@ public final class NoiseCodegen {
             + line("float alpha = ftf_map(delta * sc, mn, mx, range);")
             + line("return 1.0f - ftf_lerp(value, nv, %s);", this.curve(c.get("slopeCurve"), "alpha"));
          case "Terrace" -> this.terrace(c);
-         case "AdvancedTerrace" -> this.advancedTerrace(c);
+         case "AdvancedTerrace" -> this.advancedTerrace(c, smoothSteps(node));
          case "Curve" -> line("float v = %s;", this.call(c.get("input"))) + line("return %s;", this.curve(c.get("curveFunction"), "v"));
          case "Gradient" -> line("float nv = %s;", this.call(c.get("input"))) + line("float ub = %s;", this.call(c.get("upper")))
             + line("if (nv > ub) return nv;") + line("float amount = %s;", this.call(c.get("strength")))
@@ -372,7 +372,27 @@ public final class NoiseCodegen {
          + line("return value;");
    }
 
-   private String advancedTerrace(Map<String, Object> c) throws ReflectiveOperationException {
+   /**
+    * FreeTerraForged 1.0.0054's AdvancedTerrace: its steps are ramps (smoothstep over the middle half), not rounded; told by
+    * its STEP_SMOOTH_HALF_WIDTH, which must be the one ported.
+    */
+   private static boolean smoothSteps(Object terrace) throws ReflectiveOperationException {
+      java.lang.reflect.Field width;
+      try {
+         width = com.wgaccel.platform.Names.declaredField(terrace.getClass(), "STEP_SMOOTH_HALF_WIDTH");
+      } catch (NoSuchFieldException older) {
+         return false;
+      }
+
+      width.setAccessible(true);
+      if (width.getFloat(null) != 0.25F) {
+         throw new Unsupported("AdvancedTerrace step width " + width.getFloat(null));
+      }
+
+      return true;
+   }
+
+   private String advancedTerrace(Map<String, Object> c, boolean smoothSteps) throws ReflectiveOperationException {
       Object source = c.get("source");
       Object modulation = c.get("modulation");
       float blendMin = (Float)c.get("blendMin");
@@ -383,7 +403,10 @@ public final class NoiseCodegen {
          + line("float modulation = %s;", this.call(modulation))
          + line("for (int i = 1; i <= %s; i++) {", i(c, "octaves"))
          + line("int steps = %s * i;", i(c, "steps"))
-         + line("result = (float)ftf_round(result * (float)steps) / (float)steps;")
+         + (smoothSteps ? line("float scaled = result * (float)steps;") + line("float base = floorf(scaled);")
+            + line("float t = ftf_clamp((scaled - base - 0.25f) / 0.5f, 0.0f, 1.0f);")
+            + line("result = (base + t * t * (3.0f - 2.0f * t)) / (float)steps;")
+            : line("result = (float)ftf_round(result * (float)steps) / (float)steps;"))
          + line("result = result + (value - result) * slope;")
          + line("}")
          + line("result = (result + modulation) / %s;", lit(maxValue(source) + maxValue(modulation)))

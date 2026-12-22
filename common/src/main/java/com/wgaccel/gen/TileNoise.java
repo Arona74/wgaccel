@@ -124,7 +124,7 @@ public final class TileNoise {
 
          cell.terrain = (etcodehome.freeterraforged.world.worldgen.cell.terrain.Terrain)type;
          cell.height = 0.0F;
-         if (!FtfVersion.CLIMATE_EROSION) {
+         if (FtfVersion.POPULATOR_EROSION) {
             cell.erosion = 0.0F;
          }
 
@@ -150,8 +150,8 @@ public final class TileNoise {
 
       cell.terrain = (etcodehome.freeterraforged.world.worldgen.cell.terrain.Terrain)type;
       cell.height = height;
-      if (!FtfVersion.CLIMATE_EROSION) {
-         // 1.0.0025 and later: the populator leaves the cell's erosion alone (the climate sets it).
+      if (FtfVersion.POPULATOR_EROSION) {
+         // Not from 1.0.0025 to 1.0.0053: there the populator leaves the cell's erosion alone (the climate sets it).
          cell.erosion = v[2];
       }
 
@@ -174,7 +174,7 @@ public final class TileNoise {
       }
 
       if (Float.floatToRawIntBits(cell.height) != Float.floatToRawIntBits(state.expectHeight)
-         || !FtfVersion.CLIMATE_EROSION && Float.floatToRawIntBits(cell.erosion) != Float.floatToRawIntBits(state.expectErosion)
+         || FtfVersion.POPULATOR_EROSION && Float.floatToRawIntBits(cell.erosion) != Float.floatToRawIntBits(state.expectErosion)
          || Float.floatToRawIntBits(cell.weirdness) != Float.floatToRawIntBits(state.expectWeirdness)) {
          TileNoiseGpu.disable(String.format(java.util.Locale.ROOT, "column (%d, %d): FTF height %s erosion %s weirdness %s, GPU %s %s %s", state.worldX, state.worldZ,
             cell.height, cell.erosion, cell.weirdness, state.expectHeight, state.expectErosion, state.expectWeirdness));

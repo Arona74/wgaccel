@@ -37,6 +37,8 @@ public final class ErosionFilterGpu {
    private static final AtomicInteger tiles = new AtomicInteger();
    private static final AtomicLong cells = new AtomicLong();
    private static final AtomicLong unsureCells = new AtomicLong();
+   /** Checked open cells with a lake's rim floor ({@link LakeRim}). */
+   private static final AtomicLong rimCells = new AtomicLong();
    private static final AtomicLong gpuDiffer = new AtomicLong();
    private static final AtomicLong cpuDiffer = new AtomicLong();
    private static final AtomicLong gpuNanos = new AtomicLong();
@@ -345,6 +347,10 @@ public final class ErosionFilterGpu {
          Cell cell = backing[i];
          int x = i % job.n;
          int z = i / job.n;
+         if ((job.mask.get(i) & ~1) != 0) {
+            rimCells.incrementAndGet();
+         }
+
          if (job.unsure.get(i) != 0) {
             unsure++;
          } else {
@@ -421,9 +427,10 @@ public final class ErosionFilterGpu {
       int done = tiles.incrementAndGet();
       if (done == 1 || done % 32 == 0) {
          WorldgenAccelerator.LOG.info(String.format(Locale.ROOT,
-            "WGA GPU erosion filter check: %,d tiles, %,d cells: GPU %s, CPU step %s; %,d unsure cells (left to the CPU step); GPU %.2f ms per tile (with copies), FreeTerraForged %.1f ms",
+            "WGA GPU erosion filter check: %,d tiles, %,d cells: GPU %s, CPU step %s; %,d unsure cells (left to the CPU step)%s; GPU %.2f ms per tile (with copies), FreeTerraForged %.1f ms",
             done, cells.get(), gpuDiffer.get() == 0 ? "BIT-IDENTICAL" : String.format(Locale.ROOT, "%,d cells DIFFER", gpuDiffer.get()),
             cpuDiffer.get() == 0 ? "BIT-IDENTICAL" : String.format(Locale.ROOT, "%,d cells DIFFER", cpuDiffer.get()), unsureCells.get(),
+            LakeRim.PRESENT ? String.format(Locale.ROOT, ", %,d lake rim cells", rimCells.get()) : "",
             gpuNanos.get() / 1.0e6 / done, ftfNanos.get() / 1.0e6 / done));
       }
 
@@ -608,7 +615,7 @@ public final class ErosionFilterGpu {
          for (int i = 0; i < this.count; i++) {
             Cell cell = backing[i];
             this.height.put(i, cell.height);
-            this.mask.put(i, cell.erosionMask ? 1 : 0);
+            this.mask.put(i, LakeRim.mask(cell));
             float erosionModifier = cell.terrain.erosionModifier();
             boolean fades = params.coastFade != null && erosionModifier != 1.0F;
             this.modifier.put(i, fades ? params.coastFade.strength(cell, erosionModifier) : erosionModifier);
@@ -754,6 +761,8 @@ public final class ErosionFilterGpu {
       final boolean v27;
       /** FreeTerraForged 1.0.0041 and later ({@link com.wgaccel.ftf.FtfVersion#PEAK_WEIRDNESS}). */
       final boolean v41;
+      /** FreeTerraForged 1.0.0054 and later: the carve stops at a lake's rim floor ({@link LakeRim}). */
+      final boolean lakeRim;
       final FloatBuffer packed;
 
       Params(Object erosion, int algorithm) throws ReflectiveOperationException {
@@ -801,13 +810,14 @@ public final class ErosionFilterGpu {
          this.v26 = algorithm == 3 && com.wgaccel.ftf.FtfVersion.GRID_WATER;
          this.v27 = algorithm == 3 && com.wgaccel.ftf.FtfVersion.MOUNTAIN_FADES;
          this.v41 = algorithm == 3 && com.wgaccel.ftf.FtfVersion.PEAK_WEIRDNESS;
+         this.lakeRim = algorithm == 3 && LakeRim.PRESENT;
          float minRelief = 3.0F / this.worldHeight;
          float maxRelief = 8.0F / this.worldHeight;
          float invRange = 1.0F / Math.max(1.0E-5F, maxRelief - minRelief);
          float[] p = {this.scaleBlocks, this.worldHeight, this.strength, this.gullyWeight, this.detail, this.lacunarity, this.gain, this.phacelleScale,
             this.phacelleOffset, this.phacelleNormalization, this.roundingMin, this.roundingMax, this.slopeOnsetBase, this.slopeOnsetRidge, this.slopeOnsetOctave,
             (Float)field(this.modifier, "min"), (Float)field(this.modifier, "max"), (Float)field(this.modifier, "range"), this.water, this.ground, minRelief,
-            invRange, this.v26 ? 1.0F : 0.0F};
+            invRange, this.v26 ? 1.0F : 0.0F, this.lakeRim ? 1.0F : 0.0F};
          this.packed = MemoryUtil.memAllocFloat(PACKED).put(0, p);
       }
    }
@@ -1112,6 +1122,19 @@ public final class ErosionFilterGpu {
 
       float deltaNormalized = limitedBlocks / p.worldHeight;
       float change = erosionFactor * deltaNormalized;
+      if (p.lakeRim) {
+         // 1.0.0054: heightErosion gets the heights' difference (its rounding is not the change's).
+         float next = cell.height + change;
+         float floor = LakeRim.floor(cell);
+         if (floor > 0.0F && next < floor) {
+            next = floor;
+         }
+
+         cell.heightErosion += next - cell.height;
+         cell.height = next;
+         return;
+      }
+
       cell.heightErosion += change;
       cell.height += change;
    }

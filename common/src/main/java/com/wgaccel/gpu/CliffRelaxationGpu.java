@@ -102,7 +102,7 @@ public final class CliffRelaxationGpu {
       int[] masks = new int[count];
       for (int i = 0; i < count; i++) {
          Cell cell = backing[i];
-         input[0][i] = cell.height; masks[i] = cell.erosionMask ? 1 : 0;
+         input[0][i] = cell.height; masks[i] = LakeRim.mask(cell);
          float erosionModifier = cell.terrain.erosionModifier();
          boolean fades = coastFade != null && erosionModifier != 1.0F;
          input[1][i] = fades ? coastFade.strength(cell, erosionModifier) : erosionModifier;

@@ -12,7 +12,9 @@ package com.wgaccel.gpu;
  * 7 phacelleScale, 8 phacelleOffset, 9 phacelleNormalization, 10 roundingMin, 11 roundingMax, 12 slopeOnsetBase,
  * 13 slopeOnsetRidge, 14 slopeOnsetOctave, 15 modifier min, 16 modifier max, 17 modifier range, 18 water, 19 ground,
  * 20 minRelief, 21 invRange, 22 FreeTerraForged 1.0.0026's chunk grid filter (1: cells at ground level or below left
- * alone; a modifier of 0 or less still updates the sediment and only stops the carve; 0 otherwise, as the filters before).
+ * alone; a modifier of 0 or less still updates the sediment and only stops the carve; 0 otherwise, as the filters before),
+ * 23 FreeTerraForged 1.0.0054's (1: the carve stops at a lake's rim floor and heightErosion gets the heights' difference).
+ * The mask of the 21 Oct filter and the cliff relaxation: 1 masked, 0 open, else open with that rim floor ({@link LakeRim}).
  */
 public final class ErosionKernels {
    /**
@@ -398,7 +400,7 @@ public final class ErosionKernels {
           float sed = sediment[idx];
           int u = 0;
           int v26 = P[22] != 0.0f;
-          if (emask[idx] == 0 && !(v26 && baseHeight <= P[19]) && isfinite(baseHeight)) {
+          if (emask[idx] != 1 && !(v26 && baseHeight <= P[19]) && isfinite(baseHeight)) {
               float curSlopeX = slopeX[idx];
               float curSlopeZ = slopeZ[idx];
               float slopeLen = (float)sqrt((double)(curSlopeX * curSlopeX + curSlopeZ * curSlopeZ + 1.0E-10f));
@@ -466,8 +468,16 @@ public final class ErosionKernels {
                               }
                               float deltaNormalized = limitedBlocks / P[1];
                               float change = erosionFactor * deltaNormalized;
-                              erosionSum += change;
-                              height += change;
+                              if (P[23] != 0.0f) {
+                                  float next = height + change;
+                                  float rim = __int_as_float(emask[idx]);
+                                  if (rim > 0.0f && next < rim) next = rim;
+                                  erosionSum += next - height;
+                                  height = next;
+                              } else {
+                                  erosionSum += change;
+                                  height += change;
+                              }
                           }
                       }
                   }
@@ -582,7 +592,7 @@ public final class ErosionKernels {
           int i = blockIdx.x * blockDim.x + threadIdx.x;
           if (i >= count) return;
           float c = h[i];
-          mods[i] = mask[i] != 0 || !isfinite(c) ? 0.0f : ero_modify(P, c, emod[i], edge[i], river[i]);
+          mods[i] = mask[i] == 1 || !isfinite(c) ? 0.0f : ero_modify(P, c, emod[i], edge[i], river[i]);
       }
       __device__ __forceinline__ float cliff_hash01(int x, int z, int seed) {
           int n = (int)((unsigned int)x * 374761393u + (unsigned int)z * 668265263u + (unsigned int)seed * 144677219u);
@@ -627,7 +637,7 @@ public final class ErosionKernels {
           rateMul[idx] = 1.0f + 0.5f * cliff_centered(wx, wz, broadFreq, detailFreq, seed);
           reliefMul[idx] = 1.0f + 0.35f * cliff_centered(wx, wz, broadFreq, detailFreq, ftf_add(seed, 6007));
       }
-      extern "C" __global__ void cliffPass(int n, const float* h, const float* mods, const float* rateMul, const float* reliefMul, float minRelief,
+      extern "C" __global__ void cliffPass(int n, const float* h, const int* mask, const float* mods, const float* rateMul, const float* reliefMul, float minRelief,
                                            float reliefSpan, float* next) {
           int idx = blockIdx.x * blockDim.x + threadIdx.x;
           if (idx >= n * n) return;
@@ -651,10 +661,13 @@ public final class ErosionKernels {
           float lo = java_minf(java_minf(c, l), java_minf(java_minf(r, d), u));
           float rm = reliefMul[idx];
           float t = ftf_clamp((hi - lo - minRelief * rm) / (reliefSpan * rm), 0.0f, 1.0f);
-          float mask = t * t * (3.0f - 2.0f * t);
+          float steep = t * t * (3.0f - 2.0f * t);
           float rate = java_minf(0.5f, 0.4f * rateMul[idx]);
-          float delta = (avg - c) * mask * rate;
-          next[idx] = c + m * delta;
+          float delta = (avg - c) * steep * rate;
+          float updated = c + m * delta;
+          float rim = __int_as_float(mask[idx]);
+          if (rim > 0.0f && updated < rim) updated = rim;
+          next[idx] = updated;
       }
       // A cell that was land before the filter and is water after it is set to the ground level (unsure cells are done
       // on the CPU after their per-cell step).
@@ -764,7 +777,7 @@ public final class ErosionKernels {
       long from = d.height;
       long to = d.relaxA;
       for (int pass = 0; pass < 3; pass++) {
-         gpu.enqueue("cliffPass", grid, 1, n, from, d.mods, d.tmp, d.zone, minRelief, reliefSpan, to);
+         gpu.enqueue("cliffPass", grid, 1, n, from, d.mask, d.mods, d.tmp, d.zone, minRelief, reliefSpan, to);
          long swap = from == d.height ? d.relaxB : from;
          from = to;
          to = swap;
@@ -775,7 +788,7 @@ public final class ErosionKernels {
 
    /** Device buffers for tiles of up to this many cells; inputs are copied into the first eight before {@link #run}. */
    public static final class Buffers {
-      public static final int PARAMS = 23;
+      public static final int PARAMS = 24;
       public final int cells;
       public final long params;
       public final long height;

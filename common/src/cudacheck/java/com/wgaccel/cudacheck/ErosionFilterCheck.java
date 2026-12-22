@@ -18,6 +18,18 @@ import org.lwjgl.system.MemoryUtil;
 public final class ErosionFilterCheck {
    private static final float TAU = (float)(Math.PI * 2);
 
+   /** FreeTerraForged 1.0.0054's lake rim floors (0: none) for the v2 and cliff checks, or null: an older FreeTerraForged. */
+   private static float[] rim;
+
+   /** The mask buffer's entry (ErosionKernels: 1 masked, 0 open, else open with this rim floor). */
+   private static int maskEntry(boolean masked, int i) {
+      return masked ? 1 : rim != null && rim[i] > 0.0F ? Float.floatToRawIntBits(rim[i]) : 0;
+   }
+
+   private static float atRim(float height, int i) {
+      return rim != null && rim[i] > 0.0F && height < rim[i] ? rim[i] : height;
+   }
+
    private ErosionFilterCheck() {
    }
 
@@ -87,6 +99,7 @@ public final class ErosionFilterCheck {
       float invRange = 1.0F / Math.max(1.0E-5F, maxRelief - minRelief);
       float[] p = {SCALE_BLOCKS, WORLD_HEIGHT, STRENGTH, GULLY_WEIGHT, DETAIL, LACUNARITY, GAIN, PHACELLE_SCALE, PHACELLE_OFFSET, PHACELLE_NORMALIZATION,
          ROUNDING_MIN, ROUNDING_MAX, SLOPE_ONSET_BASE, SLOPE_ONSET_RIDGE, SLOPE_ONSET_OCTAVE, MOD_MIN, MOD_MAX, MOD_RANGE, WATER, GROUND, minRelief, invRange};
+      p = Arrays.copyOf(p, ErosionKernels.Buffers.PARAMS);
       long start = System.nanoTime();
       try (Gpu gpu = new Gpu(ErosionKernels.SOURCE, "erosion_check.cu")) {
          // As the game runs it since 0.9.56: on its own non-blocking stream of the highest priority.
@@ -152,6 +165,20 @@ public final class ErosionFilterCheck {
       v2(n, height, mask, emod, edge, river, blockX, blockZ, p, random, ErosionKernels.Variant.FTF_1_0_0013);
       batched(n, height, mask, emod, edge, river, blockX, blockZ, p);
       cliff(n, height, mask, emod, edge, river, blockX, blockZ);
+      // 1.0.0054: the same two with rim floors around the heights (some above their cell, as a river cut through a rim).
+      rim = new float[n * n];
+      int rims = 0;
+      for (int i = 0; i < rim.length; i++) {
+         if (random.nextInt(4) == 0) {
+            rim[i] = height[i] + (random.nextFloat() - 0.8F) * 4.0F / WORLD_HEIGHT;
+            rims++;
+         }
+      }
+
+      p[23] = 1.0F;
+      System.out.printf(Locale.ROOT, "With FreeTerraForged 1.0.0054's lake rim floors (%,d cells):%n", rims);
+      v2(n, height, mask, emod, edge, river, blockX, blockZ, p, random, ErosionKernels.Variant.FTF_1_0_0013);
+      cliff(n, height, mask, emod, edge, river, blockX, blockZ);
    }
 
    /** S6.2: FreeTerraForged's CliffRelaxation (Java copy below) against {@link ErosionKernels#runCliff}, the same tile. */
@@ -177,7 +204,7 @@ public final class ErosionFilterCheck {
          gpu.copyIn(d.height, floats(height));
          IntBuffer maskBuffer = MemoryUtil.memAllocInt(count);
          for (int i = 0; i < count; i++) {
-            maskBuffer.put(i, mask[i] ? 1 : 0);
+            maskBuffer.put(i, maskEntry(mask[i], i));
          }
 
          gpu.copyIn(d.mask, maskBuffer);
@@ -273,7 +300,7 @@ public final class ErosionFilterCheck {
                float maskValue = t * t * (3.0f - 2.0f * t);
                float rate = Math.min(0.5f, 0.4f * rateMul[idx]);
                float delta = (avg - c) * maskValue * rate;
-               next[idx] = c + m * delta;
+               next[idx] = atRim(c + m * delta, idx);
             }
          }
 
@@ -476,7 +503,7 @@ public final class ErosionFilterCheck {
          gpu.copyIn(d.height, floats(height));
          IntBuffer maskBuffer = MemoryUtil.memAllocInt(count);
          for (int i = 0; i < count; i++) {
-            maskBuffer.put(i, mask[i] ? 1 : 0);
+            maskBuffer.put(i, maskEntry(mask[i], i));
          }
 
          gpu.copyIn(d.mask, maskBuffer);
@@ -679,8 +706,14 @@ public final class ErosionFilterCheck {
 
             float deltaNormalized = limitedBlocks / WORLD_HEIGHT;
             float change = erosionFactor * deltaNormalized;
-            heightErosion[idx] += change;
-            cellHeight[idx] += change;
+            if (rim != null) {
+               float nextHeight = atRim(cellHeight[idx] + change, idx);
+               heightErosion[idx] += nextHeight - cellHeight[idx];
+               cellHeight[idx] = nextHeight;
+            } else {
+               heightErosion[idx] += change;
+               cellHeight[idx] += change;
+            }
          }
       }
 

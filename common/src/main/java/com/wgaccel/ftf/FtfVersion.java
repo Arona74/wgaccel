@@ -5,7 +5,7 @@ public final class FtfVersion {
    /**
     * FreeTerraForged 1.0.0025 and later: a cell's erosion comes from the climate (ClimateModule's own erosion noise), not
     * from the terrain populators, whose erosion noise is no longer worked out (TerrainPopulator.apply leaves cell.erosion
-    * alone); and the chunk grids' erosion filter ends by setting each cell's weirdness from its sediment (sediment -0.5 and
+    * alone, until {@link #POPULATOR_EROSION}); and the chunk grids' erosion filter ends by setting each cell's weirdness from its sediment (sediment -0.5 and
     * weirdness 0 where masked or at ground level or below).
     */
    public static final boolean CLIMATE_EROSION = atLeast("1.0.0025");
@@ -36,6 +36,12 @@ public final class FtfVersion {
     * (TerrainBiomeRoleSelection.resolveCoastalOceanQuart).
     */
    public static final boolean COASTAL_BIOMES = atLeast("1.0.0046");
+
+   /**
+    * The terrain populators work a cell's erosion out: before 1.0.0025, and again from FreeTerraForged 1.0.0054, whose climate
+    * blends it (Cell.terrainErosion) with its own erosion noise.
+    */
+   public static final boolean POPULATOR_EROSION = !CLIMATE_EROSION || atLeast("1.0.0054");
 
    private FtfVersion() {
    }
