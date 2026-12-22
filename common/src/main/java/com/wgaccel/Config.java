@@ -538,7 +538,7 @@ public final class Config {
       GPU_CARVER_BIOMES = Setting.of(builder
          .comment("Gain: carvers 1.7-2.0 -> 1.19 ms per chunk (30% of the carvers' time was these biome look-ups).",
             "The carvers' biome of each chunk within 8 read from the chunk when it already holds its biomes, instead of asking the",
-            "biome source again (30% of the carvers' time with FreeTerraForged). Every 64th read is compared; a difference turns",
+            "biome source again (30% of the carvers' time with FreeTerraForged). Every 64th read is compared; other carvers turn",
             "it off. The same world. Since 0.9.66.")
          .define("carverBiomesFromChunk", true), true, true).under(CPU_IMPROVEMENTS, false);
       FTF_FAST_PLACEMENT_SCOPES = Setting.of(builder

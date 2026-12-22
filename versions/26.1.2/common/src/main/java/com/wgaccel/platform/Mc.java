@@ -467,4 +467,21 @@ public final class Mc {
          level.getHeight());
       return chunk;
    }
+
+   /** Whether both biomes have the same carvers in the same order: the carving step reads nothing else of a biome. */
+   public static boolean sameCarvers(net.minecraft.world.level.biome.BiomeGenerationSettings a, net.minecraft.world.level.biome.BiomeGenerationSettings b) {
+      return sameCarvers(a.getCarvers(), b.getCarvers());
+   }
+
+   private static boolean sameCarvers(Iterable<Holder<net.minecraft.world.level.levelgen.carver.ConfiguredWorldCarver<?>>> a, Iterable<Holder<net.minecraft.world.level.levelgen.carver.ConfiguredWorldCarver<?>>> b) {
+      java.util.Iterator<Holder<net.minecraft.world.level.levelgen.carver.ConfiguredWorldCarver<?>>> left = a.iterator();
+      java.util.Iterator<Holder<net.minecraft.world.level.levelgen.carver.ConfiguredWorldCarver<?>>> right = b.iterator();
+      while (left.hasNext() && right.hasNext()) {
+         if (left.next().value() != right.next().value()) {
+            return false;
+         }
+      }
+
+      return left.hasNext() == right.hasNext();
+   }
 }
