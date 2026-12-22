@@ -43,7 +43,7 @@ public final class CliffRelaxationGpu {
 
    /** Current FTF region/chunk grids have world-space cell spacing, unlike the removed tile Filterable. */
    public static void applyGrid(Object relaxation, FilterGrid map, Runnable original) {
-      if (!enabled()) { original.run(); return; }
+      if (!enabled() || !ErosionFilterGpu.worldSized(map.getTotalSize())) { original.run(); return; }
       float spacing = map.getCellSpacing() > 0.0F ? map.getCellSpacing() : 1.0F;
       apply(relaxation, map.getBacking(), map.getTotalSize(), map.getBlockX(), map.getBlockZ(), spacing, true, original);
    }

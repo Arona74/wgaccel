@@ -130,6 +130,18 @@ public final class ErosionFilterGpu {
       }
    }
 
+   /** The largest grid side the GPU filters take: world generation's grids are 40 and 88 cells wide. */
+   private static final int MAX_GRID_SIDE = 128;
+
+   /**
+    * Whether a grid is one of world generation's by its size. The world-creation preview's have the screen's size: at one
+    * block per pixel a 1368 x 1368 one asked for a batch of 64 (ErosionGridBatch), 3.35 GB, and the failure turned the
+    * GPU erosion off (RTX 5060 laptop, 22 Dec 2026). FreeTerraForged's own filter takes those.
+    */
+   public static boolean worldSized(int side) {
+      return side <= MAX_GRID_SIDE;
+   }
+
    /** FilterGrid.getCellSpacing (FreeTerraForged 1.0.0026 and later), or null before it. */
    private static final java.lang.reflect.Method CELL_SPACING = cellSpacingMethod();
 
