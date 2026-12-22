@@ -5,6 +5,7 @@
   "compatibilityLevel": "${mixin_java}",
   "mixins": [
     "VanillaBackportRulesOnceMixin",
+    "BiolithBuildersOnceMixin",
     "OreVeinTestMixin",
     "InterpolatedNoiseFieldMixin",
     "AllTheLeaksTrackableMixin",

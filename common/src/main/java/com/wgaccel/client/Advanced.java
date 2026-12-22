@@ -61,6 +61,9 @@ final class Advanced {
       new Group("Surface", List.of(
          new Entry(Config.GPU_SURFACE_MAPS_AFTER, "Heightmaps after the surface",
             "Each column's heightmaps worked out once after the GPU surface's writes instead of for every block."),
+         new Entry(Config.GPU_SURFACE_BUILDERS, "Biolith builders before the GPU",
+            "The surface builders of mods using Biolith (Blooming Nature) run on the CPU first, then the GPU applies the surface rules. Off: such"
+               + " chunks get their whole surface on the CPU."),
          new Entry(Config.GPU_SURFACE_WARP_PREPASS, "Column walk by 32 threads",
             "The surface's column walk (stone above and below, water above) by 32 GPU threads per column instead of one."),
          new Entry(Config.GPU_SURFACE_SMALL_BLOCKS, "Small rock-layer blocks",

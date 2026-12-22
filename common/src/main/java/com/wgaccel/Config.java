@@ -17,6 +17,7 @@ public final class Config {
    public static final Setting<GpuFilterMode> GPU_TILE_NOISE;
    public static final Setting<Boolean> GPU_REUSE_POPULATOR_BUFFERS;
    public static final Setting<Boolean> GPU_SURFACE_MAPS_AFTER;
+   public static final Setting<Boolean> GPU_SURFACE_BUILDERS;
    public static final Setting<Boolean> GPU_QUEUE_ADAPTIVE;
    public static final Setting<Double> GPU_QUEUE_OPEN_BELOW;
    public static final Setting<Integer> GPU_DEVICE_CONNECTIONS;
@@ -845,6 +846,11 @@ public final class Config {
             "each map counts, as Minecraft's per-block updates end up) instead of updating them for every block. Checked chunks",
             "verify the rule against Minecraft's own updates; a difference turns this off. false: per-block updates.")
          .define("gpuSurfaceMapsAfter", true), true, true);
+      GPU_SURFACE_BUILDERS = Setting.of(builder
+         .comment("With gpuSurface ON and Biolith: the surface builders of mods such as Blooming Nature run on the CPU first, then the GPU",
+            "applies the surface rules. Checked chunks compare the result with the game's; a difference turns this off. false:",
+            "chunks with a builder's biome get their whole surface on the CPU.")
+         .define("gpuSurfaceBuilders", true), true, true);
       GPU_QUEUE_ADAPTIVE = Setting.of(builder
          .comment("With a gpuQueueLimit above 0: the limit follows the measured times. The surface step times both ways of doing a",
             "chunk (the GPU's, and the CPU's when the card was busy); while the GPU way is clearly faster and chunks still went to",

@@ -106,6 +106,10 @@ public final class GpuSurface {
       BlockState[][] bulkPool = new BlockState[0][];
       /** Per-section count of surface changes from the current chunk's {@link #bulkSections} scan. */
       int[] bulkChanges = new int[0];
+      /** Biolith's surface builders run before the GPU in this chunk (their biomes by column, their writes). */
+      final BiolithBuilders.Work builders = new BiolithBuilders.Work();
+      /** Whether they do in the current chunk. */
+      boolean buildersFirst;
    }
 
    private static volatile Program program;
@@ -126,6 +130,8 @@ public final class GpuSurface {
    private static final LongAdder SKIP_TOP_AIR = new LongAdder();
    /** Chunks left to the CPU because one of Biolith's surface builders works on a column ({@link BiolithBuilders}). */
    private static final LongAdder SKIP_BUILDERS = new LongAdder();
+   /** Checked chunks with Biolith's surface builders run before the GPU. */
+   private static final LongAdder BUILDERS_CHECKED = new LongAdder();
    private static final LongAdder SKIP_OTHER = new LongAdder();
    private static final LongAdder SKIP_BUSY = new LongAdder();
    private static final LongAdder PREP_NANOS = new LongAdder();
@@ -363,7 +369,8 @@ public final class GpuSurface {
          states, strata == null ? "none" : "up to " + strataMax + " layers" + strataSampled, source.length() / 1024));
       int batch = Config.GPU_SURFACE_BATCH_CHUNKS.get();
       com.wgaccel.gpu.SurfaceBatcher batcher = batch > 0 ? new com.wgaccel.gpu.SurfaceBatcher(gpu, batch, Config.GPU_SURFACE_BATCH_THREADS.get(), 150L) : null;
-      return new Program(random, system, rules, unoptimized, biomes, zoomSeed, defaultBlock, table, fluid, gpu, batcher, nsPillars, BiolithBuilders.of(biomes));
+      return new Program(random, system, rules, unoptimized, biomes, zoomSeed, defaultBlock, table, fluid, gpu, batcher, nsPillars, BiolithBuilders.of(biomes,
+         (net.minecraft.world.level.levelgen.PositionalRandomFactory)field(system, "noiseRandom"), (Integer)field(system, "seaLevel")));
    }
 
    /**
@@ -502,6 +509,7 @@ public final class GpuSurface {
       current.skipLoop = false;
       current.checkReady = false;
       current.timedWay = 0;
+      current.buildersFirst = false;
       Program p = program;
       if (p == null || failed || random != p.random || Config.GPU_SURFACE.get() == Config.GpuFilterMode.OFF) {
          return;
@@ -669,9 +677,18 @@ public final class GpuSurface {
       ChunkAccess chunk = current.chunk;
       boolean on = Config.GPU_SURFACE.get() == Config.GpuFilterMode.ON;
       SurfaceAhead.Result ahead = on && SurfaceAhead.enabled() ? SurfaceAhead.take(chunk) : null;
-      if (p.builders != null && p.builders.takesColumn(chunk, current.biomeManager, current.pos)) {
-         SKIP_BUILDERS.increment();
-         return;
+      if (p.builders != null) {
+         int plan = p.builders.plan(chunk, current.biomeManager, current.pos, current.builders);
+         if (plan == BiolithBuilders.ON_CPU) {
+            SKIP_BUILDERS.increment();
+            return;
+         }
+
+         current.buildersFirst = plan == BiolithBuilders.BUILDERS_FIRST;
+         if (current.buildersFirst) {
+            // Made ahead without the builders' blocks (SurfaceAhead makes none for their biomes).
+            ahead = null;
+         }
       }
 
       if (ahead != null) {
@@ -765,6 +782,11 @@ public final class GpuSurface {
             return;
          }
 
+         if (current.buildersFirst && !buildersFirst(current, p, check)) {
+            SKIP_BUILDERS.increment();
+            return;
+         }
+
          long gpuStart = System.nanoTime();
          int n = 256 * job.height;
          if (current.out.length < n) {
@@ -808,6 +830,61 @@ public final class GpuSurface {
          com.wgaccel.WgaChat.warnOff("WGA GPU surface off (chunks get their surface on the CPU from now on): {}", failure.toString());
       } finally {
          com.wgaccel.gpu.GpuQueue.release(place);
+         if (current.buildersFirst) {
+            // The game's loop makes this chunk (checked, or the GPU could not) and runs the builders itself: their blocks taken back.
+            if (current.skipLoop) {
+               current.builders.end();
+            } else {
+               current.builders.undo();
+            }
+         }
+      }
+   }
+
+   /**
+    * Biolith's surface builders on the chunk, after its inputs were read (they change neither heights nor biomes), and
+    * their blocks into the inputs. False: the chunk stays on the CPU.
+    */
+   private static boolean buildersFirst(Current current, Program p, boolean check) throws Throwable {
+      SurfaceGpu.Job job = current.job;
+      for (int t = 0; t < 256; t++) {
+         // Nature's Spirit's pillars raise columns before the rules, which the next columns' builders would see.
+         if (job.raised[t] != 0) {
+            return false;
+         }
+      }
+
+      if (!p.builders.run(current.chunk, current.biomeManager, heightmaps(current.chunk), current.builders)) {
+         return false;
+      }
+
+      current.builders.into(job.kinds, check ? current.before : null, p.defaultBlock);
+      long[][] maps = check && current.mapsBefore != null ? current.builders.changedMaps() : null;
+      if (maps != null) {
+         current.mapsBefore = maps;
+      }
+
+      return true;
+   }
+
+   /** Whether Biolith's own calls of its surface builders are left out now: the chunk was written from the GPU, after them. */
+   public static boolean hidesBuilders() {
+      return CURRENT.get().skipLoop;
+   }
+
+   /** Whether {@code none} holds while the builders are hidden (BiolithBuildersOnceMixin is there and works). */
+   static boolean hidesBuilders(java.util.concurrent.Callable<Boolean> none) throws ReflectiveOperationException {
+      Current current = CURRENT.get();
+      boolean was = current.skipLoop;
+      current.skipLoop = true;
+      try {
+         return none.call();
+      } catch (ReflectiveOperationException | RuntimeException failure) {
+         throw failure;
+      } catch (Exception failure) {
+         throw new ReflectiveOperationException(failure);
+      } finally {
+         current.skipLoop = was;
       }
    }
 
@@ -1897,6 +1974,10 @@ public final class GpuSurface {
          }
 
          CHECKED.increment();
+         if (current.buildersFirst) {
+            BUILDERS_CHECKED.increment();
+         }
+
          CHECKED_BLOCKS.add(256L * height);
          if (com.wgaccel.Config.GPU_SURFACE_MAPS_AFTER.get() && !mapsAfterOff) {
             checkMaps(chunk);
@@ -1904,8 +1985,14 @@ public final class GpuSurface {
          SET_BLOCKS.add(set);
          if (differ > 0) {
             DIFFERENT.increment();
-            failed = true;
-            com.wgaccel.WgaChat.warnOff("WGA GPU surface off: chunk {} differs from the CPU in {} blocks; future surfaces use the CPU", chunk.getPos(), differ);
+            if (current.buildersFirst) {
+               // The builders first may be the reason: only that goes; a fault of the rules shows in the next checks.
+               p.builders.turnOff();
+               com.wgaccel.WgaChat.warnOff("WGA GPU surface: Biolith's surface builders before the GPU off: chunk {} differs from the CPU in {} blocks; chunks with them use the CPU", chunk.getPos(), differ);
+            } else {
+               failed = true;
+               com.wgaccel.WgaChat.warnOff("WGA GPU surface off: chunk {} differs from the CPU in {} blocks; future surfaces use the CPU", chunk.getPos(), differ);
+            }
             if (LOGGED_DIFFERENCES.incrementAndGet() <= LOGGED_MAX) {
                WorldgenAccelerator.LOG.warn("WGA GPU surface check: chunk {} differs: {} blocks, {}", chunk.getPos(), differ, first);
             }
@@ -2170,6 +2257,8 @@ public final class GpuSurface {
          WRITE_NANOS.sum() / 1.0e6 / Math.max(1, WRITTEN.sum()), checked == 0 ? "" : String.format(Locale.ROOT, ", the whole surface step of checked chunks %.2f ms",
             CPU_NANOS.sum() / 1.0e6 / checked)) + (p != null && p.batcher() != null ? p.batcher().summary() : "") + SurfaceAhead.summary()
             + com.wgaccel.gpu.GpuQueue.summary()
+            + (p == null || p.builders == null ? "" : String.format(Locale.ROOT, "; Biolith's surface builders before the GPU in %,d chunks (%,d checked; %.2f ms per chunk; %,d more put back)",
+               BiolithBuilders.MADE.sum(), BUILDERS_CHECKED.sum(), BiolithBuilders.NANOS.sum() / 1.0e6 / Math.max(1, BiolithBuilders.MADE.sum()), BiolithBuilders.REFUSED.sum()))
             + String.format(Locale.ROOT, "; heightmaps after the writes %s (rule checked in %,d chunks)", mapsAfterOff ? "OFF (a difference)" : "on", MAPS_CHECKED.sum())
             + String.format(Locale.ROOT, "; %,d writes skipped (already that block); %,d sections made at once (%,d with over 256 states not); writes checked %,d%s; codes checked %,d%s; %,d chunks' inputs from the fill's codes", SAME_SKIPPED.sum(),
                BULK_SECTIONS.sum(), SectionBuilder.TOO_MANY.sum(), WRITE_CHECKED.sum(), WRITE_DIFFERENT.sum() == 0 ? " IDENTICAL" : String.format(Locale.ROOT, ", %,d DIFFER", WRITE_DIFFERENT.sum()),
