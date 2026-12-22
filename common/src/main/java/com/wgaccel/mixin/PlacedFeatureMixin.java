@@ -36,6 +36,11 @@ public abstract class PlacedFeatureMixin {
 
    @Inject(method = "<init>", at = @At("RETURN"))
    private void wgaccel$compilePlacement(CallbackInfo callback) {
+      // Biolith's resilient feature indexer makes a root node of new PlacedFeature(null, null).
+      if (this.placement == null) {
+         return;
+      }
+
       if (this.placement instanceof ImmutableList<?> || this.placement.getClass().getName().startsWith("java.util.ImmutableCollections$")) {
          this.wgaccel$plan = PlacementStreams.compile(this.placement.toArray(PlacementModifier[]::new));
       }

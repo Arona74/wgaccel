@@ -384,6 +384,12 @@ public final class SurfaceAhead {
       if (p.nsPillars() != null && Config.NS_FAST_PILLARS.get() && p.nsPillars().containsAnyBiomeId(job.quarts)) {
          return;
       }
+
+      // A surface builder of Biolith's may work on a column: the surface step looks (GpuSurface.rulesMade), mostly the CPU's.
+      if (p.builders() != null && p.builders().containsAny(job.quarts)) {
+         return;
+      }
+
       INPUT_NANOS.add(System.nanoTime() - start);
       long key = Mc.key(chunk.getPos());
       Result result = new Result(job, new short[n]);

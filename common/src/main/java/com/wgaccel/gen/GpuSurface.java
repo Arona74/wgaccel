@@ -76,7 +76,8 @@ public final class GpuSurface {
     * optimize gives the same object for the same tree (FastStrataOnceMixin), so a chunk given the source runs rules.
     */
    record Program(RandomState random, SurfaceSystem system, SurfaceRules.RuleSource rules, SurfaceRules.RuleSource source, Registry<Biome> biomes, long zoomSeed,
-         BlockState defaultBlock, BlockState[] table, boolean[] fluid, SurfaceGpu gpu, com.wgaccel.gpu.SurfaceBatcher batcher, NaturesSpiritPillars nsPillars) {
+         BlockState defaultBlock, BlockState[] table, boolean[] fluid, SurfaceGpu gpu, com.wgaccel.gpu.SurfaceBatcher batcher, NaturesSpiritPillars nsPillars,
+         BiolithBuilders builders) {
    }
 
    /** The chunk in this thread's buildSurface, from its start to its end. */
@@ -123,6 +124,8 @@ public final class GpuSurface {
    private static final LongAdder SKIP_SPECIAL = new LongAdder();
    /** Chunks left to the CPU because a rule turns a column's top block into air ({@link #topBecomesAir}). */
    private static final LongAdder SKIP_TOP_AIR = new LongAdder();
+   /** Chunks left to the CPU because one of Biolith's surface builders works on a column ({@link BiolithBuilders}). */
+   private static final LongAdder SKIP_BUILDERS = new LongAdder();
    private static final LongAdder SKIP_OTHER = new LongAdder();
    private static final LongAdder SKIP_BUSY = new LongAdder();
    private static final LongAdder PREP_NANOS = new LongAdder();
@@ -360,7 +363,7 @@ public final class GpuSurface {
          states, strata == null ? "none" : "up to " + strataMax + " layers" + strataSampled, source.length() / 1024));
       int batch = Config.GPU_SURFACE_BATCH_CHUNKS.get();
       com.wgaccel.gpu.SurfaceBatcher batcher = batch > 0 ? new com.wgaccel.gpu.SurfaceBatcher(gpu, batch, Config.GPU_SURFACE_BATCH_THREADS.get(), 150L) : null;
-      return new Program(random, system, rules, unoptimized, biomes, zoomSeed, defaultBlock, table, fluid, gpu, batcher, nsPillars);
+      return new Program(random, system, rules, unoptimized, biomes, zoomSeed, defaultBlock, table, fluid, gpu, batcher, nsPillars, BiolithBuilders.of(biomes));
    }
 
    /**
@@ -666,6 +669,11 @@ public final class GpuSurface {
       ChunkAccess chunk = current.chunk;
       boolean on = Config.GPU_SURFACE.get() == Config.GpuFilterMode.ON;
       SurfaceAhead.Result ahead = on && SurfaceAhead.enabled() ? SurfaceAhead.take(chunk) : null;
+      if (p.builders != null && p.builders.takesColumn(chunk, current.biomeManager, current.pos)) {
+         SKIP_BUILDERS.increment();
+         return;
+      }
+
       if (ahead != null) {
          try {
             if (!ahead.done) {
@@ -2156,9 +2164,9 @@ public final class GpuSurface {
             + " waking up after %.2f)", batchHost[0], batchHost[1], batchHost[2], batchHost[3], batchHost[4]);
       }
       WorldgenAccelerator.LOG.info(String.format(Locale.ROOT,
-         "WGA GPU surface: %,d chunks (%,d written from the GPU, %,d checked: %s, %,d blocks; %,d blocks set by the rules); on the CPU: %,d with eroded badlands, frozen ocean or unsure strata, %,d where a rule takes a column's top block away, %,d other, %,d while the GPU was busy; per chunk: CPU inputs %.2f ms, GPU %.2f ms%s, writing %.2f ms%s",
+         "WGA GPU surface: %,d chunks (%,d written from the GPU, %,d checked: %s, %,d blocks; %,d blocks set by the rules); on the CPU: %,d with eroded badlands, frozen ocean or unsure strata, %,d where a rule takes a column's top block away, %,d with Biolith's surface builders, %,d other, %,d while the GPU was busy; per chunk: CPU inputs %.2f ms, GPU %.2f ms%s, writing %.2f ms%s",
          done, WRITTEN.sum(), checked, DIFFERENT.sum() == 0 ? "IDENTICAL" : String.format(Locale.ROOT, "%,d DIFFER", DIFFERENT.sum()), CHECKED_BLOCKS.sum(),
-         SET_BLOCKS.sum(), SKIP_SPECIAL.sum(), SKIP_TOP_AIR.sum(), SKIP_OTHER.sum(), SKIP_BUSY.sum(), PREP_NANOS.sum() / 1.0e6 / gpuChunks, GPU_NANOS.sum() / 1.0e6 / gpuChunks, split,
+         SET_BLOCKS.sum(), SKIP_SPECIAL.sum(), SKIP_TOP_AIR.sum(), SKIP_BUILDERS.sum(), SKIP_OTHER.sum(), SKIP_BUSY.sum(), PREP_NANOS.sum() / 1.0e6 / gpuChunks, GPU_NANOS.sum() / 1.0e6 / gpuChunks, split,
          WRITE_NANOS.sum() / 1.0e6 / Math.max(1, WRITTEN.sum()), checked == 0 ? "" : String.format(Locale.ROOT, ", the whole surface step of checked chunks %.2f ms",
             CPU_NANOS.sum() / 1.0e6 / checked)) + (p != null && p.batcher() != null ? p.batcher().summary() : "") + SurfaceAhead.summary()
             + com.wgaccel.gpu.GpuQueue.summary()
