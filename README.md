@@ -1,4 +1,4 @@
-# Worldgen Accelerator (`0.73.0`)
+# Worldgen Accelerator (`0.74.4`)
 
 > [!NOTE]
 > **Attribution:** Originally created by **`agneht26-dotcom`** (`v0.9.78`–`v0.11.5`), expanded by **Arona** up through `0.63.3` / `0.63.4`, continued by **`agneht26-dotcom`** from `0.63.4-lab.1` through **`0.64.1`** for **Minecraft 1.21.1 (NeoForge)** with **FreeTerraForged** (`1.0.0010`–`1.0.0032`), **C2ME**, and **OpenCL** as the default GPU backend, then merged back into Arona's line from **`0.64.2`**, which builds for **Minecraft 1.21.1 and 26.1.2 on NeoForge and Fabric** again.
@@ -6,7 +6,7 @@
 Faster chunk generation for **Minecraft 1.21.1 and 26.1.2 (NeoForge and Fabric)** — built primarily for **FreeTerraForged** (and **Conquest ReTerraForged** on Fabric 26.1.2) and popular worldgen/biome mods, plus GPU-made distant terrain for **Voxy**. Worlds generate **block-for-block identical** to vanilla/FreeTerraForged: every acceleration runs periodic live checks against the standard path and automatically disables any component that differs.
 
 > [!WARNING]
-> **AI-generated mod & authorship:** Worldgen Accelerator was originally created by **`agneht26-dotcom`** with **Claude** (`v0.9.78`–`v0.11.5`), later expanded by **Arona** up through **`0.63.3` / `0.63.4`**, continued by **`agneht26-dotcom`** from **`0.63.4-lab.1`** through **`0.64.1`** using **Claude and Gemini**, and by **Arona** from **`0.64.2`** to the current **`0.73.0`** using **Claude**.
+> **AI-generated mod & authorship:** Worldgen Accelerator was originally created by **`agneht26-dotcom`** with **Claude** (`v0.9.78`–`v0.11.5`), later expanded by **Arona** up through **`0.63.3` / `0.63.4`**, continued by **`agneht26-dotcom`** from **`0.63.4-lab.1`** through **`0.64.1`** using **Claude and Gemini**, and by **Arona** from **`0.64.2`** to the current **`0.74.4`** using **Claude**.
 >
 > **What it is and does:** An OpenCL-default build for **Minecraft 1.21.1 and 26.1.2 (NeoForge and Fabric)**, for **FreeTerraForged** (`1.0.0010`–`1.0.0054`) and **Conquest ReTerraForged** with **C2ME**. It accelerates biome selection, 3D noise fill, surface rules, ores/disks/carvers, and Chunky pregeneration on GPU and CPU while staying block-for-block identical via live self-checks, and builds **Voxy** LODs (and **Voxy Server Side** LODs on dedicated servers) from its GPU columns instead of generated chunks. Always **back up your worlds** before testing, try it on a copy first, and include `logs/latest.log` with any bug reports.
 
@@ -65,6 +65,10 @@ Generating a chunk runs through several stages: biomes, 3D noise fill (stone, aq
 - **`0.71.0`:** LODs from pregenerated chunks (`voxyPregen`): saved finished chunks become LODs as they are, with their real trees, structures and builds.
 - **`0.72.0`:** Conquest Reforged EA-5 (C2ME `0.4.0-alpha.0.78`'s aquifer on the GPU, Lithos and Arborea renames, faster Arborea and landform caches); `/wgaccel lod view` tints Voxy's terrain by what made each LOD; GPU fill checks in Conquest worlds allow a few rock/fluid blocks of Conquest's own run-to-run variance.
 - **`0.73.0`:** FreeTerraForged up to `1.0.0038`. GPU biomes are on by default on tileless FTF `1.0.0036+`, where ties are settled on the GPU in FTF's own order. FTF also gains its underground biome search once per column (`ftfColumnSearch`), the climate noises on the GPU (`ftfClimateGpu`), each biome cell's continent value worked out once (`ftfLandValues`) and raw chunks' continent and region worked out once instead of twice (`ftfTerrainReuse`). The GPU surface is written in one pass, feature placement reads chunk sections directly (`fastRegionSections`), and `/wgaccel profile` breaks down the five biggest steps. FTF radius-1000 pregeneration went from `0:38` to `0:34` on the test machine.
+- **`0.73.1`–`0.73.3`:** FreeTerraForged up to `1.0.0042` and Nature's Spirit `2.4.2`; GPU surface fixes for rules that remove the top block and near water.
+- **`0.74.0`–`0.74.1`:** FreeTerraForged `1.0.0052` (coast fade, region blend, Equator and Radial climates, coastal ocean biomes); the GPU erosion filter stays on after large world-creation previews.
+- **`0.74.2`–`0.74.3`:** Let's Do mods (Blooming Nature, Meadow, Beachparty): crash fix with Biolith's feature sorting, and Biolith's surface builders run before the GPU surface instead of sending the chunk to the CPU (`gpuSurfaceBuilders`; surface about 16 -> 7 ms per chunk in those biomes).
+- **`0.74.4`:** FreeTerraForged `1.0.0054` (erosion from the terrain populators, smoothed terraces, lake rim floors). Use this version or later with FTF `1.0.0054`: older ones can give wrong biomes with it, without a warning.
 
 ## What runs on the CPU and what on the GPU
 
