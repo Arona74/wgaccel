@@ -116,7 +116,12 @@ public final class TileNoise {
             list = state.needs[n] = new IntArrayList();
          }
 
-         list.add(table.cell(state.worldX, state.worldZ));
+         // Once per column: 1.0.0052's region blend can ask the same mountains for several neighbouring regions.
+         int column = table.cell(state.worldX, state.worldZ);
+         if (list.isEmpty() || list.getInt(list.size() - 1) != column) {
+            list.add(column);
+         }
+
          cell.terrain = (etcodehome.freeterraforged.world.worldgen.cell.terrain.Terrain)type;
          cell.height = 0.0F;
          if (!FtfVersion.CLIMATE_EROSION) {

@@ -48,6 +48,8 @@ public final class FtfRawBlocks {
       final AtomicInteger doneMask = new AtomicInteger();
       /** The dry pass's cells after the continent and region, by column (null: not kept); a chunk's cleared once it is made. */
       volatile Cell[] early;
+      /** The same columns' region blends (FreeTerraForged 1.0.0052, {@link FtfRegionBlend}; null: a single region). */
+      volatile float[][] earlyBlend;
 
       Block(BlockKey blockKey) {
          this.blockKey = blockKey;
@@ -131,6 +133,7 @@ public final class FtfRawBlocks {
          Cell[] early = block.early;
          Reuse reuse = REUSE.get();
          try {
+            reuse.blends = block.earlyBlend;
             reuse.begin(early, Math.floorDiv(chunkX, BLOCK) * BLOCK * 16, Math.floorDiv(chunkZ, BLOCK) * BLOCK * 16, false);
             for (int lz = 0; lz < 16; lz++) {
                int row = lz * 16;
@@ -147,10 +150,14 @@ public final class FtfRawBlocks {
          }
 
          if (early != null) {
+            float[][] blends = block.earlyBlend;
             // This chunk's columns are done with (a second request, after FreeTerraForged's cache dropped it, computes them).
             int base = (minZ - reuse.lastMinZ) * BLOCK * 16 + (minX - reuse.lastMinX);
             for (int lz = 0; lz < 16; lz++) {
                java.util.Arrays.fill(early, base + lz * BLOCK * 16, base + lz * BLOCK * 16 + 16, null);
+               if (blends != null) {
+                  java.util.Arrays.fill(blends, base + lz * BLOCK * 16, base + lz * BLOCK * 16 + 16, null);
+               }
             }
          }
 
@@ -181,12 +188,16 @@ public final class FtfRawBlocks {
     * ftfTerrainReuse: a raw chunk's column runs FreeTerraForged's applyTerrain twice, once in its block's dry pass (with
     * the populators' placeholders) and once for real. The continent and region come first and do not use the populators:
     * the dry pass keeps each column's cell after them, and the real pass starts from a copy of it (Cell.copyFrom, every
-    * field but preErosionHeight, which neither writes) instead of running them again. Only for the cell our own loops
+    * field but preErosionHeight, which neither writes) instead of running them again. 1.0.0052's region step also leaves the
+    * column's region blend for the thread: kept and put back too ({@link FtfRegionBlend}). Only for the cell our own loops
     * are on (a fresh cell, as the dry pass's reset one is): FreeTerraForged's other calls are left alone. Every 64th reused
     * column is also run FreeTerraForged's way and every field compared; a difference turns this off.
     */
    private static final class Reuse {
       Cell[] cells;
+      float[][] blends;
+      /** The column whose region step is skipped or checked. */
+      int column;
       int minX;
       int minZ;
       int lastMinX;
@@ -211,6 +222,7 @@ public final class FtfRawBlocks {
 
       void end() {
          this.cells = null;
+         this.blends = null;
          this.current = null;
          this.skipRegion = false;
          this.checking = null;
@@ -240,8 +252,8 @@ public final class FtfRawBlocks {
    private static final ThreadLocal<Reuse> REUSE = ThreadLocal.withInitial(Reuse::new);
    private static final LongAdder REUSED = new LongAdder();
    private static final LongAdder REUSE_CHECKED = new LongAdder();
-   private static volatile boolean reuseOff;
-   private static volatile String reuseWhy = "";
+   private static volatile boolean reuseOff = FtfRegionBlend.BROKEN != null;
+   private static volatile String reuseWhy = reuseOff ? FtfRegionBlend.BROKEN : "";
    private static volatile java.lang.reflect.Field[] cellFields;
 
    private static boolean reuseOn() {
@@ -262,6 +274,7 @@ public final class FtfRawBlocks {
          return false;
       }
 
+      reuse.column = index;
       if (++reuse.sinceCheck >= 64) {
          // FreeTerraForged's own continent and region this time, compared after the region.
          reuse.sinceCheck = 0;
@@ -281,6 +294,7 @@ public final class FtfRawBlocks {
       if (reuse.skipRegion) {
          reuse.skipRegion = false;
          if (cell == reuse.current) {
+            FtfRegionBlend.restore(reuse.blends == null ? null : reuse.blends[reuse.column]);
             return;
          }
       }
@@ -296,12 +310,21 @@ public final class FtfRawBlocks {
             Cell kept = new Cell();
             kept.copyFrom(cell);
             reuse.cells[index] = kept;
+            if (reuse.blends != null) {
+               reuse.blends[index] = FtfRegionBlend.save();
+            }
          }
       } else if (reuse.checking != null) {
          Cell early = reuse.checking;
          reuse.checking = null;
          REUSE_CHECKED.increment();
          String difference = difference(cell, early);
+         if (difference == null && reuse.blends != null
+               && !java.util.Arrays.equals(FtfRegionBlend.save(), reuse.blends[reuse.column])) {
+            difference = "region blend: FreeTerraForged " + java.util.Arrays.toString(FtfRegionBlend.save()) + ", dry pass "
+               + java.util.Arrays.toString(reuse.blends[reuse.column]);
+         }
+
          if (difference != null && !reuseOff) {
             reuseOff = true;
             reuseWhy = "at (" + x + ", " + z + ") " + difference;
@@ -360,6 +383,7 @@ public final class FtfRawBlocks {
                Block dropped = BLOCKS_KEPT.remove(oldest);
                if (dropped != null) {
                   dropped.early = null;
+                  dropped.earlyBlend = null;
                   TileNoiseGpu.end(dropped.key);
                }
             }
@@ -408,9 +432,11 @@ public final class FtfRawBlocks {
       TileNoise.record(true);
       IntArrayList[] needs;
       Cell[] early = reuseOn() ? new Cell[size * size] : null;
+      float[][] blends = early != null && FtfRegionBlend.PRESENT ? new float[size * size][] : null;
       Reuse reuse = REUSE.get();
       try {
          Cell scratch = new Cell();
+         reuse.blends = blends;
          reuse.begin(early, minX, minZ, true);
          for (int dz = 0; dz < size; dz++) {
             for (int dx = 0; dx < size; dx++) {
@@ -424,6 +450,7 @@ public final class FtfRawBlocks {
          TileNoise.batch(null);
       }
 
+      block.earlyBlend = blends;
       block.early = early;
       // The climate's rows (ftfClimateGpu): every column of the block (the real pass samples it at each).
       int climate = TileNoiseGpu.climateNumber(table);
@@ -561,7 +588,7 @@ public final class FtfRawBlocks {
    }
 
    public static void clearWorld() {
-      for (Block block : BLOCKS_KEPT.values()) { block.early = null; TileNoiseGpu.end(block.key); }
+      for (Block block : BLOCKS_KEPT.values()) { block.early = null; block.earlyBlend = null; TileNoiseGpu.end(block.key); }
       BLOCKS_KEPT.clear(); BLOCK_ORDER.clear();
    }
 }

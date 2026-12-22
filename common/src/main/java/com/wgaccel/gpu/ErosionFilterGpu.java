@@ -597,8 +597,10 @@ public final class ErosionFilterGpu {
             Cell cell = backing[i];
             this.height.put(i, cell.height);
             this.mask.put(i, cell.erosionMask ? 1 : 0);
-            this.modifier.put(i, cell.terrain.erosionModifier());
-            this.edge.put(i, cell.terrainRegionEdge);
+            float erosionModifier = cell.terrain.erosionModifier();
+            boolean fades = params.coastFade != null && erosionModifier != 1.0F;
+            this.modifier.put(i, fades ? params.coastFade.strength(cell, erosionModifier) : erosionModifier);
+            this.edge.put(i, fades ? CoastFade.READY : cell.terrainRegionEdge);
             this.river.put(i, cell.riverMask);
             this.heightErosion.put(i, cell.heightErosion);
             this.sediment.put(i, cell.sediment);
@@ -712,6 +714,8 @@ public final class ErosionFilterGpu {
       /** FreeTerraForged's Modifier (tile.filter in 1.0.0010, cell.filter in 1.0.0013) and its modify(Cell, float). */
       final Object modifier;
       final java.lang.reflect.Method modify;
+      /** The Modifier's coast fade (FreeTerraForged 1.0.0052), or null. */
+      final CoastFade coastFade;
       final ErosionKernels.Variant variant;
       final float scaleBlocks;
       final float worldHeight;
@@ -760,6 +764,7 @@ public final class ErosionFilterGpu {
 
          modify.setAccessible(true);
          this.modify = modify;
+         this.coastFade = CoastFade.of(this.modifier);
          this.variant = algorithm == 3 ? ErosionKernels.Variant.FTF_1_0_0013 : ErosionKernels.Variant.OCT_21;
          this.scaleBlocks = (Float)field(erosion, "scaleBlocks");
          this.worldHeight = (Float)field(erosion, "worldHeight");

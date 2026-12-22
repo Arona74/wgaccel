@@ -63,6 +63,12 @@ public final class ErosionFilterCheck {
             mask[i] = random.nextInt(20) == 0;
             emod[i] = random.nextInt(4) == 0 ? 0.5F : 1.0F;
             edge[i] = random.nextFloat() * 0.3F;
+            if (emod[i] != 1.0F && (i & 1) == 0) {
+               // As with 1.0.0052's coast fade: the strength ready made (CoastFade.READY).
+               emod[i] = 0.3F + 0.65F * (i % 97) / 97.0F;
+               edge[i] = -1.0F;
+            }
+
             river[i] = random.nextInt(5) == 0 ? random.nextFloat() * 0.1F : 1.0F;
          }
       }
@@ -794,7 +800,7 @@ public final class ErosionFilterCheck {
       float strengthModifier = 1.0F;
       if (em != 1.0F) {
          float alpha = map(edge, 0.0F, 0.15F, 0.15F);
-         strengthModifier = lerp(1.0F, em, alpha);
+         strengthModifier = edge < 0.0F ? em : lerp(1.0F, em, alpha);
       }
 
       if (river < 0.1F) {

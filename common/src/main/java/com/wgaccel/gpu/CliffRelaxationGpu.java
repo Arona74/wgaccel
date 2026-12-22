@@ -69,6 +69,7 @@ public final class CliffRelaxationGpu {
       float[] packed;
       int seed;
       float worldHeight;
+      CoastFade coastFade;
       try {
          if (!constants(relaxation.getClass())) {
             disable("this FreeTerraForged's CliffRelaxation has other constants than the GPU port");
@@ -79,6 +80,7 @@ public final class CliffRelaxationGpu {
          seed = (Integer)field(relaxation, "seed");
          worldHeight = (Float)field(relaxation, "worldHeight");
          Object modifier = field(relaxation, "modifier");
+         coastFade = CoastFade.of(modifier);
          packed = new float[ErosionKernels.Buffers.PARAMS];
          packed[15] = (Float)field(modifier, "min");
          packed[16] = (Float)field(modifier, "max");
@@ -101,7 +103,10 @@ public final class CliffRelaxationGpu {
       for (int i = 0; i < count; i++) {
          Cell cell = backing[i];
          input[0][i] = cell.height; masks[i] = cell.erosionMask ? 1 : 0;
-         input[1][i] = cell.terrain.erosionModifier(); input[2][i] = cell.terrainRegionEdge; input[3][i] = cell.riverMask;
+         float erosionModifier = cell.terrain.erosionModifier();
+         boolean fades = coastFade != null && erosionModifier != 1.0F;
+         input[1][i] = fades ? coastFade.strength(cell, erosionModifier) : erosionModifier;
+         input[2][i] = fades ? CoastFade.READY : cell.terrainRegionEdge; input[3][i] = cell.riverMask;
       }
       long start = System.nanoTime();
       float[][] result;

@@ -60,6 +60,8 @@ public final class BiomeFill {
       java.util.Arrays.fill(state.roleSubmergedHas, false);
       state.nonRiverBiome = null;
       state.riverBiome = null;
+      state.oceanBiome = null;
+      state.notOceanBiome = null;
       state.baseBiomeCandidate = null;
       state.spatialPlan = null;
       java.util.Arrays.fill(state.roleLastIn, null);
@@ -104,6 +106,8 @@ public final class BiomeFill {
       java.util.Arrays.fill(state.roleSubmergedHas, false);
       state.nonRiverBiome = null;
       state.riverBiome = null;
+      state.oceanBiome = null;
+      state.notOceanBiome = null;
       state.baseBiomeCandidate = null;
       state.spatialPlan = null;
       java.util.Arrays.fill(state.roleLastIn, null);
@@ -171,6 +175,8 @@ public final class BiomeFill {
       public final boolean[] roleSubmerged = new boolean[16];
       Object nonRiverBiome;
       Object riverBiome;
+      Object oceanBiome;
+      Object notOceanBiome;
       public Holder<Biome> baseBiomeCandidate;
       public boolean baseBiomeFallback;
       public int currentQuartX;
@@ -386,6 +392,25 @@ public final class BiomeFill {
             return true;
          }
          this.riverBiome = resolved;
+         return false;
+      }
+
+      /**
+       * TerrainBiomeRoleSelection.isOceanBiome (FreeTerraForged 1.0.0046: an ocean cell touching dry shore takes the shore's
+       * biome); always false before it, where the roles leave ocean biomes alone.
+       */
+      public boolean isCoastalOcean(Holder<Biome> resolved) {
+         if (!com.wgaccel.ftf.FtfVersion.COASTAL_BIOMES || resolved == null || resolved == this.notOceanBiome) {
+            return false;
+         }
+         if (resolved == this.oceanBiome) {
+            return true;
+         }
+         if (resolved.is(BiomeTags.IS_OCEAN) || resolved.unwrapKey().map(key -> com.wgaccel.platform.Mc.path(key).contains("ocean")).orElse(false)) {
+            this.oceanBiome = resolved;
+            return true;
+         }
+         this.notOceanBiome = resolved;
          return false;
       }
 

@@ -31,6 +31,11 @@ public final class FtfVersion {
     * 0.55) with macroBiomeId only its sign, and river, lake and wetland water cells get an erosion of at least -0.37.
     */
    public static final boolean PEAK_WEIRDNESS = atLeast("1.0.0041");
+   /**
+    * FreeTerraForged 1.0.0046 and later: the terrain roles give an ocean cell that touches dry land the shore's biome
+    * (TerrainBiomeRoleSelection.resolveCoastalOceanQuart).
+    */
+   public static final boolean COASTAL_BIOMES = atLeast("1.0.0046");
 
    private FtfVersion() {
    }

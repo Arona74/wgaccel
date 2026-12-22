@@ -28,8 +28,13 @@ public final class ErosionKernels {
       __device__ __forceinline__ float ero_modify(const float* P, float height, float em, float edge, float river) {
           float strengthModifier = 1.0f;
           if (em != 1.0f) {
-              float alpha = ftf_map(edge, 0.0f, 0.15f, 0.15f);
-              strengthModifier = ftf_lerp(1.0f, em, alpha);
+              // An edge below 0 (CoastFade.READY): em is the strength, worked out on the CPU with the coast's fade.
+              if (edge < 0.0f) {
+                  strengthModifier = em;
+              } else {
+                  float alpha = ftf_map(edge, 0.0f, 0.15f, 0.15f);
+                  strengthModifier = ftf_lerp(1.0f, em, alpha);
+              }
           }
           if (river < 0.1f) strengthModifier *= ftf_map(river, 0.002f, 0.1f, 0.098f);
           float valueModifier = height > P[16] ? 1.0f : (height < P[15] ? 0.0f : (height - P[15]) / P[17]);

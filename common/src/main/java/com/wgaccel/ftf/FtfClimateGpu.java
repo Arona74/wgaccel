@@ -69,9 +69,11 @@ public final class FtfClimateGpu {
       java.lang.reflect.Constructor<?> make = type.getDeclaredConstructor(Noise.class, Noise.class, Noise.class, Noise.class, Noise.class);
       make.setAccessible(true);
       Object domain = make.newInstance(warpX, warpZ, warpX, warpZ, Noises.constant(warpStrength));
+      // 1.0.0052's equator and radial bands are sampled at the column itself (x * biomeFreq), without the biome warp.
+      boolean[] unwarped = {false, flag(module, "moistureUnwarped"), flag(module, "temperatureUnwarped"), flag(module, "erosionUnwarped")};
       Object[] rows = new Object[4];
       for (int k = 0; k < 4; k++) {
-         rows[k] = noises[k] == null ? Noises.zero()
+         rows[k] = noises[k] == null ? Noises.zero() : unwarped[k] ? Noises.frequency(noises[k], biomeFreq, biomeFreq)
             : Noises.warp(Noises.frequency(noises[k], biomeFreq, biomeFreq), (etcodehome.freeterraforged.world.worldgen.noise.domain.Domain)domain);
       }
 
@@ -84,6 +86,14 @@ public final class FtfClimateGpu {
       Noise[] noises = PENDING.remove(module);
       if (noises != null) {
          NOISES.put(module, noises);
+      }
+   }
+
+   private static boolean flag(Object module, String name) throws IllegalAccessException {
+      try {
+         return field(module, name).getBoolean(module);
+      } catch (NoSuchFieldException older) {
+         return false;
       }
    }
 

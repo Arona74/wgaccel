@@ -278,8 +278,18 @@ public final class NoiseCodegen {
          }
          case "LegacyTemperature" -> line("float s = ftf_clamp(ftf_sin(z * %s), -1.0f, 1.0f);", f(c, "frequency"))
             + line("float v = ftf_copysign(ftf_powi(s, %s), s);", i(c, "power")) + line("return ftf_map(v, -1.0f, 1.0f, 2.0f);");
+         // 1.0.0052's climate bands: 1 at z 0 (or the origin), 0 a band away, there and back again when repeating.
+         case "Equator" -> line("float d = fabsf(z * %s);", f(c, "frequency")) + band(c);
+         case "Radial" -> line("double r = sqrt((double)x * (double)x + (double)z * (double)z);")
+            + line("float d = (float)(r * (double)%s);", lit(Math.abs((Float)c.get("frequency")))) + band(c);
          default -> throw new Unsupported(kind);
       };
+   }
+
+   /** Equator's and Radial's end: d % 2 folded back (exact in floats without a fmod), or clamped; then 1 - CURVE3. */
+   private static String band(Map<String, Object> c) {
+      return ((Boolean)c.get("repeating") ? line("float m = d - 2.0f * floorf(d * 0.5f);") + line("float t = m <= 1.0f ? m : 2.0f - m;")
+         : line("float t = ftf_clamp(d, 0.0f, 1.0f);")) + line("return 1.0f - ftf_interp(1, t);");
    }
 
    private String worley(Map<String, Object> c) throws ReflectiveOperationException {

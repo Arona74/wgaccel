@@ -40,7 +40,8 @@ public abstract class BiomeRolesMixin {
             int blockZ = QuartPos.toBlock(quartZ);
             int slot = (quartX & 3) << 2 | quartZ & 3;
                if (memo.roleSubmergedCached(context.lookup, context.levels.water, slot, blockX, blockZ)) {
-                  if (!memo.roleSubmerged[slot] && memo.isNonRiver(resolved)) {
+                  boolean coastal = !memo.roleSubmerged[slot] && memo.isCoastalOcean(resolved);
+                  if (!memo.roleSubmerged[slot] && !coastal && memo.isNonRiver(resolved)) {
                      BiomeFill.ROLE_HITS.increment();
                      if (memo.checkNow()) {
                         Holder<Biome> real = original.call(result, target, resolved, quartX, quartY, quartZ, sampler, context);
@@ -61,7 +62,8 @@ public abstract class BiomeRolesMixin {
                   }
                   if (memo.roleLastIn[slot] == resolved && memo.roleLastOut[slot] != null && result != null
                         && memo.roleLastCandidates[slot] == result.candidates()
-                        && memo.roleLastDepth[slot] == result.target().depth()) {
+                        // The shore's biome for an ocean cell comes from the terrain around the column alone, not from the depth.
+                        && (coastal || memo.roleLastDepth[slot] == result.target().depth())) {
                      BiomeFill.ROLE_HITS.increment();
                      @SuppressWarnings("unchecked")
                      Holder<Biome> cachedOut = (Holder<Biome>) memo.roleLastOut[slot];

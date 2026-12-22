@@ -16,6 +16,8 @@ public final class FtfMixinPlugin implements IMixinConfigPlugin {
    private boolean rivers26;
    /** FreeTerraForged 1.0.0027 or later (UpliftRiverCarver maxZone4RadiusSq + mountain fadeout: RiverSkip27Mixin). */
    private boolean rivers27;
+   /** FreeTerraForged 1.0.0039 or later (Voronoi rivers: UpliftRiverCarver is not reached, and gone in 1.0.0052). */
+   private boolean rivers39;
    /** FreeTerraForged 1.0.0036 or later (DeterministicParameterIndex in the underground layout: UndergroundSearchMixin). */
    private boolean index36;
 
@@ -26,6 +28,7 @@ public final class FtfMixinPlugin implements IMixinConfigPlugin {
          this.continents24 = this.present && Platform.get().modAtLeast("freeterraforged", "1.0.0024");
          this.rivers26 = this.present && Platform.get().modAtLeast("freeterraforged", "1.0.0026");
          this.rivers27 = this.present && Platform.get().modAtLeast("freeterraforged", "1.0.0027");
+         this.rivers39 = this.present && Platform.get().modAtLeast("freeterraforged", "1.0.0039");
          this.index36 = this.present && Platform.get().modAtLeast("freeterraforged", "1.0.0036");
       } catch (RuntimeException | LinkageError failure) {
          this.present = false;
@@ -47,7 +50,7 @@ public final class FtfMixinPlugin implements IMixinConfigPlugin {
 
       if (mixinClassName.endsWith(".RiverSkipMixin") && this.rivers26
             || mixinClassName.endsWith(".RiverSkip26Mixin") && (!this.rivers26 || this.rivers27)
-            || mixinClassName.endsWith(".RiverSkip27Mixin") && !this.rivers27) {
+            || mixinClassName.endsWith(".RiverSkip27Mixin") && (!this.rivers27 || this.rivers39)) {
          return false;
       }
 
