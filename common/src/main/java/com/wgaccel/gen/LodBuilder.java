@@ -364,6 +364,10 @@ public final class LodBuilder {
             }
          }
 
+         if (lifeforged != null && lifeforged.painted(this.level.getSeed())) {
+            this.lifeforgedPaint(worker, lifeforged, fillStride, snowPasses);
+         }
+
          if (snowPasses) {
             this.lifeforgedSnow(worker, lifeforged, decor, cells, n, fillStride, seaLevel, deep, natural);
          }
@@ -542,6 +546,21 @@ public final class LodBuilder {
                com.wgaccel.ftf.FtfLodDecor.SNOW_LAYERS.increment();
             }
          }
+      }
+   }
+
+   /** Lifeforged's painted country on the chunk's held columns (filled: already put across their stride blocks). */
+   private void lifeforgedPaint(Worker worker, com.wgaccel.ftf.LifeforgedLod.Chunk lifeforged, int fillStride, boolean filled) {
+      for (int h = 0; h < worker.heldCount && !filled; h++) {
+         Column held = worker.held[h];
+         lifeforged.put(held.x, held.z, held.ground, held.layers, held.below, held.surface > held.ground ? held.top : null, fillStride);
+      }
+
+      lifeforged.paint(worker.sandbox.cellsLevel(key -> this.cellChunk(worker, key), lifeforged.chunk));
+      for (int h = 0; h < worker.heldCount; h++) {
+         Column held = worker.held[h];
+         lifeforged.read(held.x, held.z, held.ground, held.layers);
+         held.groundTop = held.layers[0];
       }
    }
 

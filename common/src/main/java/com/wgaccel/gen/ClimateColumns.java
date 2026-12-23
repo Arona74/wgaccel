@@ -227,14 +227,15 @@ public final class ClimateColumns {
       Climate.TargetPoint result;
       if (STILL_LIFE_APPLY != null && stages.length == 0 && sampler instanceof Climate.Sampler cs) {
          if (qd <= 0L && s.bridgeHas[slot] && s.bridgeKeys[slot] == bKey) {
-            // StillLifeClimateBridge is 2D for (T, H, C, E, W) and leaves depth <= 0 unchanged.
+            // StillLifeClimateBridge is 2D for (T, H, C, E, W) and leaves depth <= 0 unchanged (not deep down: mountain_cooling).
             result = new Climate.TargetPoint(s.bridgeQt[slot], s.bridgeQh[slot], s.bridgeQc[slot],
                s.bridgeQe[slot], qd, s.bridgeQw[slot]);
          } else {
             Climate.TargetPoint base = new Climate.TargetPoint(s.sampleQt[slot], s.sampleQh[slot], s.sampleQc[slot],
                s.sampleQe[slot], qd, s.sampleQw[slot]);
             result = applyStillLifeBridge(cs, base, quartX, quartY, quartZ);
-            if (!s.bridgeHas[slot] || s.bridgeKeys[slot] != bKey) {
+            // Only from a cell at or above the ground: its mountain_cooling leaves deep cells' temperature as it is.
+            if (qd <= 0L && (!s.bridgeHas[slot] || s.bridgeKeys[slot] != bKey)) {
                s.bridgeKeys[slot] = bKey;
                s.bridgeQt[slot] = result.temperature();
                s.bridgeQh[slot] = result.humidity();

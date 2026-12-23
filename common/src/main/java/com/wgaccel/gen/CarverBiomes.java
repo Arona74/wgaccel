@@ -23,6 +23,10 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
  * 22 Dec 2026). The carving step only reads the biome's carvers, so this turns off only when those differ, and the biome
  * source's answer is used from then on.
  *
+ * Not with Lifeforged 6.1.2 and later: it answers the carvers' question from the ground before erosion
+ * (StillLifeClimateBridge.withoutErosion), which is not always the biome the chunk holds, and Still Life's beaches have
+ * no carvers while its other biomes do, so caves on coasts would differ from the game's.
+ *
  * FreeTerraForged worlds only. In vanilla 26.1.2 (seed 0, with and without C2ME, every read compared, 28 Oct 2026) about
  * 0.04% of chunks held another biome at that corner than the biome source gives there, at the same chunks run after
  * run: most likely climate ties, which vanilla's search settles by the last answer its thread found (the GPU biomes
@@ -38,6 +42,8 @@ public final class CarverBiomes {
          return com.wgaccel.platform.Names.className(type).contains("TerraForged");
       }
    };
+   /** Whether Lifeforged asks the carvers' biome its own way (6.1.2 and later). */
+   private static final boolean LIFEFORGED = lifeforgedAsks();
    private static final LongAdder FROM_CHUNK = new LongAdder();
    private static final LongAdder ASKED = new LongAdder();
    private static final LongAdder CHECKED = new LongAdder();
@@ -49,9 +55,23 @@ public final class CarverBiomes {
    private CarverBiomes() {
    }
 
+   private static boolean lifeforgedAsks() {
+      if (!com.wgaccel.platform.Platform.get().isModLoaded("stilllife_ftf_bridge")) {
+         return false;
+      }
+
+      try {
+         com.wgaccel.platform.Names.forName("stilllife.ftfbridge.StillLifeClimateBridge").getMethod("withoutErosion", Supplier.class);
+         WorldgenAccelerator.LOG.info("WGA carver biomes: off (Lifeforged works out the carvers' biomes its own way)");
+         return true;
+      } catch (ReflectiveOperationException | LinkageError older) {
+         return false;
+      }
+   }
+
    /** The supplier applyCarvers hands to carverBiome for this chunk, or the original when off. */
    public static Supplier<BiomeGenerationSettings> supplier(ChunkGenerator generator, ChunkAccess chunk, Supplier<BiomeGenerationSettings> original) {
-      if (disabled || !Config.GPU_CARVER_BIOMES.get() || !TERRAFORGED.get(generator.getClass())) {
+      if (disabled || LIFEFORGED || !Config.GPU_CARVER_BIOMES.get() || !TERRAFORGED.get(generator.getClass())) {
          return original;
       }
 

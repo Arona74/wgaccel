@@ -35,6 +35,9 @@ import net.minecraft.world.level.chunk.ProtoChunk;
  * place of FreeTerraForged's smoothing), on the same chunk filled across each column's stride block, through a stand-in
  * level reading that chunk's blocks ({@link #snowPasses}).
  *
+ * <p>Its painted country (6.1 and later: terracotta bands in Still Life's painted deserts) too, in chunks near it, on the
+ * chunk filled across each column's stride block ({@link Chunk#paint}).
+ *
  * <p>Not followed: its shores pass, and deep rock on blocks the LOD terrain features set (they come after it in the LODs,
  * before it in the game).
  */
@@ -54,6 +57,10 @@ public final class LifeforgedLod {
    private static final Method NATURAL_ON;
    private static final Method MOUNTAIN_SNOW;
    private static final Method NATURAL_SNOW;
+   /** BridgeHooks.paintedChunk(level, origin), DeepRock.paintedNear(seed, x, z) (private): 6.1 and later, else null. */
+   private static final Method PAINTED_CHUNK;
+   private static final Method PAINTED_NEAR;
+   private static volatile boolean paintBroken;
    private static volatile boolean broken;
    private static final ThreadLocal<Chunk> CURRENT = new ThreadLocal<>();
 
@@ -66,6 +73,7 @@ public final class LifeforgedLod {
    private static final LongAdder CHANGED = new LongAdder();
    private static final LongAdder SNOW_NANOS = new LongAdder();
    private static final LongAdder SNOW_CHUNKS = new LongAdder();
+   private static final LongAdder PAINTED_CHUNKS = new LongAdder();
 
    static {
       Method erosionPass = null;
@@ -78,6 +86,8 @@ public final class LifeforgedLod {
       Method naturalOn = null;
       Method mountainSnow = null;
       Method naturalSnow = null;
+      Method paintedChunk = null;
+      Method paintedNear = null;
       if (Platform.get().isModLoaded("stilllife_ftf_bridge") && Platform.get().isModLoaded("freeterraforged")) {
          try {
             Class<?> hooks = Class.forName("stilllife.ftfbridge.BridgeHooks", false, LifeforgedLod.class.getClassLoader());
@@ -93,8 +103,20 @@ public final class LifeforgedLod {
                   case "naturalSnowLayers" -> naturalOn = n == 0 ? method : naturalOn;
                   case "mountainSnowChunk" -> mountainSnow = n == 2 ? method : mountainSnow;
                   case "naturalSnow" -> naturalSnow = n == 4 ? method : naturalSnow;
+                  case "paintedChunk" -> paintedChunk = n == 2 ? method : paintedChunk;
                   default -> {
                   }
+               }
+            }
+
+            if (paintedChunk != null) {
+               try {
+                  paintedNear = Class.forName("stilllife.ftfbridge.DeepRock", false, LifeforgedLod.class.getClassLoader())
+                     .getDeclaredMethod("paintedNear", long.class, int.class, int.class);
+                  paintedNear.setAccessible(true);
+               } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+                  paintedNear = null;
+                  WorldgenAccelerator.LOG.info("WGA LOD columns: Lifeforged's painted country not followed in the LODs ({})", failure.toString());
                }
             }
 
@@ -121,6 +143,8 @@ public final class LifeforgedLod {
       END = end;
       DEEP_ROCK = deepRock;
       SET_CELLS = setCells;
+      PAINTED_CHUNK = paintedNear == null ? null : paintedChunk;
+      PAINTED_NEAR = paintedNear;
       boolean snow = erosionPass != null && naturalOn != null && mountainSnow != null && naturalSnow != null;
       NATURAL_ON = snow ? naturalOn : null;
       MOUNTAIN_SNOW = snow ? mountainSnow : null;
@@ -377,6 +401,45 @@ public final class LifeforgedLod {
          }
       }
 
+      /** Whether Lifeforged's painted country reaches the chunk (asked at its corners and centre: provinces are far larger). */
+      public boolean painted(long seed) {
+         if (broken || paintBroken || PAINTED_CHUNK == null) {
+            return false;
+         }
+
+         int x = this.chunk.getPos().getMinBlockX();
+         int z = this.chunk.getPos().getMinBlockZ();
+         try {
+            return near(seed, x + 8, z + 8) || near(seed, x, z) || near(seed, x + 15, z) || near(seed, x, z + 15) || near(seed, x + 15, z + 15);
+         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            paintFailed(failure);
+            return false;
+         }
+      }
+
+      private static boolean near(long seed, int x, int z) throws ReflectiveOperationException {
+         return (Boolean)PAINTED_NEAR.invoke(null, seed, x, z);
+      }
+
+      private static void paintFailed(Throwable failure) {
+         paintBroken = true;
+         WorldgenAccelerator.LOG.warn("WGA LOD columns: Lifeforged's painted country failed on the LOD columns; LODs without it from now",
+            failure instanceof InvocationTargetException target && target.getCause() != null ? target.getCause() : failure);
+      }
+
+      /**
+       * Lifeforged's painted country over the chunk (its columns all put across their blocks), as at the end of
+       * FreeTerraForged's erosion decorator, before its mountain snow; level reads the chunk's blocks.
+       */
+      public void paint(WorldGenLevel level) {
+         try {
+            PAINTED_CHUNK.invoke(null, level, this.origin());
+            PAINTED_CHUNKS.increment();
+         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            paintFailed(failure);
+         }
+      }
+
       /** Lifeforged's deep rock over the chunk (its columns all put), as at the start of the chunk's light step. */
       public void deepRock(ServerLevel level) {
          if (broken) {
@@ -412,10 +475,10 @@ public final class LifeforgedLod {
             long columns = Math.max(1L, COLUMNS.sum());
             WorldgenAccelerator.LOG.info("WGA LOD columns: Lifeforged on {} LOD chunks: {} of {} dry columns its ground cover took over, {} snow"
                + " tops it kept; {} blocks changed; per chunk {} ms of ground cover and snow caps, {} ms of deep rock; mountain snow and"
-               + " natural snow layers on {} chunks, {} ms a chunk", n, COVERED.sum(), columns,
+               + " natural snow layers on {} chunks, {} ms a chunk; painted country on {} chunks", n, COVERED.sum(), columns,
                SNOW_KEPT.sum(), CHANGED.sum(), String.format(java.util.Locale.ROOT, "%.2f", COVER_NANOS.sum() / 1.0e6 / n),
                String.format(java.util.Locale.ROOT, "%.2f", DEEP_NANOS.sum() / 1.0e6 / n), SNOW_CHUNKS.sum(),
-               String.format(java.util.Locale.ROOT, "%.2f", SNOW_NANOS.sum() / 1.0e6 / Math.max(1L, SNOW_CHUNKS.sum())));
+               String.format(java.util.Locale.ROOT, "%.2f", SNOW_NANOS.sum() / 1.0e6 / Math.max(1L, SNOW_CHUNKS.sum())), PAINTED_CHUNKS.sum());
          }
       }
    }
