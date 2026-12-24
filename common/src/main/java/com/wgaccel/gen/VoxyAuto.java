@@ -34,7 +34,7 @@ import net.minecraft.world.level.storage.LevelResource;
  *   <li>The workers wait while the server's average tick is over voxyPauseAboveMspt, while Voxy has no world yet (the
  *   game still joining) and while the GPU fill is not ready.
  *   <li>Chunks already generated (saved finished in the world's region files, or loaded) are never written: Voxy has them
- *   from the real chunks. Chunks saved at an earlier step (the neighbours started around finished chunks) are written. A far ring's tile leaves out the chunks of near tiles already done (full detail is not written over).
+ *   from the real chunks. Nor are the chunks Voxy took without a player seeing them (Chunky's), in any ring. Chunks saved at an earlier step (the neighbours started around finished chunks) are written. A far ring's tile leaves out the chunks of near tiles already done (full detail is not written over).
  *   <li>The tiles done are kept in the world's data/wgaccel_voxy_lod.dat, so a restart does not make them again
  *   ({@code /wgaccel lod voxy reset} forgets them, after Voxy's own LODs were deleted).
  *   <li>voxyPerformance sets the threads, their priority and how many write into Voxy at once (changes apply at once).
@@ -53,6 +53,10 @@ public final class VoxyAuto {
    private static final int MAGIC = 0x57474156;
    /** The LOD view's part of the file, after the sent chunks. */
    private static final int VIEW_MARK = 0x56494557;
+   /** The part after the LOD view's: the chunks Voxy took itself ({@link #ingested}, {@link #redo}). */
+   private static final int INGEST_MARK = 0x494E4753;
+   /** Saved chunks read whole at once by a thread ({@link #writeAgain}): a far tile holds up to 12,544. */
+   private static final int REDO_BATCH = 64;
    /** Strides on the 8 x 8-chunk grid (every chunk). */
    private static final int[] NEAR_STRIDES = {1, 2, 4, 8, 16};
    private static final long WATCHDOG_NANOS = 30_000_000_000L;
@@ -68,6 +72,16 @@ public final class VoxyAuto {
     * Guarded by itself.
     */
    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet received = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+   /**
+    * The overworld chunks Voxy's ingest took without their being sent to a player (Chunky's, Voxy World Gen V2's): no ring
+    * writes over them. Guarded by {@link #received}.
+    */
+   private final it.unimi.dsi.fastutil.longs.LongOpenHashSet ingested = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+   /**
+    * Those of {@link #ingested} at the last reset: Voxy's LODs may have been deleted, so they are written again from the
+    * saved chunks, in any ring. Guarded by {@link #received}.
+    */
+   private final it.unimi.dsi.fastutil.longs.LongOpenHashSet redo = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
    /**
     * A world played before the sent chunks were kept (its data file has none, or none existed and the world is not new):
     * its loaded and saved finished chunks count as Voxy's, as before (else we would write over the real LODs of the
@@ -255,6 +269,11 @@ public final class VoxyAuto {
          auto.savedChecked.clear();
       }
 
+      synchronized (auto.received) {
+         auto.redo.addAll(auto.ingested);
+         auto.ingested.clear();
+      }
+
       auto.savedUnknown = false;
       // Made again from now on: only the chunks sent to a player count as Voxy's (the holes of an older world filled).
       auto.legacy = false;
@@ -295,6 +314,12 @@ public final class VoxyAuto {
             this.vwg.restore();
             this.vwgLine = "";
             VoxyProgress.publish(null);
+            // Chunky's chunks are noted while the generator is off too.
+            if (System.nanoTime() > nextSave) {
+               nextSave = System.nanoTime() + 30_000_000_000L;
+               this.save();
+            }
+
             continue;
          }
 
@@ -646,9 +671,31 @@ public final class VoxyAuto {
       }
    }
 
+   /** Voxy's own ingest took this chunk (VoxelIngestService.tryAutoIngestChunk; any thread, the client's chunks too). */
+   public static void ingested(net.minecraft.world.level.chunk.LevelChunk chunk) {
+      VoxyAuto auto = instance;
+      if (auto == null || chunk.getLevel() != auto.level) {
+         return;
+      }
+
+      long key = com.wgaccel.platform.Mc.key(chunk.getPos());
+      synchronized (auto.received) {
+         auto.redo.remove(key);
+         if (!auto.received.contains(key) && auto.ingested.add(key)) {
+            auto.dirty = true;
+         }
+      }
+   }
+
+   /** Whether Voxy has chunk (x, z) of the level from the real chunk (sent to a player, or taken by Voxy itself). */
+   public static boolean hasReal(ServerLevel level, int x, int z) {
+      VoxyAuto auto = instance;
+      return auto != null && level == auto.level && auto.received(com.wgaccel.platform.Mc.key(x, z));
+   }
+
    private boolean received(long key) {
       synchronized (this.received) {
-         return this.received.contains(key);
+         return this.received.contains(key) || this.ingested.contains(key);
       }
    }
 
@@ -943,6 +990,7 @@ public final class VoxyAuto {
 
    private void run(LodBuilder.Worker worker, Job job) {
       RegionHeaders regions = new RegionHeaders(this.regionDir);
+      this.writeAgain(job, regions);
       boolean far = job.stride > 16;
       // The saved chunks' statuses, read together (each read goes through the storage thread).
       int unit = VoxyWriter.unit(job.stride);
@@ -1034,6 +1082,64 @@ public final class VoxyAuto {
       }
    }
 
+   /**
+    * After a reset, the tile's chunks Voxy had taken itself ({@link #redo}) written from the saved chunks, whatever the
+    * ring and voxyPregen. One that is not saved finished is left to the tile.
+    */
+   private void writeAgain(Job job, RegionHeaders regions) {
+      int unit = VoxyWriter.unit(job.stride);
+      List<Long> keys = new ArrayList<>();
+      synchronized (this.received) {
+         if (this.redo.isEmpty()) {
+            return;
+         }
+
+         for (int x = job.tx * unit; x < (job.tx + 1) * unit; x++) {
+            for (int z = job.tz * unit; z < (job.tz + 1) * unit; z++) {
+               long key = com.wgaccel.platform.Mc.key(x, z);
+               if (this.redo.contains(key)) {
+                  keys.add(key);
+               }
+            }
+         }
+      }
+
+      for (int from = 0; from < keys.size() && !this.stopping(); from += REDO_BATCH) {
+         List<Long> batch = keys.subList(from, Math.min(keys.size(), from + REDO_BATCH));
+         Map<Long, java.util.concurrent.CompletableFuture<RealChunks.Saved>> reads = new HashMap<>();
+         for (long key : batch) {
+            int x = net.minecraft.world.level.ChunkPos.getX(key);
+            int z = net.minecraft.world.level.ChunkPos.getZ(key);
+            if (regions.exists(x, z)) {
+               reads.put(key, RealChunks.read(this.level, x, z));
+            }
+         }
+
+         List<RealChunk> chunks = new ArrayList<>();
+         List<Long> kept = new ArrayList<>();
+         for (Map.Entry<Long, java.util.concurrent.CompletableFuture<RealChunks.Saved>> read : reads.entrySet()) {
+            RealChunks.Saved saved = read.getValue().join();
+            if (saved.chunk() != null) {
+               chunks.add(saved.chunk());
+               kept.add(read.getKey());
+            }
+         }
+
+         this.writer.realChunks(chunks, RealChunks.surfaceOnly());
+         synchronized (this.received) {
+            for (long key : batch) {
+               this.redo.remove(key);
+            }
+
+            for (long key : kept) {
+               this.ingested.add(key);
+            }
+         }
+
+         this.dirty = true;
+      }
+   }
+
    // ---- the LOD view ----
 
    /** The LOD view's reach in chunks from a player: the outermost ring's radius (0: no plan, not running). */
@@ -1096,10 +1202,13 @@ public final class VoxyAuto {
 
       paintChunks(saved, LodView.SAVED, ox, oz, size, codes);
       long[] sent;
+      long[] taken;
       synchronized (auto.received) {
          sent = auto.received.toLongArray();
+         taken = auto.ingested.toLongArray();
       }
 
+      paintChunks(taken, LodView.REAL, ox, oz, size, codes);
       paintChunks(sent, LodView.REAL, ox, oz, size, codes);
       return true;
    }
@@ -1265,6 +1374,27 @@ public final class VoxyAuto {
             for (int i = 0; i < cpu; i++) {
                this.cpuTiles.add(in.readLong());
             }
+
+            int next = 0;
+            try {
+               next = in.readInt();
+            } catch (java.io.EOFException none) {
+               // Written before the chunks Voxy took itself were kept.
+            }
+
+            if (next == INGEST_MARK) {
+               synchronized (this.received) {
+                  int taken = in.readInt();
+                  for (int i = 0; i < taken; i++) {
+                     this.ingested.add(in.readLong());
+                  }
+
+                  int again = in.readInt();
+                  for (int i = 0; i < again; i++) {
+                     this.redo.add(in.readLong());
+                  }
+               }
+            }
          } else {
             this.savedUnknown = true;
          }
@@ -1290,8 +1420,12 @@ public final class VoxyAuto {
          Path temp = this.doneFile.resolveSibling(FILE + ".tmp");
          List<Long> keys = new ArrayList<>(this.done);
          long[] sent;
+         long[] taken;
+         long[] again;
          synchronized (this.received) {
             sent = this.received.toLongArray();
+            taken = this.ingested.toLongArray();
+            again = this.redo.toLongArray();
          }
 
          long[] saved;
@@ -1322,6 +1456,17 @@ public final class VoxyAuto {
 
             out.writeInt(cpu.size());
             for (long key : cpu) {
+               out.writeLong(key);
+            }
+
+            out.writeInt(INGEST_MARK);
+            out.writeInt(taken.length);
+            for (long key : taken) {
+               out.writeLong(key);
+            }
+
+            out.writeInt(again.length);
+            for (long key : again) {
                out.writeLong(key);
             }
          }

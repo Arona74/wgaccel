@@ -11,6 +11,7 @@
     "AllTheLeaksTrackableMixin",
     "AllTheLeaksReportManagerMixin",
     "VoxySentChunksMixin",
+    "VoxyIngestMixin",
     "VssGenerationMixin",
     "ChunkyBossBarMixin"
   ],
