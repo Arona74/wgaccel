@@ -11,7 +11,8 @@
     "AllTheLeaksTrackableMixin",
     "AllTheLeaksReportManagerMixin",
     "VoxySentChunksMixin",
-    "VssGenerationMixin"
+    "VssGenerationMixin",
+    "ChunkyBossBarMixin"
   ],
   "client": [
     "LssHostHandshakeMixin",

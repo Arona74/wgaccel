@@ -72,6 +72,7 @@ Generating a chunk runs through several stages: biomes, 3D noise fill (stone, aq
 - **`0.74.5`:** FreeTerraForged `1.0.0056` (its Spelunkery fix and scree placement change nothing the GPU works out).
 - **`0.74.6`:** FreeTerraForged `1.0.0058` (its new continent spawn radius is followed as it is; nothing the GPU works out changed).
 - **`0.74.8`:** FreeTerraForged `1.0.0059` (its new weirdness for dry mountain valleys, high crests, volcano pipes and open sea) and Lifeforged `6.1.3`. Use this version or later with FTF `1.0.0059`.
+- **`0.74.8`:** Chunky's progress bar also shows the chunks per second.
 
 ## What runs on the CPU and what on the GPU
 
