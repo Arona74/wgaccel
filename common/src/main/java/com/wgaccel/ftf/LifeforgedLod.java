@@ -154,6 +154,54 @@ public final class LifeforgedLod {
    private LifeforgedLod() {
    }
 
+   /** StillLifeClimateBridge.exactly(Supplier): 6.1.3 and later, else null. */
+   private static final Method EXACTLY = findExactly();
+
+   private static Method findExactly() {
+      if (!Platform.get().isModLoaded("stilllife_ftf_bridge")) {
+         return null;
+      }
+
+      try {
+         return Class.forName("stilllife.ftfbridge.StillLifeClimateBridge", false, LifeforgedLod.class.getClassLoader())
+            .getMethod("exactly", java.util.function.Supplier.class);
+      } catch (ReflectiveOperationException | LinkageError older) {
+         return null;
+      }
+   }
+
+   /**
+    * Runs the work with Lifeforged's biomes as a generated chunk has them. From 6.1.3 it answers every biome question
+    * outside a chunk's own biome step from the ground before erosion, which can differ at the edge of two biomes. Before
+    * it (or without it) the work just runs.
+    */
+   public static void exactBiomes(Runnable work) {
+      if (EXACTLY == null) {
+         work.run();
+         return;
+      }
+
+      try {
+         EXACTLY.invoke(null, (java.util.function.Supplier<Object>)() -> {
+            work.run();
+            return null;
+         });
+      } catch (java.lang.reflect.InvocationTargetException thrown) {
+         // The work's own (a cancelled launch too).
+         if (thrown.getCause() instanceof RuntimeException runtime) {
+            throw runtime;
+         }
+
+         if (thrown.getCause() instanceof Error error) {
+            throw error;
+         }
+
+         throw new IllegalStateException(thrown.getCause());
+      } catch (IllegalAccessException closed) {
+         work.run();
+      }
+   }
+
    /** Whether Lifeforged's hooks are there (and none has failed). */
    public static boolean available() {
       return EROSION_PASS != null && !broken;

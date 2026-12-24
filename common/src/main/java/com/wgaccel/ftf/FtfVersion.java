@@ -43,6 +43,13 @@ public final class FtfVersion {
     */
    public static final boolean POPULATOR_EROSION = !CLIMATE_EROSION || atLeast("1.0.0054");
 
+   /**
+    * FreeTerraForged 1.0.0059 and later: land weirdness also reads the cell's erosion and terrain
+    * (ReferenceWeirdness.forLandCell: dry mountain valleys down to 0, extreme crests and volcano pipes past the peaks), and
+    * sea water gets one from macroBiomeId (forOcean) instead of 0.
+    */
+   public static final boolean CELL_WEIRDNESS = atLeast("1.0.0059");
+
    private FtfVersion() {
    }
 

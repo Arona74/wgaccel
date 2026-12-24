@@ -5,6 +5,7 @@ import com.wgaccel.WorldgenAccelerator;
 import com.wgaccel.platform.Names;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
 import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
 import java.lang.reflect.Field;
 import java.nio.FloatBuffer;
@@ -761,6 +762,8 @@ public final class ErosionFilterGpu {
       final boolean v27;
       /** FreeTerraForged 1.0.0041 and later ({@link com.wgaccel.ftf.FtfVersion#PEAK_WEIRDNESS}). */
       final boolean v41;
+      /** FreeTerraForged 1.0.0059 and later ({@link com.wgaccel.ftf.FtfVersion#CELL_WEIRDNESS}). */
+      final boolean v59;
       /** FreeTerraForged 1.0.0054 and later: the carve stops at a lake's rim floor ({@link LakeRim}). */
       final boolean lakeRim;
       final FloatBuffer packed;
@@ -810,6 +813,7 @@ public final class ErosionFilterGpu {
          this.v26 = algorithm == 3 && com.wgaccel.ftf.FtfVersion.GRID_WATER;
          this.v27 = algorithm == 3 && com.wgaccel.ftf.FtfVersion.MOUNTAIN_FADES;
          this.v41 = algorithm == 3 && com.wgaccel.ftf.FtfVersion.PEAK_WEIRDNESS;
+         this.v59 = algorithm == 3 && com.wgaccel.ftf.FtfVersion.CELL_WEIRDNESS;
          this.lakeRim = algorithm == 3 && LakeRim.PRESENT;
          float minRelief = 3.0F / this.worldHeight;
          float maxRelief = 8.0F / this.worldHeight;
@@ -865,6 +869,7 @@ public final class ErosionFilterGpu {
     * lake and wetland cells at or below their water level (riverWaterLevel when above 0, else the sea's) are water too,
     * and the magnitude is at least 0.055. 1.0.0041: the magnitude goes from 0.055 to 2/3 over sediment -0.6..0.55, macroBiomeId
     * only chooses the sign, and river, lake and wetland water gets an erosion of at least -0.37.
+    * 1.0.0059: {@link #landWeirdness} for land, and sea water's weirdness from macroBiomeId (river, lake and wetland water: 0).
     */
    private static void weirdness(Params p, Cell cell) {
       boolean water = cell.erosionMask || cell.height <= p.ground;
@@ -877,9 +882,18 @@ public final class ErosionFilterGpu {
       if (water) {
          cell.sediment = -0.5F;
          cell.weirdness = 0.0F;
-         if (p.v41 && cell.erosion < -0.37F && (cell.terrain.isRiver() || cell.terrain.isLake() || cell.terrain.isWetland())) {
-            cell.erosion = -0.37F;
+         if (p.v41) {
+            if (cell.terrain.isRiver() || cell.terrain.isLake() || cell.terrain.isWetland()) {
+               if (cell.erosion < -0.37F) {
+                  cell.erosion = -0.37F;
+               }
+            } else if (p.v59) {
+               // ReferenceWeirdness.forOcean.
+               cell.weirdness = NoiseUtil.clamp((cell.macroBiomeId - 0.5F) * 3.0F, -1.0F, 1.0F) * 0.65F;
+            }
          }
+      } else if (p.v59 && (cell.terrain == TerrainType.VOLCANO_PIPE || cell.erosion <= -0.38F)) {
+         cell.weirdness = landWeirdness(cell);
       } else if (p.v41) {
          float t = NoiseUtil.clamp((cell.sediment - -0.60F) / (0.55F - -0.60F), 0.0F, 1.0F);
          float magnitude = NoiseUtil.lerp(0.055F, 2.0F / 3.0F, t);
@@ -895,6 +909,31 @@ public final class ErosionFilterGpu {
          float magnitude = NoiseUtil.clamp(cell.sediment + 0.5F, p.v26 ? 0.055F : 0.0F, 1.0F);
          cell.weirdness = cell.macroBiomeId > 0.5F ? magnitude : -magnitude;
       }
+   }
+
+   /**
+    * 1.0.0059's ReferenceWeirdness.forLandCell where it is not fromSediment: volcano pipes, and cells of erosion -0.38 or
+    * less (from 0 on dry valley floors through the peaks' 2/3 to 0.94 on the highest crests).
+    */
+   private static float landWeirdness(Cell cell) {
+      float sign = cell.macroBiomeId >= 0.5F ? 1.0F : -1.0F;
+      if (cell.terrain == TerrainType.VOLCANO_PIPE) {
+         return sign * 0.85F;
+      }
+
+      float sediment = cell.sediment;
+      if (sediment > 0.68F) {
+         float t = NoiseUtil.clamp((sediment - 0.68F) / (0.90F - 0.68F), 0.0F, 1.0F);
+         return sign * NoiseUtil.lerp(2.0F / 3.0F, 0.94F, t);
+      }
+
+      if (sediment <= 0.25F) {
+         float t = NoiseUtil.clamp((sediment - 0.10F) / (0.25F - 0.10F), 0.0F, 1.0F);
+         return sign * NoiseUtil.lerp(0.0F, 0.05F, t);
+      }
+
+      float t = NoiseUtil.clamp((sediment - 0.25F) / (0.55F - 0.25F), 0.0F, 1.0F);
+      return sign * NoiseUtil.lerp(0.05F, 2.0F / 3.0F, t);
    }
 
    /**

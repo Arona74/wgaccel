@@ -249,6 +249,15 @@ public final class LodBuilder {
     * @param features the feature step's ground (scree, snow, ice) too
     */
    public void launch(Worker worker, int fillStride, int fastStride, boolean features, Sink sink) {
+      if (fastStride > 0) {
+         // Fast stand-ins: Lifeforged 6.1.3's quick biomes (an exact one there would erode its whole region).
+         this.launchNow(worker, fillStride, fastStride, features, sink);
+      } else {
+         com.wgaccel.ftf.LifeforgedLod.exactBiomes(() -> this.launchNow(worker, fillStride, fastStride, features, sink));
+      }
+   }
+
+   private void launchNow(Worker worker, int fillStride, int fastStride, boolean features, Sink sink) {
       if (worker.standIns == null || LodCpu.forSurface()) {
          // CPU mode: a CPU worker, or the GPU surface will not come (Intel graphics...) and the GPU's columns would be bare.
          if (worker.standIns != null && this.cpuSaid.compareAndSet(false, true)) {
