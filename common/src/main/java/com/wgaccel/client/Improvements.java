@@ -84,7 +84,7 @@ final class Improvements {
       new Improvement(Config.FAST_ORES, "Fast ores", "Ores placed without looking their chunk up again for every column.", null),
       new Improvement(Config.FAST_LAYER_PLACEMENT, "Fast every-layer placement",
          "Features placed on every ground layer (No Man's Land's roots, icicles, shelf mushrooms) scan each column once instead of once per layer;"
-            + " No Man's Land's ore veins fill their noise once per layer.", null),
+            + " No Man's Land's ore veins fill their noise once per layer; two-noise blocks (CliffTree's surface patches) work out only the noises they use.", null),
       new Improvement(Config.FAST_JIGSAW, "Fast jigsaw structures",
          "Villages and other jigsaw structures rotate each piece's connection blocks once instead of for every connection they try.", null),
       new Improvement(Config.FAST_CONQUEST_LANDFORMS, "Fast Conquest landforms",

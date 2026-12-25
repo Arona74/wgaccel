@@ -33,6 +33,7 @@
     "NaturesSpiritSurfaceMixin",
     "OreFeatureMixin",
     "CountOnEveryLayerMixin",
+    "DualNoiseProviderMixin",
     "ProtoChunkMarkTraceMixin",
     "ProtoChunkFloorMixin",
     "ClimateParameterListMixin",

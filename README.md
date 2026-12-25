@@ -77,6 +77,7 @@ Generating a chunk runs through several stages: biomes, 3D noise fill (stone, aq
 - **`0.74.9`:** FreeTerraForged `1.0.0062`: its fast surface now works column by column inside the game's own surface step, which the GPU surface follows exactly; the features it gives an adjusted height range keep it.
 - **`0.74.9`:** FreeTerraForged `1.0.0061`: its new steep-slope test at chunk borders and its volcano calderas are followed exactly by the GPU surface (`gpuSurfaceAhead` and `gpuSurfaceKindsFromCodes`, both off by default, stay off there).
 - **`0.74.9`:** FreeTerraForged `1.0.0060`: the GPU noise fill and surface run around its new fill and surface loops, and its new erosion table and strata rule are followed exactly. GPU biomes stay off there (FTF now works out a chunk's biomes per column itself). Use this version or later with FTF `1.0.0060`: older ones leave most of the GPU steps unused with it. On `1.0.0060` FTF's own surface loop also leaves out what Nature's Spirit, Oh The Biomes We've Gone, Biolith and Let's Do mods add to the surface step.
+- **`0.74.10`:** CliffTree `3.3`: Lithostitched's terracotta bands (`lithostitched:bandlands`) run on the GPU, so the GPU surface stays on (surface 22 -> 8 ms per chunk), and its badlands and shrubland surface patches take less than half the time.
 
 ## What runs on the CPU and what on the GPU
 
@@ -126,6 +127,7 @@ WGAccel includes `[version_support]` checks (`warnUnsupportedVersions = true` by
 | **Regions Unexplored** | `0.6.2` – `0.6.3` | Exact parity |
 | **Oh The Biomes We've Gone** | `2.6.3` | Surface rules on the GPU |
 | **Exotic Worlds** | `1.4.6` | Exact parity in normal worlds; looped worlds fill on the CPU (their noises repeat with the loop) |
+| **CliffTree + Lithostitched** | `3.3` / `1.8.1` | Exact parity; terracotta bands on the GPU |
 | **WWOO (William Wythers')** | `2.6.7` | Exact parity |
 | **Nature's Spirit + Lithostitched** | `2.3.1`–`2.4.2` / `1.8.0`–`1.8.1` | Exact parity (`NaturesSpiritPillars` accelerates pillar biomes) |
 | **No Man's Land + Biolith** | `1.6.2` / `3.0.14` | Exact parity |

@@ -58,6 +58,7 @@ public final class VersionSupport {
       new SupportedMod("beachparty", "[Let's Do] Beachparty", Category.BIOME, "2.1.0", "2.1.99", "2.1.7"),
       new SupportedMod("terrablender", "TerraBlender", Category.BIOME, "4.1.0.0", "4.1.0.99", "4.1.0.8"),
       new SupportedMod("lithostitched", "Lithostitched", Category.BIOME, "1.8.0", "1.8.99", "1.8.0 - 1.8.1"),
+      new SupportedMod("clifftree", "CliffTree", Category.BIOME, "3.3.0", "3.3.99", "3.3.0"),
       new SupportedMod("biolith", "Biolith", Category.BIOME, "3.0.0", "3.0.99", "3.0.14"),
       new SupportedMod("vanillabackport", "VanillaBackport", Category.BIOME, "1.2.0", "1.2.99", "1.2.1 - 1.2.2")
    );

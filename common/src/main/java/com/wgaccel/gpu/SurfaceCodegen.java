@@ -1165,6 +1165,7 @@ WGA_RULE_BAD
          case "SurfaceRules$TestRuleSource" -> body = line("if (!%s(c)) return -1;", this.condition(field(node, "ifTrue"))) + line("return %s(c);", this.rule(field(node, "thenRun")));
          case "SurfaceRules$BlockRuleSource" -> body = line("return %d;", this.state((BlockState)field(node, "resultState")));
          case "SurfaceRules$Bandlands" -> body = this.bandlands();
+         case "BandlandsRule" -> body = this.lithostitchedBands(node);
          case "StrataRule" -> body = !this.fastStrata ? line("return sf_strata(c);")
             : line("int v = sf_strata(c);") + line("return v == %d ? -1 : v;", this.state(net.minecraft.world.level.block.Blocks.STONE.defaultBlockState()));
          // FreeTerraForged's FastStrataSequenceRule.tryApply: outside badlands, deep stone below y 0 is deepslate and deep
@@ -1397,6 +1398,37 @@ WGA_RULE_BAD
       int at = this.noises.intData(states);
       return line("int y = ((c.y % 192) + 192) % 192 + 3840;") + line("int i = (int)sf_round(%s, (double)c.x, 0.0, (double)c.z) * 4.0);", noise)
          + line("return c.np[%d + (y + i + %d) %% %d];", at, bands.length, bands.length);
+   }
+
+   /**
+    * Lithostitched's bandlands (lithostitched:bandlands, CliffTree's cliffs): a band table of its registry's, indexed as
+    * vanilla's by y plus the clay band offset noise (Bandlands.getBand). The table is filled from the world's seed at the
+    * first buildSurface, which may come after this: filled here with the mod's own method and the random its hook makes,
+    * so the CPU's chunks read the very same table. An index below 0 (y under about -190, in worlds deeper than vanilla's)
+    * makes the mod's own code throw; here it wraps around.
+    */
+   private String lithostitchedBands(Object node) throws ReflectiveOperationException {
+      if (!node.getClass().getName().startsWith("dev.worldgen.lithostitched.")) {
+         throw new DensityCodegen.Unsupported("surface rule " + described(node, "BandlandsRule"));
+      }
+
+      Object options = ((net.minecraft.core.Holder<?>)field(node, "options")).value();
+      if (field(options, "filledBandlands") == null) {
+         net.minecraft.world.level.levelgen.PositionalRandomFactory random =
+            (net.minecraft.world.level.levelgen.PositionalRandomFactory)field(this.system, "noiseRandom");
+         Names.method(options.getClass(), "fillBands", net.minecraft.util.RandomSource.class).invoke(options, random.fromHashOf("minecraft:clay_bands"));
+      }
+
+      BlockState[] bands = (BlockState[])field(options, "filledBandlands");
+      int[] states = new int[bands.length];
+      for (int i = 0; i < bands.length; i++) {
+         states[i] = this.state(bands[i]);
+      }
+
+      String noise = this.noises.normalNoise(field(this.system, "clayBandsOffsetNoise"));
+      int at = this.noises.intData(states);
+      return line("int i = (c.y + (int)sf_round(%s, (double)c.x, 0.0, (double)c.z) * 4.0)) %% %d;", noise, bands.length)
+         + line("return c.np[%d + (i < 0 ? i + %d : i)];", at, bands.length);
    }
 
    private String condition(Object node) throws ReflectiveOperationException {
