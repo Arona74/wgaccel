@@ -8,6 +8,8 @@
     "BiolithBuildersOnceMixin",
     "OreVeinTestMixin",
     "InterpolatedNoiseFieldMixin",
+    "BwgCragBiomesMixin",
+    "BwgBasaltBiomesMixin",
     "AllTheLeaksTrackableMixin",
     "AllTheLeaksReportManagerMixin",
     "VoxySentChunksMixin",

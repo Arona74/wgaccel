@@ -425,7 +425,10 @@ public final class Config {
             "layers once per layer in it: 30 of their 37 ms a chunk). The same noise values. And their target test answered",
             "from the block they just read instead of reading it again through the level (every 256th compared).",
             "Also Minecraft's dual_noise_provider (CliffTree's surface patches, meadow flowers): it works out up to 64 slow",
-            "noises per block and uses one; here only that one. The same blocks (every 256th compared). Since 0.74.10.")
+            "noises per block and uses one; here only that one. The same blocks (every 256th compared). Since 0.74.10.",
+            "And the surface step's extra work with other mods: No Man's Land's vein noise interpolated once per layer of a",
+            "column, and Oh The Biomes We've Gone's search for its crag gardens and basalt barrera asking each biome cell",
+            "once instead of every column. The same blocks (every 1024th compared). Since 0.74.10.")
          .define("fastLayerPlacement", true), true, true).under(CPU_IMPROVEMENTS, false);
       FAST_JIGSAW = Setting.of(builder
          .comment("Gain: Conquest ReTerraForged 0.1.0's walled town, the same 3 attempts: 8.47 -> 7.02 s (1.2x).",

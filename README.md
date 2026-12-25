@@ -1,4 +1,4 @@
-# Worldgen Accelerator (`0.74.6`)
+# Worldgen Accelerator
 
 > [!NOTE]
 > **Attribution:** Originally created by **`agneht26-dotcom`** (`v0.9.78`–`v0.11.5`), expanded by **Arona** up through `0.63.3` / `0.63.4`, continued by **`agneht26-dotcom`** from `0.63.4-lab.1` through **`0.64.1`** for **Minecraft 1.21.1 (NeoForge)** with **FreeTerraForged** (`1.0.0010`–`1.0.0032`), **C2ME**, and **OpenCL** as the default GPU backend, then merged back into Arona's line from **`0.64.2`**, which builds for **Minecraft 1.21.1 and 26.1.2 on NeoForge and Fabric** again.
@@ -78,6 +78,7 @@ Generating a chunk runs through several stages: biomes, 3D noise fill (stone, aq
 - **`0.74.9`:** FreeTerraForged `1.0.0061`: its new steep-slope test at chunk borders and its volcano calderas are followed exactly by the GPU surface (`gpuSurfaceAhead` and `gpuSurfaceKindsFromCodes`, both off by default, stay off there).
 - **`0.74.9`:** FreeTerraForged `1.0.0060`: the GPU noise fill and surface run around its new fill and surface loops, and its new erosion table and strata rule are followed exactly. GPU biomes stay off there (FTF now works out a chunk's biomes per column itself). Use this version or later with FTF `1.0.0060`: older ones leave most of the GPU steps unused with it. On `1.0.0060` FTF's own surface loop also leaves out what Nature's Spirit, Oh The Biomes We've Gone, Biolith and Let's Do mods add to the surface step.
 - **`0.74.10`:** CliffTree `3.3`: Lithostitched's terracotta bands (`lithostitched:bandlands`) run on the GPU, so the GPU surface stays on (surface 22 -> 8 ms per chunk), and its badlands and shrubland surface patches take less than half the time.
+- **`0.74.10`:** Less extra surface work with other mods: No Man's Land's ore veins interpolate their noise once per layer, and Oh The Biomes We've Gone's crag garden and basalt barrera steps ask for each biome cell once. Checked with Nature's Spirit `2.4.3`, No Man's Land `1.6.5`, Oh The Biomes We've Gone `2.6.4` and Expanded Ecosphere `3.4.7`.
 
 ## What runs on the CPU and what on the GPU
 
@@ -125,12 +126,13 @@ WGAccel includes `[version_support]` checks (`warnUnsupportedVersions = true` by
 | **Terralith** | `2.6.2` | Exact parity (`NoiseFill` auto-adjusts for `ClimateDepthFunction`, GPU surface & fast biome search active) |
 | **Biomes O' Plenty + TerraBlender** | `21.1.0.14` / `4.1.0.8` | Exact parity |
 | **Regions Unexplored** | `0.6.2` – `0.6.3` | Exact parity |
-| **Oh The Biomes We've Gone** | `2.6.3` | Surface rules on the GPU |
+| **Oh The Biomes We've Gone** | `2.6.3`–`2.6.4` | Surface rules on the GPU |
 | **Exotic Worlds** | `1.4.6` | Exact parity in normal worlds; looped worlds fill on the CPU (their noises repeat with the loop) |
 | **CliffTree + Lithostitched** | `3.3` / `1.8.1` | Exact parity; terracotta bands on the GPU |
 | **WWOO (William Wythers')** | `2.6.7` | Exact parity |
-| **Nature's Spirit + Lithostitched** | `2.3.1`–`2.4.2` / `1.8.0`–`1.8.1` | Exact parity (`NaturesSpiritPillars` accelerates pillar biomes) |
-| **No Man's Land + Biolith** | `1.6.2` / `3.0.14` | Exact parity |
+| **Expanded Ecosphere** | `3.4.7` | Exact parity |
+| **Nature's Spirit + Lithostitched** | `2.3.1`–`2.4.3` / `1.8.0`–`1.8.1` | Exact parity (`NaturesSpiritPillars` accelerates pillar biomes) |
+| **No Man's Land + Biolith** | `1.6.2`, `1.6.5` / `3.0.14` | Exact parity |
 | **[Let's Do] Blooming Nature + Biolith** | `1.1.15` / `3.0.14` | Exact parity; its surface builders run on the CPU first, then the GPU applies the surface rules (`gpuSurfaceBuilders`); LODs leave the builders' touches out |
 | **[Let's Do] Meadow / Beachparty** | `1.4.13` / `2.1.7` | Exact parity; Meadow's limestone cliffs are not in the LODs |
 | **RoadWeaver** | `2.3.x` (`2.3.2` tested) | Exact parity (road cut-and-fill chunks fall back cleanly to CPU; shaded LWJGL avoids clashes) |
