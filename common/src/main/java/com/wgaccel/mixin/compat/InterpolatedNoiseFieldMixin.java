@@ -60,7 +60,10 @@ public abstract class InterpolatedNoiseFieldMixin {
    @Unique
    private double[] wgaccel$layers;
    @Unique
-   private BitSet wgaccel$made;
+   private int[] wgaccel$made;
+   /** The column's mark in wgaccel$made: another column needs no clearing. */
+   @Unique
+   private int wgaccel$mark;
    @Unique
    private int wgaccel$turn;
    @Shadow
@@ -109,12 +112,11 @@ public abstract class InterpolatedNoiseFieldMixin {
       if (column != this.wgaccel$column) {
          if (this.wgaccel$layers == null) {
             this.wgaccel$layers = new double[this.yCellCount];
-            this.wgaccel$made = new BitSet(this.yCellCount);
-         } else {
-            this.wgaccel$made.clear();
+            this.wgaccel$made = new int[this.yCellCount];
          }
 
          this.wgaccel$column = column;
+         this.wgaccel$mark++;
       }
 
       int cell = y >> this.yCellScale;
@@ -133,7 +135,7 @@ public abstract class InterpolatedNoiseFieldMixin {
    /** The field's layer of cells at this column: Mth.lerp3's horizontal half. */
    @Unique
    private double wgaccel$layer(int cell, int x, int z) {
-      if (this.wgaccel$made.get(cell)) {
+      if (this.wgaccel$made[cell] == this.wgaccel$mark) {
          return this.wgaccel$layers[cell];
       }
 
@@ -145,7 +147,7 @@ public abstract class InterpolatedNoiseFieldMixin {
       double value = Mth.lerp2(localX * this.invXZCellSize, localZ * this.invXZCellSize, this.field[at], this.field[at + nextX], this.field[at + nextZ],
          this.field[at + nextX + nextZ]);
       this.wgaccel$layers[cell] = value;
-      this.wgaccel$made.set(cell);
+      this.wgaccel$made[cell] = this.wgaccel$mark;
       return value;
    }
 }

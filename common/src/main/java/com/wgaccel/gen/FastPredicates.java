@@ -566,8 +566,12 @@ public final class FastPredicates {
             this.chunkX[i] = Integer.MIN_VALUE;
             this.chunkZ[i] = Integer.MIN_VALUE;
          }
-         java.util.Arrays.fill(this.slotEpoch, 0);
-         java.util.Arrays.fill(this.slotState, null);
+         // Kept blocks count only for the epoch they were read in, which never comes back: nothing to clear.
+         if (this.epoch < 0 || this.epoch > 1 << 30) {
+            this.epoch = 0;
+            java.util.Arrays.fill(this.slotEpoch, 0);
+         }
+
          this.lastEpoch = -1;
          this.lastState = null;
       }

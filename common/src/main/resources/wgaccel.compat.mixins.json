@@ -7,6 +7,8 @@
     "VanillaBackportRulesOnceMixin",
     "BiolithBuildersOnceMixin",
     "OreVeinTestMixin",
+    "OreVeinColumnsMixin",
+    "StrataStateProviderMixin",
     "InterpolatedNoiseFieldMixin",
     "BwgCragBiomesMixin",
     "BwgBasaltBiomesMixin",

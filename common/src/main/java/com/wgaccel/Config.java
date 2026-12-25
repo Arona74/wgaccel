@@ -405,7 +405,9 @@ public final class Config {
          .comment("Gain: 1:28 -> 1:19 with its cave-biome stage memo (1.11x).",
             "Skip FreeTerraForged's repeated work while choosing biomes: its terrain-role step reads each column's",
             "terrain from the tile once per chunk instead of once per 4-block cell, and reuses the coverage check it just",
-            "made. The same biomes; every 64th reuse is checked against the normal answer.")
+            "made. The same biomes; every 64th reuse is checked against the normal answer.",
+            "Also which mod's region a biome region cell is in, and which Lithostitched rules aim at a biome, worked out once",
+            "instead of for every 4-block cell (every 4096th checked). Since 0.74.11.")
          .define("fasterBiomeChoice", true), true, true).under(CPU_IMPROVEMENTS, false);
       FAST_ORES = Setting.of(builder
          .comment("Gain: ores were 7.5% of the CPU; vanilla r2000 1:27 -> 1:22 after its 0.9.91 fix.",
@@ -428,7 +430,11 @@ public final class Config {
             "noises per block and uses one; here only that one. The same blocks (every 256th compared). Since 0.74.10.",
             "And the surface step's extra work with other mods: No Man's Land's vein noise interpolated once per layer of a",
             "column, and Oh The Biomes We've Gone's search for its crag gardens and basalt barrera asking each biome cell",
-            "once instead of every column. The same blocks (every 1024th compared). Since 0.74.10.")
+            "once instead of every column. The same blocks (every 1024th compared). Since 0.74.10.",
+            "And: a column's blocks and noises shared by all No Man's Land veins through it (its alchemist ruins and bell",
+            "sanctuaries put dozens there; every 256th chunk filled both ways and compared); replace-blob features (Nature's",
+            "Spirit's chert and kaolin) and every-layer features pass over the 16-block sections that cannot hold what they",
+            "look for; nether fossils ask for the biome before working out the terrain column. Since 0.74.11.")
          .define("fastLayerPlacement", true), true, true).under(CPU_IMPROVEMENTS, false);
       FAST_JIGSAW = Setting.of(builder
          .comment("Gain: Conquest ReTerraForged 0.1.0's walled town, the same 3 attempts: 8.47 -> 7.02 s (1.2x).",

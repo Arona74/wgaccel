@@ -228,6 +228,7 @@ public final class WorldgenAccelerator {
 
    /** After the server has drained world generation: release world-owned populator tables and leased buffers. */
    public static void onServerStopped() {
+      com.wgaccel.gen.RuleFilter.clearWorld();
       com.wgaccel.ftf.FtfRawBlocks.clearWorld();
       com.wgaccel.ftf.FtfChunkCells.clearWorld();
       com.wgaccel.ftf.FtfRegionsAhead.clearWorld();
