@@ -335,8 +335,13 @@ public final class GpuSurface {
       }
 
       BlockState defaultBlock = (BlockState)field(system, "defaultBlock");
+      boolean ftfLoop = ftfLoop(codegen, defaultBlock);
+      if (ftfLoop) {
+         WorldgenAccelerator.LOG.info("WGA GPU surface: FreeTerraForged's own surface loop (1.0.0060 and later); other mods' code in the game's loop does not run there, nor here");
+      }
+
       int skipDefaultCode = codegen.state(defaultBlock);
-      NaturesSpiritPillars nsPillars = Config.NS_FAST_PILLARS.get() ? NaturesSpiritPillars.of(system, biomes) : null;
+      NaturesSpiritPillars nsPillars = !ftfLoop && Config.NS_FAST_PILLARS.get() ? NaturesSpiritPillars.of(system, biomes) : null;
       int defaultBlockCode = nsPillars != null ? skipDefaultCode : -1;
 
       String source = codegen.productionSource(inputs, DimensionType.WAY_BELOW_MIN_Y, id(biomes, Biomes.ERODED_BADLANDS), id(biomes, Biomes.FROZEN_OCEAN),
@@ -345,7 +350,10 @@ public final class GpuSurface {
          WorldgenAccelerator.LOG.info("WGA GPU surface: Nature's Spirit's 5 pillar biomes accelerated on the GPU (kind=6 defaultBlockCode={})", defaultBlockCode);
       }
 
-      source = specialBiomes(source, biomes, nsPillars == null, true);
+      if (!ftfLoop) {
+         source = specialBiomes(source, biomes, nsPillars == null, true);
+      }
+
       try {
          Files.writeString(Platform.logs().resolve("wgaccel-surface.cu"), source, StandardCharsets.UTF_8);
       } catch (Exception ignored) {
@@ -369,8 +377,26 @@ public final class GpuSurface {
          states, strata == null ? "none" : "up to " + strataMax + " layers" + strataSampled, source.length() / 1024));
       int batch = Config.GPU_SURFACE_BATCH_CHUNKS.get();
       com.wgaccel.gpu.SurfaceBatcher batcher = batch > 0 ? new com.wgaccel.gpu.SurfaceBatcher(gpu, batch, Config.GPU_SURFACE_BATCH_THREADS.get(), 150L) : null;
-      return new Program(random, system, rules, unoptimized, biomes, zoomSeed, defaultBlock, table, fluid, gpu, batcher, nsPillars, BiolithBuilders.of(biomes,
+      return new Program(random, system, rules, unoptimized, biomes, zoomSeed, defaultBlock, table, fluid, gpu, batcher, nsPillars, ftfLoop ? null : BiolithBuilders.of(biomes,
          (net.minecraft.world.level.levelgen.PositionalRandomFactory)field(system, "noiseRandom"), (Integer)field(system, "seaLevel")));
+   }
+
+   /**
+    * Whether this world's chunks get their surface from FreeTerraForged 1.0.0060's own loop (its MixinSurfaceSystem's test:
+    * its strata rule wrapper and a plain rock default block), which leaves buildSurface at its head: Nature's Spirit's and
+    * Oh The Biomes We've Gone's pillars and Biolith's builders, all inside the game's loop, are not made then.
+    */
+   private static boolean ftfLoop(SurfaceCodegen codegen, BlockState defaultBlock) {
+      if (!com.wgaccel.ftf.FtfVersion.OWN_LOOPS || !codegen.fastStrata()) {
+         return false;
+      }
+
+      try {
+         Class<?> column = Names.forName("etcodehome.freeterraforged.world.worldgen.surface.FastSurfaceBlockColumn");
+         return (Boolean)Names.method(column, "isPlainOpaqueRock", BlockState.class).invoke(null, defaultBlock);
+      } catch (ReflectiveOperationException | LinkageError without) {
+         return false;
+      }
    }
 
    /**

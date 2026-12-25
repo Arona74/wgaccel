@@ -50,6 +50,13 @@ public final class FtfVersion {
     */
    public static final boolean CELL_WEIRDNESS = atLeast("1.0.0059");
 
+   /**
+    * FreeTerraForged 1.0.0060 and later: its worlds' noise fill, surface and biome steps run its own loops in place of the
+    * game's (mixin/ftf/FastDoFillMixin, FastBuildSurfaceMixin; gen/GpuBiomes stays off), so other mods' code inside the
+    * game's loops is not reached there; and the erosion filter reads its exp from a table (ErosionKernels.EXP_WEIGHT).
+    */
+   public static final boolean OWN_LOOPS = atLeast("1.0.0060");
+
    private FtfVersion() {
    }
 

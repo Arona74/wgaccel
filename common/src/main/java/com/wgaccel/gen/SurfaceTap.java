@@ -82,6 +82,8 @@ public final class SurfaceTap {
       Object strata;
       long lastXZ = Long.MIN_VALUE;
       int fastFlags;
+      boolean badlands;
+      int bedrockY;
       long solidTopXZ = Long.MIN_VALUE;
       int solidTop;
       final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
@@ -227,6 +229,7 @@ public final class SurfaceTap {
             }
          }
 
+         current.bedrockY = codegen.minGenY() + 5;
          before(current);
 
          current.steep = field(context, "steep");
@@ -274,6 +277,15 @@ public final class SurfaceTap {
          boolean desert = biome.is(net.minecraft.world.level.biome.Biomes.DESERT)
             || biome.unwrapKey().map(k -> Mc.path(k).contains("desert")).orElse(false);
          current.fastFlags = (badlands ? 1 : 0) | (desert ? 2 : 0);
+         current.badlands = badlands;
+      }
+
+      if (com.wgaccel.ftf.FtfVersion.OWN_LOOPS) {
+         // FreeTerraForged 1.0.0060's rule: badlands or not from the last block above that went through its base rules.
+         current.fastFlags = current.badlands ? 1 : 0;
+         if (!com.wgaccel.gpu.SurfaceCodegen.fast60(current.badlands, y, c.wgaccel$stoneAbove(), c.wgaccel$stoneBelow(), current.bedrockY)) {
+            current.badlands = biome.is(net.minecraft.tags.BiomeTags.IS_BADLANDS);
+         }
       }
 
       int at = tap.count * FIELDS;
@@ -306,6 +318,25 @@ public final class SurfaceTap {
       tap.results[tap.count] = state == null ? -1 : codegen.state(state);
       tap.count++;
       if (current.strata != null && !tap.strataDone[column] && (Long)field(current.strata, "lastUpdateXZ") == c.wgaccel$lastUpdateXZ()) {
+         if (com.wgaccel.ftf.FtfVersion.OWN_LOOPS) {
+            // 1.0.0060 keeps the layers as arrays: their blocks (null for stone) and whole depths.
+            BlockState[] materials = (BlockState[])field(current.strata, "currentMaterials");
+            int[] ends = (int[])field(current.strata, "depthBuffer");
+            int count = (Integer)field(current.strata, "layerCount");
+            if (count > STRATA_MAX) {
+               throw new IllegalStateException("strata of " + count + " layers");
+            }
+
+            for (int i = 0; i < count; i++) {
+               tap.strataDepth[column * STRATA_MAX + i] = ends[i];
+               tap.strataState[column * STRATA_MAX + i] = codegen.state(materials[i] == null ? net.minecraft.world.level.block.Blocks.STONE.defaultBlockState() : materials[i]);
+            }
+
+            tap.strataCount[column] = count;
+            tap.strataDone[column] = true;
+            return;
+         }
+
          List<?> layers = (List<?>)field(current.strata, "layers");
          float[] depths = (float[])field(current.strata, "depthBuffer");
          if (layers == null || layers.size() > STRATA_MAX) {

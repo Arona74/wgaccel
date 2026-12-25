@@ -195,14 +195,14 @@ public final class ErosionFilterGpu {
          } else if (methods.containsAll(java.util.List.of("windowMax", "windowMin", "boxBlur", "minmod", "samplePhacelleNoise"))) {
             if (!grid && constants(erosion.getClass(), ErosionKernels.Variant.OCT_21, 96.0F)) {
                found = 2;
-            } else if (grid && constants(erosion.getClass(), ErosionKernels.Variant.FTF_1_0_0013, 300.0F) && sinTable()) {
+            } else if (grid && constants(erosion.getClass(), ErosionKernels.Variant.FTF_1_0_0013, 300.0F) && sinTable() && expTable(erosion.getClass())) {
                found = 3;
             }
          }
 
          algorithm = known = found;
          WorldgenAccelerator.LOG.info("WGA GPU erosion filter: FreeTerraForged's filter is {}", found == 1 ? "the 13 Oct one (relaxCliffs inside)"
-            : found == 2 ? "the 21 Oct rewrite (ported, S6)" : found == 3 ? "1.0.0013's on chunk grids (the 21 Oct one with its constants and table sin / cos)"
+            : found == 2 ? "the 21 Oct rewrite (ported, S6)" : found == 3 ? "1.0.0013's on chunk grids (the 21 Oct one with its constants and table sin / cos" + (tableExp ? ", 1.0.0060's exp table)" : ")")
             : "unknown (the GPU stays off)");
       }
 
@@ -249,6 +249,39 @@ public final class ErosionFilterGpu {
          return same;
       } catch (ReflectiveOperationException | RuntimeException failure) {
          WorldgenAccelerator.LOG.info("WGA GPU erosion filter: could not read FreeTerraForged's sine table: {}", failure.toString());
+         return false;
+      }
+   }
+
+   /** The filter takes its exp from a table (FreeTerraForged 1.0.0060 and later: {@link ErosionKernels.Variant#FTF_1_0_0060}). */
+   private static volatile boolean tableExp;
+
+   /** FreeTerraForged 1.0.0060's exp table is the one the module was made with ({@link ErosionKernels#EXP_WEIGHT}); true without one (before it). */
+   private static boolean expTable(Class<?> type) {
+      Field table;
+      try {
+         table = Names.declaredField(type, "EXP_WEIGHT_LUT");
+      } catch (NoSuchFieldException before) {
+         tableExp = false;
+         return true;
+      }
+
+      try {
+         Field scale = Names.declaredField(type, "EXP_LUT_SCALE");
+         Field max = Names.declaredField(type, "MAX_VALID_SQR_DIST");
+         table.setAccessible(true);
+         scale.setAccessible(true);
+         max.setAccessible(true);
+         boolean same = java.util.Arrays.equals((float[])table.get(null), ErosionKernels.EXP_WEIGHT) && (Float)scale.get(null) == ErosionKernels.EXP_SCALE
+            && (Float)max.get(null) == ErosionKernels.EXP_MAX_SQR_DIST;
+         if (!same) {
+            WorldgenAccelerator.LOG.info("WGA GPU erosion filter: FreeTerraForged's exp table is not the one the GPU has");
+         }
+
+         tableExp = same;
+         return same;
+      } catch (ReflectiveOperationException | RuntimeException failure) {
+         WorldgenAccelerator.LOG.info("WGA GPU erosion filter: could not read FreeTerraForged's exp table: {}", failure.toString());
          return false;
       }
    }
@@ -644,7 +677,7 @@ public final class ErosionFilterGpu {
          gpu.copyIn(d.heightErosion, this.heightErosion);
          gpu.copyIn(d.sediment, this.sediment);
          long relaxed = this.algorithm == 3 ? ErosionKernels.runV2(gpu, d, this.n, this.params.seed, this.params.octaves, this.blockX, this.blockZ,
-               ErosionKernels.Variant.FTF_1_0_0013)
+               this.params.variant)
             : this.algorithm == 2 ? ErosionKernels.runV2(gpu, d, this.n, this.params.seed, this.params.octaves, this.blockX, this.blockZ)
             : ErosionKernels.run(gpu, d, this.n, this.params.seed, this.params.octaves, this.blockX, this.blockZ);
          gpu.download(d.outHeight, this.outHeight);
@@ -789,7 +822,7 @@ public final class ErosionFilterGpu {
          modify.setAccessible(true);
          this.modify = modify;
          this.coastFade = CoastFade.of(this.modifier);
-         this.variant = algorithm == 3 ? ErosionKernels.Variant.FTF_1_0_0013 : ErosionKernels.Variant.OCT_21;
+         this.variant = algorithm != 3 ? ErosionKernels.Variant.OCT_21 : tableExp ? ErosionKernels.Variant.FTF_1_0_0060 : ErosionKernels.Variant.FTF_1_0_0013;
          this.scaleBlocks = (Float)field(erosion, "scaleBlocks");
          this.worldHeight = (Float)field(erosion, "worldHeight");
          this.strength = (Float)field(erosion, "strength");
@@ -1115,14 +1148,20 @@ public final class ErosionFilterGpu {
          float gullyLen = (float)Math.sqrt((double)(gullySlopeX * gullySlopeX + gullySlopeZ * gullySlopeZ));
          float normGullyX = gullyLen > 1.0E-10F ? gullySlopeX / gullyLen : 0.0F;
          float normGullyZ = gullyLen > 1.0E-10F ? gullySlopeZ / gullyLen : 0.0F;
-         samplePhacelleNoise(worldX * freq, worldZ * freq, normGullyX, normGullyZ, p.phacelleScale, p.phacelleOffset, p.phacelleNormalization, p.seed + octave,
-            phacelleOut, v.tableTrig());
+         if (v.tableExp()) {
+            samplePhacelle60(worldX * freq, worldZ * freq, normGullyX, normGullyZ, p.phacelleScale, p.phacelleOffset, p.phacelleNormalization, p.seed + octave,
+               phacelleOut);
+         } else {
+            samplePhacelleNoise(worldX * freq, worldZ * freq, normGullyX, normGullyZ, p.phacelleScale, p.phacelleOffset, p.phacelleNormalization, p.seed + octave,
+               phacelleOut, v.tableTrig());
+         }
+
          float phacelleX = phacelleOut[0];
          float phacelleY = phacelleOut[1];
          float phacelleZ = phacelleOut[2];
          float phacelleW = phacelleOut[3];
          float sloping = Math.abs(phacelleY);
-         float gradient = currentStrength * TAU * p.phacelleScale * freq;
+         float gradient = v.tableExp() ? currentStrength * (p.phacelleScale * TAU) * freq : currentStrength * TAU * p.phacelleScale * freq;
          float gullySign = Math.signum(phacelleY);
          gullySlopeX += gullySign * phacelleZ * gradient * p.gullyWeight;
          gullySlopeZ += gullySign * phacelleW * gradient * p.gullyWeight;
@@ -1132,7 +1171,13 @@ public final class ErosionFilterGpu {
          fadeTarget = fadedGullyVal;
          float roundingOctave = lerp(p.roundingMin, p.roundingMax, NoiseUtil.clamp(phacelleX + 0.5F, 0.0F, 1.0F)) * roundingMult;
          float newMask = easeOut(smoothStart(sloping * p.slopeOnsetBase, roundingOctave * p.slopeOnsetBase));
-         combiMask = powInv(combiMask, p.detail) * newMask;
+         if (v.tableExp() && p.detail == 3.0F) {
+            float invCombi = 1.0F - NoiseUtil.clamp(combiMask, 0.0F, 1.0F);
+            combiMask = (1.0F - invCombi * invCombi * invCombi) * newMask;
+         } else {
+            combiMask = powInv(combiMask, p.detail) * newMask;
+         }
+
          ridgeMapFadeTarget = lerp(ridgeMapFadeTarget, phacelleX, ridgeMapCombiMask);
          ridgeMapCombiMask = Math.min(0.98F, ridgeMapCombiMask * easeOut(sloping * p.slopeOnsetOctave));
          currentStrength *= p.gain;
@@ -1247,6 +1292,62 @@ public final class ErosionFilterGpu {
       result[1] = interpZ / magnitude;
       result[2] = sideDirX / (freq * TAU + 1.0E-5F);
       result[3] = sideDirZ / (freq * TAU + 1.0E-5F);
+   }
+
+   /** FreeTerraForged 1.0.0060's samplePhacelleCached (without its cache of the cell points): ErosionKernels' ero_phacelle60. */
+   private static void samplePhacelle60(float px, float pz, float normDirX, float normDirZ, float freq, float offset, float normalization, int seed, float[] result) {
+      float freqTau = freq * TAU;
+      float invScale = freqTau / (freqTau + 1.0E-5F);
+      float offsetTau = offset * TAU;
+      float minMag = 1.0F - normalization;
+      float sideDirX = -normDirZ * freqTau;
+      float sideDirZ = normDirX * freqTau;
+      int pIntX = (int)Math.floor((double)px);
+      int pIntZ = (int)Math.floor((double)pz);
+      float pFracX = px - (float)pIntX;
+      float pFracZ = pz - (float)pIntZ;
+      float phaseDirX = 0.0F;
+      float phaseDirZ = 0.0F;
+      float weightSum = 0.0F;
+      for (int i = -1; i <= 2; i++) {
+         for (int j = -1; j <= 2; j++) {
+            float offX = (float)i + hash(pIntX + i, pIntZ + j, seed) * 0.5F;
+            float offZ = (float)j + hash(pIntX + i, pIntZ + j, seed + 1013) * 0.5F;
+            float vecX = pFracX - offX;
+            float vecZ = pFracZ - offZ;
+            float sqrDist = vecX * vecX + vecZ * vecZ;
+            if (!(sqrDist < ErosionKernels.EXP_MAX_SQR_DIST)) {
+               continue;
+            }
+
+            float at = sqrDist * ErosionKernels.EXP_SCALE;
+            int entry = (int)at;
+            float w0 = ErosionKernels.EXP_WEIGHT[entry];
+            float weight = w0 + (at - (float)entry) * (ErosionKernels.EXP_WEIGHT[entry + 1] - w0);
+            if (weight <= 0.0F) {
+               continue;
+            }
+
+            weightSum += weight;
+            float waveInput = vecX * sideDirX + vecZ * sideDirZ + offsetTau;
+            phaseDirX += NoiseUtil.cos(waveInput) * weight;
+            phaseDirZ += NoiseUtil.sin(waveInput) * weight;
+         }
+      }
+
+      float invWeight = 1.0F / Math.max(weightSum, 1.0E-5F);
+      float interpX = phaseDirX * invWeight;
+      float interpZ = phaseDirZ * invWeight;
+      float magnitude = (float)Math.sqrt((double)(interpX * interpX + interpZ * interpZ));
+      if (magnitude < minMag) {
+         magnitude = minMag;
+      }
+
+      float invMag = 1.0F / magnitude;
+      result[0] = interpX * invMag;
+      result[1] = interpZ * invMag;
+      result[2] = -normDirZ * invScale;
+      result[3] = normDirX * invScale;
    }
 
    private static float hash(int x, int z, int seed) {

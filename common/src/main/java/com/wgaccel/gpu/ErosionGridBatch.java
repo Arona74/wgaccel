@@ -174,7 +174,7 @@ final class ErosionGridBatch {
       gpu.enqueue("evbBlurCols", blocks, 1, grids, n, 2, d.tmp, zone);
       gpu.enqueue("evbMain", blocks, 1, grids, n, first.params.seed, first.params.octaves, blockXs, blockZs, d.paramsDevice, height, env, slopeX, slopeZ, zone,
          mask, modifier, edge, river, heightErosion, sediment, outHeight, outHeightErosion, outSediment, unsure, v.slopeStart(), v.range(), v.depthPerSlope(),
-         v.margin(), v.tableTrig() ? 1 : 0);
+         v.margin(), v.trig());
       gpu.enqueue("eroFinish", blocks, 1, count, d.paramsDevice, height, unsure, outHeight, outHeightErosion);
 
       long out = MemoryUtil.memAddress(d.outHost);

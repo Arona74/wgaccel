@@ -95,8 +95,13 @@ public final class SurfaceCheck {
                break;
             }
 
-            long start = System.nanoTime();
             int n = tap.count;
+            if (n == 0) {
+               // No rule was asked where the tap listens: nothing to compare (0 threads on the GPU is an error).
+               continue;
+            }
+
+            long start = System.nanoTime();
             long dout = gpu.allocate(4L * Math.max(1, n));
             gpu.run("surfaceCheck", (n + 255) / 256, 1, MemoryUtil.memAllocInt(Math.max(1, n * SurfaceTap.FIELDS)).put(0, tap.calls, 0, n * SurfaceTap.FIELDS), n,
                MemoryUtil.memAllocDouble(256).put(0, tap.secondary), MemoryUtil.memAllocFloat(tap.strataDepth.length).put(0, tap.strataDepth),

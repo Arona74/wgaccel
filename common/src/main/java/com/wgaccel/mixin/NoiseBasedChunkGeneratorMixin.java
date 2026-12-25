@@ -4,22 +4,14 @@ import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.wgaccel.gen.BiomeFill;
-import com.wgaccel.gen.DensityTap;
-import com.wgaccel.gen.FillToGround;
-import com.wgaccel.gen.GpuNoiseFill;
 import net.minecraft.world.level.biome.BiomeResolver;
 import net.minecraft.world.level.biome.Climate;
 import org.spongepowered.asm.mixin.injection.At;
-import com.wgaccel.mixin.access.NoiseBasedChunkGeneratorInvoker;
-import com.wgaccel.mixin.access.NoiseChunkAccessor;
 import com.wgaccel.stats.Stage;
 import com.wgaccel.stats.Stats;
-import net.minecraft.world.level.levelgen.NoiseChunk;
 import net.minecraft.world.level.StructureManager;
 import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
-import net.minecraft.world.level.levelgen.NoiseSettings;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.blending.Blender;
 import org.spongepowered.asm.mixin.Mixin;
@@ -42,64 +34,11 @@ public abstract class NoiseBasedChunkGeneratorMixin {
       return original.call(chunk, com.wgaccel.gen.CarverBiomes.supplier((NoiseBasedChunkGenerator)(Object)this, chunk, supplier));
    }
 
+   /** The fill itself: {@link com.wgaccel.gen.NoiseFillStep} (from FreeTerraForged 1.0.0060 its worlds' chunks come through mixin/ftf/FastDoFillMixin). */
    @WrapMethod(method = "doFill")
    private ChunkAccess wgaccel$doFill(Blender blender, StructureManager structures, RandomState random, ChunkAccess chunk, int minCellY, int cellCountY, Operation<ChunkAccess> original) {
-      long start = System.nanoTime();
-      // The noise chunk (usually made in the biomes step) may be cut to the ground (B1): fill only its cells.
-      // Clamp to FTF's wrapDoFill cell range even if chunk.freeterraforged$getChunkCells() was null on reload.
-      NoiseBasedChunkGenerator selfGen = (NoiseBasedChunkGenerator)(Object)this;
-      NoiseBasedChunkGeneratorInvoker self = (NoiseBasedChunkGeneratorInvoker)this;
-      NoiseSettings full = selfGen.generatorSettings().value().noiseSettings().clampToHeightAccessor(chunk);
-      NoiseChunk noise = chunk.getOrCreateNoiseChunk(c -> self.wgaccel$createNoiseChunk(c, structures, blender, random));
-      // FTF's own trim, kept apart: a chunk reaching its top is FTF's cut, not fill-to-ground's (FillToGround.check).
-      int ftfCells = com.wgaccel.ftf.FtfCellsGround.wrapCells(random, chunk, selfGen.getSeaLevel(), full);
-      int cells = Math.min(Math.min(cellCountY, ((NoiseChunkAccessor)noise).wgaccel$cellCountY()), ftfCells);
-      if (com.wgaccel.gen.LodCpu.marked(chunk)) {
-         // A LOD stand-in made on the CPU (gen.LodCpu): the game's fill, no GPU, no checks or statistics.
-         return original.call(blender, structures, random, chunk, minCellY, cells);
-      }
-
-      // Blocks before the fill: Distant Horizons filling again a chunk it read from the save, trees and all.
-      boolean prefilled = chunk.getHighestFilledSectionIndex() >= 0;
-      // GPU step G2.5: the chunk from the GPU (ON), or worked out on the GPU and compared with the CPU's fill (CHECK).
-      GpuNoiseFill.Pending gpu = GpuNoiseFill.prepare(noise, chunk, random, minCellY, cells);
-      ChunkAccess filled;
-      if (gpu != null && !gpu.check()) {
-         GpuNoiseFill.write(gpu);
-         filled = chunk;
-      } else {
-         long cpuStart = System.nanoTime();
-         DensityTap.begin(noise, chunk);
-         if (gpu != null) {
-            GpuNoiseFill.fillBegins(chunk);
-         }
-
-         // Other threads' marks are traced until the check has read the chunk's own (writing the GPU's copy first takes
-         // milliseconds: 142 marks of Still Life's patches landed then, 25 Oct 2026).
-         try {
-            try {
-               filled = original.call(blender, structures, random, chunk, minCellY, cells);
-            } finally {
-               DensityTap.end();
-            }
-
-            if (gpu != null) {
-               GpuNoiseFill.compare(gpu, System.nanoTime() - cpuStart);
-            }
-         } finally {
-            if (gpu != null) {
-               GpuNoiseFill.fillEnds(chunk);
-            }
-         }
-      }
-
-      Stats.record(Stage.NOISE_FILL, System.nanoTime() - start);
-
-      int cellHeight = full.getCellHeight();
-      int needed = neededLayers(filled, minCellY * cellHeight, cellHeight, cellCountY);
-      Stats.noiseLayers(cells, needed);
-      FillToGround.check(chunk.getPos(), cells, cellCountY, needed, ftfCells, prefilled);
-      return filled;
+      return com.wgaccel.gen.NoiseFillStep.run((NoiseBasedChunkGenerator)(Object)this, blender, structures, random, chunk, minCellY, cellCountY,
+         cells -> original.call(blender, structures, random, chunk, minCellY, cells));
    }
 
    @WrapMethod(method = "doCreateBiomes")
@@ -137,18 +76,5 @@ public abstract class NoiseBasedChunkGeneratorMixin {
       } finally {
          BiomeFill.end();
       }
-   }
-
-   /** Layers from the bottom up to one cell above the chunk's highest block, water included. */
-   private static int neededLayers(ChunkAccess chunk, int minY, int cellHeight, int filled) {
-      int top = minY;
-      for (int x = 0; x < 16; x++) {
-         for (int z = 0; z < 16; z++) {
-            top = Math.max(top, chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, x, z));
-         }
-      }
-
-      int layers = Math.floorDiv(top - minY + cellHeight - 1, cellHeight) + 1;
-      return Math.max(0, Math.min(filled, layers));
    }
 }

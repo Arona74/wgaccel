@@ -175,6 +175,11 @@ public final class GpuBiomes {
          return;
       }
 
+      if (com.wgaccel.ftf.FtfVersion.OWN_LOOPS && columnResolver(overworld)) {
+         WorldgenAccelerator.LOG.info("WGA GPU biomes: off in this world (FreeTerraForged 1.0.0060 and later choose a chunk's biomes column by column on the CPU, and would not read the GPU's)");
+         return;
+      }
+
       if (!Names.className(overworld.getChunkSource().getGenerator().getClass()).contains("TerraForged") && !Config.GPU_BIOMES_VANILLA.get() && !com.wgaccel.c2me.AreaStep.on()) {
          WorldgenAccelerator.LOG.info("WGA GPU biomes: off in this world (not FreeTerraForged's; gpuBiomesVanilla is false)");
          return;
@@ -212,6 +217,25 @@ public final class GpuBiomes {
       thread.setDaemon(true);
       thread.start();
       BiomesAhead.start(overworld);
+   }
+
+   /**
+    * Whether FreeTerraForged 1.0.0060 fills this world's biomes with its own column resolver (WorldgenBiomeSelection.ColumnResolver:
+    * the climate of the chunk's 16 columns once each), past every place the GPU's answers are handed over at.
+    */
+   private static boolean columnResolver(ServerLevel overworld) {
+      Object generator = overworld.getChunkSource().getGenerator();
+      if (!Names.className(generator.getClass()).contains("TerraForged")) {
+         return false;
+      }
+
+      try {
+         RandomState random = overworld.getChunkSource().randomState();
+         return Names.method(generator.getClass(), "createBiomeColumnResolver", Climate.Sampler.class, RandomState.class).invoke(generator, random.sampler(), random) != null;
+      } catch (ReflectiveOperationException | RuntimeException | LinkageError unknown) {
+         WorldgenAccelerator.LOG.info("WGA GPU biomes: could not ask FreeTerraForged for its column resolver: {}", unknown.toString());
+         return false;
+      }
    }
 
    private static Program build(RandomState random, net.minecraft.world.level.biome.BiomeSource biomeSource) throws Exception {

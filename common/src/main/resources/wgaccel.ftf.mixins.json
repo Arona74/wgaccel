@@ -39,7 +39,9 @@
     "FastStrataOnceMixin",
     "RegionPrefetchMixin",
     "SurfaceEnvelopeMixin",
-    "CandidateFitMixin"
+    "CandidateFitMixin",
+    "FastDoFillMixin",
+    "FastBuildSurfaceMixin"
   ],
   "injectors": {
     "defaultRequire": 0

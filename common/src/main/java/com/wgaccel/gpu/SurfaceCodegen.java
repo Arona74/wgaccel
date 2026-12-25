@@ -57,6 +57,12 @@ public final class SurfaceCodegen {
    private final boolean strata14 = ftfAtLeast("1.0.0014");
    /** FreeTerraForged 1.0.0023's FastStrataSequenceRule: its deepslate zone down to 5 above the world's lowest y, not -59. */
    private final boolean strata23 = ftfAtLeast("1.0.0023");
+   /**
+    * FreeTerraForged 1.0.0060's surface loop and FastStrataSequenceRule ({@link #strata60Helpers}): badlands take the deepslate
+    * shortcut too (20 blocks of stone above), and whether a block is in badlands is asked twice, by the loop (the biome at
+    * the column's first solid block) and by the rule (the biome at the last block above that went through the base rules).
+    */
+   private final boolean strata60 = ftfAtLeast("1.0.0060");
    /** The prepass's flags of the column's first stone's biome (2 badlands, 4 desert): its expression of fb, or none. */
    private String firstFlags = null;
    /** Early surfaceBlocks fast-path when root is FastStrataSequenceRule$Source (runs before steep/slope/biome lookup). */
@@ -96,6 +102,19 @@ public final class SurfaceCodegen {
       }
    }
 
+   /** {@link #strata60Helpers}' sf60_fast, for the rule check's own record. */
+   public static boolean fast60(boolean bad, int y, int above, int below, int bedrockY) {
+      if (below > 0 && below <= 4) {
+         return false;
+      }
+
+      return y <= 0 ? y > bedrockY && above > (bad ? 20 : 10) : !bad && y > 8 && above > 20;
+   }
+
+   public int minGenY() {
+      return this.context.getMinGenY();
+   }
+
    /** Whether this FreeTerraForged wraps its surface rules in FastStrataSequenceRule (the tree to generate is then its optimize()). */
    public boolean fastStrata() {
       return this.fastStrata;
@@ -122,11 +141,73 @@ public final class SurfaceCodegen {
          int words = Math.max(1, (this.biomes.size() + 31) / 32);
          this.firstFlags = String.format(Locale.ROOT, "(sf_in(fb, %s, %d) ? 2 : 0) | (sf_in(fb, %s, %d) ? 4 : 0)", this.maskTable(badlands), words,
             this.maskTable(deserts), words);
+         if (this.strata60) {
+            this.code.append(strata60Helpers(this.maskTable(badlands), words, this.context.getMinGenY() + 5));
+            this.firstFlags = FLAGS_60;
+         }
       }
 
       this.root = this.rule(ruleSource);
       this.earlyStrataFastPath = this.buildEarlyStrataFastPath(ruleSource);
       return this.root;
+   }
+
+   /** {@link #strata60}'s column flags: 2 the first solid block is in badlands, 4 and a stone below it is not (the rule's own answer then changes down the column). */
+   private static final String FLAGS_60 = """
+             {
+                 int solidY = (-2147483647 - 1);
+                 for (int y = min(top, minY + height - 1); y >= minY; y--) {
+                     if ((kinds[(y - minY) * 256 + t] & 3) >= 2) {
+                         solidY = y;
+                         break;
+                     }
+                 }
+                 if (solidY != (-2147483647 - 1) && sf60_bad(bm_biome(grid, g, zoomSeed, x, solidY, z))) {
+                     special[t] |= 2;
+                     for (int y = solidY; y >= minY; y--) {
+                         if ((kinds[(y - minY) * 256 + t] & 3) == 2 && !sf60_bad(bm_biome(grid, g, zoomSeed, x, y, z))) {
+                             special[t] |= 4;
+                             break;
+                         }
+                     }
+                 }
+             }
+      """;
+
+   /** The same, block after block, in the check's own walk ({@link #loopSource}): c.fastFlags as the rule tree wants it. */
+   private static final String LOOP_FLAGS_60 = """
+                         if (!firstStoneSet) {
+                             firstStoneSet = 1;
+                             int solidY = i3;
+                             for (int y = min(top, minY + height - 1); y > i3; y--) {
+                                 if ((kind[y - minY] & 3) >= 2) {
+                                     solidY = y;
+                                     break;
+                                 }
+                             }
+                             columnBad = sf60_bad(bm_biome(grid, g, zoomSeed, x, solidY, z));
+                         }
+                         if (sf60_fast(columnBad, i3, i2, k3)) {
+                             c.fastFlags = 0;
+                         } else {
+                             if (ruleBad < 0) ruleBad = sf60_bad(c.biome);
+                             c.fastFlags = ruleBad;
+                             if (!sf60_fast(ruleBad, i3, i2, k3)) ruleBad = sf60_bad(c.biome);
+                         }
+      """;
+
+   /** Whether a stone goes straight to the strata (deepslate at y 0 and below), in badlands or not; and the badlands test. */
+   private static String strata60Helpers(String badlands, int words, int bedrockY) {
+      return """
+         __device__ int sf60_bad(int biome) {
+             return sf_in(biome, %s, %d) ? 1 : 0;
+         }
+         __device__ int sf60_fast(int bad, int y, int above, int below) {
+             if (below > 0 && below <= 4) return 0;
+             if (y <= 0) return y > %d && above > (bad ? 20 : 10) ? 1 : 0;
+             return !bad && y > 8 && above > 20 ? 1 : 0;
+         }
+         """.formatted(badlands, words, bedrockY);
    }
 
    private String buildEarlyStrataFastPath(Object ruleSource) throws ReflectiveOperationException {
@@ -156,6 +237,41 @@ public final class SurfaceCodegen {
                + "for (int si = 0; si < sc; si++) { sv = strataState[sOff + si]; if ((float)fastY > strataDepth[sOff + si]) break; } "
                + "if (sv == %d) sv = -1;",
             stoneState);
+      if (this.strata60) {
+         // The loop's shortcut; then, in a badlands column with other biomes below, the rule's own flag: from the blocks above,
+         // up to the last one sure to go through the base rules (none between them left badlands: still badlands).
+         return """
+                 int ruleBad = 1;
+                 {
+                     int columnFlags = special[t] >> 1;
+                     int fastY = minY + ly;
+                     if (sf60_fast(columnFlags & 1, fastY, stone, below[i])) {
+                         %s
+                         out[i] = (short)(sv >= 0 ? sv : fastY <= 0 ? %d : -1);
+                         return;
+                     }
+                     if ((columnFlags & 2) != 0 && sf60_fast(0, fastY, stone, below[i])) {
+                         int bx = minX + t / 16;
+                         int bz = minZ + t % 16;
+                         int asked = 0;
+                         for (int j = ly + 1; j < height; j++) {
+                             int aboveJ = above[j * 256 + t];
+                             if (aboveJ == 0) continue;
+                             int belowJ = below[j * 256 + t];
+                             if (sf60_fast(1, minY + j, aboveJ, belowJ)) continue;
+                             asked = 1;
+                             if (!sf60_bad(bm_biome(grid, g, zoomSeed, bx, minY + j, bz))) {
+                                 ruleBad = 0;
+                                 break;
+                             }
+                             if (!sf60_fast(0, minY + j, aboveJ, belowJ)) break;
+                         }
+                         if (!asked) ruleBad = sf60_bad(bm_biome(grid, g, zoomSeed, bx, fastY, bz));
+                     }
+                 }
+            """.replaceFirst("%s", java.util.regex.Matcher.quoteReplacement(svEval)).replaceFirst("%d", Integer.toString(deepslate));
+      }
+
       if (this.strata14) {
          int bedrockY = this.strata23 ? this.context.getMinGenY() + 5 : -59;
          return """
@@ -304,7 +420,7 @@ public final class SurfaceCodegen {
    public static String loopSource(String inputHelpers, String surfaceDepthCode, String ruleCode, String root, int wayBelowMinY, int erodedBadlands,
          int frozenOcean, int deepFrozenOcean, String firstFlags, int defaultBlockCode) {
       String depthCode = surfaceDepthCode.replace("(nd + ", "(ind + ").replace(", np + ", ", inp + ");
-      String loopFastFlags = firstFlags == null ? "" : """
+      String loopFastFlags = firstFlags == null ? "" : firstFlags.equals(FLAGS_60) ? LOOP_FLAGS_60 : """
                          if (!firstStoneSet) {
                              firstStoneSet = 1;
                              int fb = c.biome;
@@ -381,6 +497,8 @@ public final class SurfaceCodegen {
              int j2 = (-2147483647 - 1);
              int k2 = 2147483647;
              int firstStoneSet = 0;
+             int columnBad = 0;
+             int ruleBad = -1;
              for (int i3 = top; i3 >= minY; i3--) {
                  int k = i3 >= minY && i3 < minY + height ? kind[i3 - minY] : 0;
                  if (k == 0) {
@@ -625,13 +743,14 @@ public final class SurfaceCodegen {
          int frozenOcean, int deepFrozenOcean, String firstFlags, int defaultBlockCode, int skipDefaultCode, String earlyStrataFastPath) {
       String depthCode = surfaceDepthCode.replace("(nd + ", "(ind + ").replace(", np + ", ", inp + ");
       // FastStrataSequenceRule's flags (special's bits 2 and 4) from the biome at the column's first stone, top down.
-      String firstSingle = firstFlags == null ? "" : """
+      boolean flags60 = FLAGS_60.equals(firstFlags);
+      String firstSingle = firstFlags == null ? "" : flags60 ? FLAGS_60 : """
              if (firstStone != (-2147483647 - 1)) {
                  int fb = bm_biome(grid, g, zoomSeed, x, firstStone, z);
                  special[t] |= FLAGS;
              }
          """.replace("FLAGS", firstFlags);
-      String firstWarp = firstFlags == null ? "" : """
+      String firstWarp = firstFlags == null ? "" : flags60 ? FLAGS_60 : """
                  int firstStone = (-2147483647 - 1);
                  for (int y = min(top, minY + height - 1); y >= minY; y--) {
                      if ((kinds[(y - minY) * 256 + t] & 3) == 2) {
@@ -755,7 +874,7 @@ public final class SurfaceCodegen {
              }
              c.minSurface = (int)(short)(minBase[t] & 65535) + c.depth - 8;
              c.colFlags = ((unsigned int)minBase[t]) >> 16;
-             c.fastFlags = special[t] >> 1;
+             c.fastFlags = WGA_FAST_FLAGS;
              c.strataDepth = strataDepth + t * strataMax;
              c.strataState = strataState + t * strataMax;
              c.strataCount = strataCount[t];
@@ -807,6 +926,7 @@ public final class SurfaceCodegen {
          """)
          .replace("WGA_FIRST_SINGLE", firstSingle)
          .replace("WGA_FIRST_WARP", firstWarp)
+         .replace("WGA_FAST_FLAGS", flags60 && earlyStrataFastPath != null ? "ruleBad" : "special[t] >> 1")
          .replace("WGA_EARLY_FAST", earlyStrataFastPath == null ? "" : earlyStrataFastPath.replace("WGA_DEFAULT_CODE", Integer.toString(defaultBlockCode)));
    }
 
@@ -963,7 +1083,13 @@ public final class SurfaceCodegen {
             String strata = strataSource == null ? "-1" : this.rule(strataSource) + "(c)";
             int deepslate = this.state(net.minecraft.world.level.block.Blocks.DEEPSLATE.defaultBlockState());
             int bedrockY = this.strata23 ? this.context.getMinGenY() + 5 : -59;
-            body = this.strata14 ? line("if ((c.fastFlags & 1) == 0) {")
+            body = this.strata60 ? line("if (sf60_fast(c.fastFlags & 1, c.y, c.stoneAbove, c.stoneBelow)) {")
+               + line("    int v = %s;", strata)
+               + line("    return v >= 0 ? v : c.y <= 0 ? %d : -1;", deepslate)
+               + line("}")
+               + line("{ int v = %s(c); if (v >= 0) return v; }", this.rule(field(node, "base")))
+               + line("return %s;", strata)
+               : this.strata14 ? line("if ((c.fastFlags & 1) == 0) {")
                + line("    if (c.y <= 0 && c.y > %d && c.stoneAbove > 10 && (c.stoneBelow <= 0 || c.stoneBelow > 4)) {", bedrockY)
                + line("        int v = %s;", strata)
                + line("        return v >= 0 ? v : %d;", deepslate)

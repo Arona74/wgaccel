@@ -24,8 +24,17 @@ public final class ErosionKernels {
     */
    public static final float[] SIN = sinTable();
    public static final float RAD_TO_INDEX = 4096 / 6.2831855f;
+   /**
+    * FreeTerraForged 1.0.0060's table of its cell points' weight, (float)Math.exp(-x * 2) - 0.01111f over x = 0..2.25 (Erosion's
+    * EXP_WEIGHT_LUT, its own Java), read with a linear interpolation in place of the exp; compared with FreeTerraForged's
+    * own before use, as {@link #SIN}.
+    */
+   public static final float[] EXP_WEIGHT = expTable();
+   public static final float EXP_SCALE = 4096 / 2.25f;
+   /** 1.0.0060: cell points this far or farther (squared) are skipped (2.25 before). */
+   public static final float EXP_MAX_SQR_DIST = 2.24995f;
 
-   public static final String SOURCE = NoiseKernels.NOISE_UTIL + NoiseKernels.JAVA_MATH + sinSource() + """
+   public static final String SOURCE = NoiseKernels.NOISE_UTIL + NoiseKernels.JAVA_MATH + sinSource() + expSource() + """
       #define TAU 6.2831855f
       __device__ __forceinline__ float ero_modify(const float* P, float height, float em, float edge, float river) {
           float strengthModifier = 1.0f;
@@ -199,6 +208,55 @@ public final class ErosionKernels {
           result[1] = interpZ / magnitude;
           result[2] = sideDirX / (freq * TAU + 1.0E-5f);
           result[3] = sideDirZ / (freq * TAU + 1.0E-5f);
+      }
+      // FreeTerraForged 1.0.0060's samplePhacelleCached: the exp from its table, each cell point's offset summed first, the
+      // direction scaled once (its float operations in its order, so every bit is its own).
+      __device__ void ero_phacelle60(float px, float pz, float normDirX, float normDirZ, float freq, float offset, float normalization, int seed,
+                                     float* result) {
+          float freqTau = freq * TAU;
+          float invScale = freqTau / (freqTau + 1.0E-5f);
+          float offsetTau = offset * TAU;
+          float minMag = 1.0f - normalization;
+          float sideDirX = -normDirZ * freqTau;
+          float sideDirZ = normDirX * freqTau;
+          int pIntX = __double2int_rz(floor((double)px));
+          int pIntZ = __double2int_rz(floor((double)pz));
+          float pFracX = px - (float)pIntX;
+          float pFracZ = pz - (float)pIntZ;
+          float phaseDirX = 0.0f;
+          float phaseDirZ = 0.0f;
+          float weightSum = 0.0f;
+          for (int i = -1; i <= 2; i++) {
+              for (int j = -1; j <= 2; j++) {
+                  int cellX = pIntX + i;
+                  int cellZ = pIntZ + j;
+                  float offX = (float)i + ero_hash(cellX, cellZ, seed) * 0.5f;
+                  float offZ = (float)j + ero_hash(cellX, cellZ, ftf_add(seed, 1013)) * 0.5f;
+                  float vecX = pFracX - offX;
+                  float vecZ = pFracZ - offZ;
+                  float sqrDist = vecX * vecX + vecZ * vecZ;
+                  if (!(sqrDist < ERO_EXP_MAX)) continue;
+                  float at = sqrDist * ERO_EXP_SCALE;
+                  int entry = (int)at;
+                  float w0 = ERO_EXP[entry];
+                  float weight = w0 + (at - (float)entry) * (ERO_EXP[entry + 1] - w0);
+                  if (weight <= 0.0f) continue;
+                  weightSum += weight;
+                  float waveInput = vecX * sideDirX + vecZ * sideDirZ + offsetTau;
+                  phaseDirX += ero_sin(waveInput + 1.5708f) * weight;
+                  phaseDirZ += ero_sin(waveInput) * weight;
+              }
+          }
+          float invWeight = 1.0f / java_maxf(weightSum, 1.0E-5f);
+          float interpX = phaseDirX * invWeight;
+          float interpZ = phaseDirZ * invWeight;
+          float magnitude = (float)sqrt((double)(interpX * interpX + interpZ * interpZ));
+          if (magnitude < minMag) magnitude = minMag;
+          float invMag = 1.0f / magnitude;
+          result[0] = interpX * invMag;
+          result[1] = interpZ * invMag;
+          result[2] = -normDirZ * invScale;
+          result[3] = normDirX * invScale;
       }
       // The per-cell step: reads the state after the cliff relaxation (cellHeight, heightErosion, sediment) and writes
       // the result to the out arrays; an unsure cell gets its state unchanged there and unsure = 1.
@@ -432,13 +490,14 @@ public final class ErosionKernels {
                           float gullyLen = (float)sqrt((double)(gullySlopeX * gullySlopeX + gullySlopeZ * gullySlopeZ));
                           float normGullyX = gullyLen > 1.0E-10f ? gullySlopeX / gullyLen : 0.0f;
                           float normGullyZ = gullyLen > 1.0E-10f ? gullySlopeZ / gullyLen : 0.0f;
-                          ero_phacelle(worldX * freq, worldZ * freq, normGullyX, normGullyZ, P[7], P[8], P[9], ftf_add(seed, octave), out, u, tableTrig);
+                          if (tableTrig == 2) ero_phacelle60(worldX * freq, worldZ * freq, normGullyX, normGullyZ, P[7], P[8], P[9], ftf_add(seed, octave), out);
+                          else ero_phacelle(worldX * freq, worldZ * freq, normGullyX, normGullyZ, P[7], P[8], P[9], ftf_add(seed, octave), out, u, tableTrig);
                           float phacelleX = out[0];
                           float phacelleY = out[1];
                           float phacelleZ = out[2];
                           float phacelleW = out[3];
                           float sloping = fabsf(phacelleY);
-                          float gradient = currentStrength * TAU * P[7] * freq;
+                          float gradient = tableTrig == 2 ? currentStrength * (P[7] * TAU) * freq : currentStrength * TAU * P[7] * freq;
                           float gullySign = java_signum(phacelleY);
                           gullySlopeX += gullySign * phacelleZ * gradient * P[3];
                           gullySlopeZ += gullySign * phacelleW * gradient * P[3];
@@ -448,7 +507,12 @@ public final class ErosionKernels {
                           fadeTarget = fadedGullyVal;
                           float roundingOctave = ftf_lerp(P[10], P[11], ftf_clamp(phacelleX + 0.5f, 0.0f, 1.0f)) * roundingMult;
                           float newMask = ero_ease_out(ero_smooth_start(sloping * P[12], roundingOctave * P[12]));
-                          combiMask = ero_pow_inv(combiMask, P[4], u) * newMask;
+                          if (tableTrig == 2 && P[4] == 3.0f) {
+                              float invCombi = 1.0f - ftf_clamp(combiMask, 0.0f, 1.0f);
+                              combiMask = (1.0f - invCombi * invCombi * invCombi) * newMask;
+                          } else {
+                              combiMask = ero_pow_inv(combiMask, P[4], u) * newMask;
+                          }
                           ridgeMapFadeTarget = ftf_lerp(ridgeMapFadeTarget, phacelleX, ridgeMapCombiMask);
                           ridgeMapCombiMask = java_minf(0.98f, ridgeMapCombiMask * ero_ease_out(sloping * P[14]));
                           currentStrength *= P[6];
@@ -716,6 +780,27 @@ public final class ErosionKernels {
          .append("    return ERO_SIN[i & 4095];\n}\n").toString();
    }
 
+   private static float[] expTable() {
+      float[] table = new float[4097];
+      for (int i = 0; i <= 4096; i++) {
+         double x = i * (double)2.25f / 4096;
+         table[i] = (float)Math.exp(-x * 2.0) - 0.01111f;
+      }
+
+      return table;
+   }
+
+   /** {@link #EXP_WEIGHT} as a device array, with its scale and the distance it ends at. */
+   private static String expSource() {
+      StringBuilder out = new StringBuilder("#define ERO_EXP_SCALE ").append(Float.toHexString(EXP_SCALE)).append("f\n#define ERO_EXP_MAX ")
+         .append(Float.toHexString(EXP_MAX_SQR_DIST)).append("f\n__device__ const float ERO_EXP[4097] = {");
+      for (int i = 0; i < EXP_WEIGHT.length; i++) {
+         out.append(i == 0 ? "" : ",").append(i % 8 == 0 ? "\n" : "").append(Float.toHexString(EXP_WEIGHT[i])).append('f');
+      }
+
+      return out.append("};\n").toString();
+   }
+
    /**
     * S6: the 21 Oct filter's passes over one tile whose inputs are in the buffers: the envelope (window max, radius 3)
     * into relaxA, the minmod slopes, the gate (slope length, window min then box blur, radius 2) into zone, the per-cell
@@ -728,11 +813,18 @@ public final class ErosionKernels {
    /**
     * The 21 Oct filter's constants that FreeTerraForged 1.0.0013 (deleteTiles) changed, and its trig: the slope gate's
     * start and full slope (the range as the filter makes it, Math.max(1e-5f, full - start)), the depth cap per slope,
-    * the envelope margin, and NoiseUtil's table sin / cos instead of Math's.
+    * the envelope margin, and NoiseUtil's table sin / cos instead of Math's. tableExp: 1.0.0060's per-cell step (the exp
+    * from a table, {@link #EXP_WEIGHT}, and its other float shortcuts: a few cells' last bits change).
     */
-   public record Variant(float slopeStart, float slopeFull, float depthPerSlope, float margin, boolean tableTrig) {
-      public static final Variant OCT_21 = new Variant(0.15f, 0.6f, 0.5f, 0.5f, false);
-      public static final Variant FTF_1_0_0013 = new Variant(0.05f, 0.15f, 0.08f, 1.5f, true);
+   public record Variant(float slopeStart, float slopeFull, float depthPerSlope, float margin, boolean tableTrig, boolean tableExp) {
+      public static final Variant OCT_21 = new Variant(0.15f, 0.6f, 0.5f, 0.5f, false, false);
+      public static final Variant FTF_1_0_0013 = new Variant(0.05f, 0.15f, 0.08f, 1.5f, true, false);
+      public static final Variant FTF_1_0_0060 = new Variant(0.05f, 0.15f, 0.08f, 1.5f, true, true);
+
+      /** The kernels' tableTrig argument: 0 Math's sin / cos, 1 the table's, 2 1.0.0060's step. */
+      public int trig() {
+         return this.tableExp ? 2 : this.tableTrig ? 1 : 0;
+      }
 
       public float range() {
          return Math.max(1.0E-5f, this.slopeFull - this.slopeStart);
@@ -754,7 +846,7 @@ public final class ErosionKernels {
       gpu.run("ev2BlurCols", grid, 1, n, 2, d.tmp, d.zone);
       gpu.run("ev2Main", grid, 1, n, seed, octaves, blockX, blockZ, d.params, d.height, d.relaxA, d.slopeX, d.slopeZ, d.zone, d.mask, d.modifier, d.edge,
          d.river, d.heightErosion, d.sediment, d.outHeight, d.outHeightErosion, d.outSediment, d.unsure, v.slopeStart(), v.range(), v.depthPerSlope(),
-         v.margin(), v.tableTrig() ? 1 : 0);
+         v.margin(), v.trig());
       gpu.run("eroFinish", grid, 1, count, d.params, d.height, d.unsure, d.outHeight, d.outHeightErosion);
       return d.relaxA;
    }
