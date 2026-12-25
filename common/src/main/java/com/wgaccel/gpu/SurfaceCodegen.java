@@ -178,7 +178,7 @@ public final class SurfaceCodegen {
                  }
                  // SurfaceGpu.putQuarts' summary after the quarts: the highest quart outside badlands and the highest inside, over
                  // the four quart columns this column takes its biomes from.
-                 const int* tops60 = grid + g[3] * g[4] * g[5] + (((x - 2) >> 2) - g[0]) * g[5] + ((z - 2) >> 2) - g[2];
+                 const int* tops60 = grid + g[3] * g[4] * g[5] + STEEP_INTS + (((x - 2) >> 2) - g[0]) * g[5] + ((z - 2) >> 2) - g[2];
                  int topOther = max(max(tops60[0], tops60[1]), max(tops60[g[5]], tops60[g[5] + 1]));
                  tops60 += g[3] * g[5];
                  int topBad = max(max(tops60[0], tops60[1]), max(tops60[g[5]], tops60[g[5] + 1]));
@@ -204,7 +204,7 @@ public final class SurfaceCodegen {
                      }
                  }
              }
-      """;
+      """.replace("STEEP_INTS", Integer.toString(SurfaceGpu.STEEP_INTS));
 
    /** The same, block after block, in the check's own walk ({@link #loopSource}): c.fastFlags as the rule tree wants it. */
    private static final String LOOP_FLAGS_60 = """
@@ -1442,7 +1442,8 @@ public final class SurfaceCodegen {
          }
          case "SurfaceRules$NotConditionSource" -> line("return !%s(c);", this.condition(field(node, "target")));
          case "SurfaceRules$Hole" -> line("return c.depth <= 0;");
-         case "SurfaceRules$Steep" -> line("return c.steep != 0;");
+         // ChunkBoundarySafeSteepCondition: FreeTerraForged 1.0.0061's own (ftf/FtfSteep).
+         case "SurfaceRules$Steep", "ChunkBoundarySafeSteepCondition" -> line("return c.steep != 0;");
          case "SurfaceRules$Temperature" -> line("return c.cold != 0;");
          case "SurfaceRules$AbovePreliminarySurface" -> line("return c.y >= c.minSurface;");
          // The Still Life FTF bridge's surface_layer (its cave floor guard): in the solid run that reaches the column's

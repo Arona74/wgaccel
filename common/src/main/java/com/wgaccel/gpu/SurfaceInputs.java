@@ -78,11 +78,32 @@ public final class SurfaceInputs {
     * No Man's Land's SteepMaterialConditionMixin gives the same as Worldgen Patches (vanilla's or its own either way).
     */
    public static String steep(String source) {
+      if (com.wgaccel.ftf.FtfVersion.STEEP_BORDERS) {
+         // Worked out on the CPU, a bit per column in the 8 ints after the quarts (SurfaceGpu.steepBits).
+         return source.replace("abs(hs - hn) >= 4", "((grid[g[3] * g[4] * g[5] + ((lx * 16 + lz) >> 5)] >> (lz + (lx & 1) * 16)) & 1) != 0")
+            .replace("abs(hw - he) >= 4", "false");
+      }
+
       if (eitherWay()) {
          return source;
       }
 
       return source.replace("abs(hs - hn) >= 4", "hs >= hn + 4").replace("abs(hw - he) >= 4", "hw >= he + 4");
+   }
+
+   /** The same test on the CPU for all 256 columns (t = lx * 16 + lz), a bit each. */
+   static void steepBits(int[] heights, int[] bits) {
+      java.util.Arrays.fill(bits, 0, 8, 0);
+      boolean either = eitherWay();
+      for (int t = 0; t < 256; t++) {
+         int lx = t >> 4;
+         int lz = t & 15;
+         int southMinusNorth = heights[lx * 16 + Math.min(lz + 1, 15)] - heights[lx * 16 + Math.max(lz - 1, 0)];
+         int westMinusEast = heights[Math.max(lx - 1, 0) * 16 + lz] - heights[Math.min(lx + 1, 15) * 16 + lz];
+         if ((either ? Math.abs(southMinusNorth) : southMinusNorth) >= 4 || (either ? Math.abs(westMinusEast) : westMinusEast) >= 4) {
+            bits[t >> 5] |= 1 << (t & 31);
+         }
+      }
    }
 
    private static boolean eitherWay() {

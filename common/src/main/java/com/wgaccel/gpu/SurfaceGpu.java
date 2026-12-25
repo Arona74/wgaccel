@@ -42,6 +42,9 @@ public final class SurfaceGpu {
       /** The quart grid: origin and sizes, as the check kernels take it. */
       public final int[] grid = new int[6];
       public long zoomSeed;
+      /** {@link SurfaceGpu#steepBits} of the chunk; read with {@link #steepKnown} only (else vanilla's test of the heights). */
+      public final int[] steep = new int[STEEP_INTS];
+      public boolean steepKnown;
 
       /**
        * The heights as the kernels take them: the height plus raised << 16. The plain height where nothing is raised;
@@ -444,19 +447,40 @@ public final class SurfaceGpu {
       }
    }
 
+   /** The steep columns' bits after the quarts ({@link com.wgaccel.ftf.FtfVersion#STEEP_BORDERS}), 0 without them. */
+   public static final int STEEP_INTS = com.wgaccel.ftf.FtfVersion.STEEP_BORDERS ? 8 : 0;
+
+   /**
+    * The steep surface condition per column (t = lx * 16 + lz) of a real chunk, a bit each, where the kernels read them:
+    * FreeTerraForged's own in its worlds, else the game's.
+    */
+   public static void steepBits(net.minecraft.world.level.chunk.ChunkAccess chunk, net.minecraft.world.level.levelgen.RandomState random, int[] heights, int[] bits) {
+      if (!com.wgaccel.ftf.FtfSteep.fill(chunk, random, heights, bits)) {
+         SurfaceInputs.steepBits(heights, bits);
+      }
+   }
+
    /** The ints {@link #putQuarts} writes for a chunk. */
    private int quartInts(Job job) {
-      return job.quartCount + (this.badlands == null ? 0 : 2 * job.grid[3] * job.grid[5]);
+      return job.quartCount + STEEP_INTS + (this.badlands == null ? 0 : 2 * job.grid[3] * job.grid[5]);
    }
 
    /**
-    * A chunk's quart biomes for the kernels, and after them (FreeTerraForged 1.0.0060's badlands rule only) per quart
+    * A chunk's quart biomes for the kernels, then its steep columns' bits ({@link #STEEP_INTS}), and after them (FreeTerraForged 1.0.0060's badlands rule only) per quart
     * column the highest quart outside badlands, then the highest inside (-1: none): SurfaceCodegen's FLAGS_60 reads them
     * instead of walking down every column.
     */
    private void putQuarts(Job job, long host) {
       IntBuffer ints = MemoryUtil.memIntBuffer(host, Math.max(1, this.quartInts(job)));
       ints.put(0, job.quarts, 0, job.quartCount);
+      if (STEEP_INTS > 0) {
+         if (!job.steepKnown) {
+            SurfaceInputs.steepBits(job.heights, job.steep);
+         }
+
+         ints.put(job.quartCount, job.steep, 0, STEEP_INTS);
+      }
+
       if (this.badlands == null) {
          return;
       }
@@ -475,8 +499,8 @@ public final class SurfaceGpu {
             }
          }
 
-         ints.put(job.quartCount + q, other);
-         ints.put(job.quartCount + columns + q, bad);
+         ints.put(job.quartCount + STEEP_INTS + q, other);
+         ints.put(job.quartCount + STEEP_INTS + columns + q, bad);
       }
    }
 

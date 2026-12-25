@@ -169,7 +169,7 @@ public final class SurfaceTap {
       tap.grid[3] = 6;
       tap.grid[4] = sy;
       tap.grid[5] = 6;
-      tap.quarts = new int[6 * 6 * sy];
+      tap.quarts = new int[6 * 6 * sy + com.wgaccel.gpu.SurfaceGpu.STEEP_INTS];
       for (int qx = 0; qx < 6; qx++) {
          for (int qz = 0; qz < 6; qz++) {
             for (int qy = 0; qy < sy; qy++) {
@@ -227,6 +227,12 @@ public final class SurfaceTap {
             for (int lz = 0; lz < 16; lz++) {
                current.tap.heights[lx * 16 + lz] = current.chunk.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG, lx, lz);
             }
+         }
+
+         if (com.wgaccel.gpu.SurfaceGpu.STEEP_INTS > 0) {
+            int[] steep = new int[com.wgaccel.gpu.SurfaceGpu.STEEP_INTS];
+            com.wgaccel.gpu.SurfaceGpu.steepBits(current.chunk, (net.minecraft.world.level.levelgen.RandomState)field(context, "randomState"), current.tap.heights, steep);
+            System.arraycopy(steep, 0, current.tap.quarts, current.tap.quarts.length - steep.length, steep.length);
          }
 
          current.bedrockY = codegen.minGenY() + 5;

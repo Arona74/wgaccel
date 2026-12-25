@@ -138,7 +138,9 @@ public final class SurfaceAhead {
    /** At the overworld's load. */
    public static synchronized void start() {
       stop();
-      enabled = Config.GPU_SURFACE_AHEAD.get() && Config.GPU_SURFACE.get() == Config.GpuFilterMode.ON && !com.wgaccel.gpu.OpenCl.intel();
+      enabled = Config.GPU_SURFACE_AHEAD.get() && Config.GPU_SURFACE.get() == Config.GpuFilterMode.ON && !com.wgaccel.gpu.OpenCl.intel()
+         // FreeTerraForged 1.0.0061 carves calderas between the fill and the surface: not in a surface made right after the fill.
+         && !com.wgaccel.ftf.FtfVersion.STEEP_BORDERS;
       if (enabled && THREADS_RUNNING.isEmpty()) {
          for (int i = 0; i < THREADS; i++) {
             Thread thread = new Thread(SurfaceAhead::run, "WGA GPU surface ahead " + i);

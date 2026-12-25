@@ -931,6 +931,11 @@ public final class GpuSurface {
          maxTop = Math.max(maxTop, height + 1);
       }
 
+      if (SurfaceGpu.STEEP_INTS > 0) {
+         SurfaceGpu.steepBits(chunk, p.random, job.heights, job.steep);
+         job.steepKnown = true;
+      }
+
       if (noiseBiomeSource == null) {
          Field source = Names.declaredField(BiomeManager.class, "noiseBiomeSource");
          source.setAccessible(true);
@@ -984,7 +989,7 @@ public final class GpuSurface {
       }
       BlockState air = Blocks.AIR.defaultBlockState();
       SurfaceAhead.Codes codes = SurfaceAhead.takeCodes(chunk);
-      if (!check && codes != null && Config.GPU_SURFACE_KINDS_FROM_CODES.get()) {
+      if (!check && codes != null && Config.GPU_SURFACE_KINDS_FROM_CODES.get() && !com.wgaccel.ftf.FtfVersion.STEEP_BORDERS) {
          SurfaceAhead.kinds(codes, kinds, defaultBlock, minY, height);
       } else {
          for (int y0 = minY; y0 < minY + height; y0 = (y0 & ~15) + 16) {
@@ -1062,6 +1067,11 @@ public final class GpuSurface {
             }
 
             onlyWater &= water;
+            // From FreeTerraForged 1.0.0061 the same step carves volcano calderas: any chunk with their lava or rock where
+            // the codes hold something else.
+            for (int i = first; i < 256 * height && !onlyWater && com.wgaccel.ftf.FtfVersion.STEEP_BORDERS; i++) {
+               onlyWater = fromCodes[i] != kinds[i] && (kinds[i] == 3 && !before[i].is(Blocks.ICE) || before[i] != null && before[i].is(Blocks.LAVA));
+            }
 
             if (onlyWater) {
                CODES_WATER.increment();

@@ -57,6 +57,12 @@ public final class FtfVersion {
     */
    public static final boolean OWN_LOOPS = atLeast("1.0.0060");
 
+   /**
+    * FreeTerraForged 1.0.0061 and later: its worlds' steep surface condition looks past the chunk's border ({@link FtfSteep}),
+    * and volcano calderas are carved at the start of the surface step (VolcanoCalderaBuilder), after the noise fill's codes.
+    */
+   public static final boolean STEEP_BORDERS = atLeast("1.0.0061");
+
    private FtfVersion() {
    }
 
