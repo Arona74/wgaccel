@@ -444,6 +444,42 @@ public final class SurfaceGpu {
       }
    }
 
+   /** The ints {@link #putQuarts} writes for a chunk. */
+   private int quartInts(Job job) {
+      return job.quartCount + (this.badlands == null ? 0 : 2 * job.grid[3] * job.grid[5]);
+   }
+
+   /**
+    * A chunk's quart biomes for the kernels, and after them (FreeTerraForged 1.0.0060's badlands rule only) per quart
+    * column the highest quart outside badlands, then the highest inside (-1: none): SurfaceCodegen's FLAGS_60 reads them
+    * instead of walking down every column.
+    */
+   private void putQuarts(Job job, long host) {
+      IntBuffer ints = MemoryUtil.memIntBuffer(host, Math.max(1, this.quartInts(job)));
+      ints.put(0, job.quarts, 0, job.quartCount);
+      if (this.badlands == null) {
+         return;
+      }
+
+      int sy = job.grid[4];
+      int columns = job.grid[3] * job.grid[5];
+      for (int q = 0; q < columns; q++) {
+         int other = -1;
+         int bad = -1;
+         for (int y = sy - 1; y >= 0 && (other < 0 || bad < 0); y--) {
+            int id = job.quarts[q * sy + y];
+            if (id >= 0 && id < this.badlands.length && this.badlands[id]) {
+               bad = Math.max(bad, y);
+            } else {
+               other = Math.max(other, y);
+            }
+         }
+
+         ints.put(job.quartCount + q, other);
+         ints.put(job.quartCount + columns + q, bad);
+      }
+   }
+
    /**
     * G6b: several chunks' surfaces in one launch per kernel on this thread's batch lane, waited for. Per chunk as
     * {@link #run}: its blocks into its out array and whether it may be used (false: a column needs the CPU).
@@ -459,7 +495,7 @@ public final class SurfaceGpu {
       int maxQuarts = 1;
       for (Job job : jobs) {
          maxHeight = Math.max(maxHeight, job.height);
-         maxQuarts = Math.max(maxQuarts, job.quartCount);
+         maxQuarts = Math.max(maxQuarts, this.quartInts(job));
       }
 
       long entered = System.nanoTime();
@@ -484,7 +520,7 @@ public final class SurfaceGpu {
          IntBuffer ints = MemoryUtil.memIntBuffer(lane.inSlabHost + offInts + 4L * (3 * 256 + 6) * c, 3 * 256 + 6);
          ints.put(0, job.tops).put(512, job.minBase).put(768, job.grid);
          job.putHeights(ints, 256);
-         MemoryUtil.memIntBuffer(lane.inSlabHost + offQuarts + 4L * quartsStride * c, Math.max(1, job.quartCount)).put(0, job.quarts, 0, job.quartCount);
+         this.putQuarts(job, lane.inSlabHost + offQuarts + 4L * quartsStride * c);
          long intsAt = lane.inSlabDevice + offInts + 4L * (3 * 256 + 6) * c;
          int base = PARAMS * c;
          params.put(base, job.minX);
@@ -683,9 +719,14 @@ public final class SurfaceGpu {
    }
 
    /** Compiles both programs into the context (made current on this thread) and uploads the constant arrays. */
+   /** By biome id, whether it is in badlands (null: no kernel asks). */
+   private final boolean[] badlands;
+
    public SurfaceGpu(long context, String strataSource, int strataMax, String productionSource, double[] ruleNoise, int[] rulePermutations,
-         double[] inputNoise, int[] inputPermutations, double[] simplexNoise, int[] simplexPermutations, float[] temperature, int[] modifier) {
+         double[] inputNoise, int[] inputPermutations, double[] simplexNoise, int[] simplexPermutations, float[] temperature, int[] modifier,
+         boolean[] badlands) {
       this.context = context;
+      this.badlands = badlands;
       this.strataMax = Math.max(1, strataMax);
       GpuSelfTest.check(cuCtxSetCurrent(context), "cuCtxSetCurrent");
       this.strataModule = Gpu.loadModule(strataBatchSource(strataSource), "surface_strata.cu");
@@ -722,15 +763,15 @@ public final class SurfaceGpu {
       Lane lane = this.lanes.get();
       GpuSelfTest.check(cuCtxSetCurrent(this.context), "cuCtxSetCurrent");
       int n = 256 * job.height;
-      lane.ensure(job.height, job.quartCount);
+      lane.ensure(job.height, this.quartInts(job));
       MemoryUtil.memByteBuffer(lane.kindsHost, n).put(0, job.kinds, 0, n);
       IntBuffer ints = MemoryUtil.memIntBuffer(lane.intsHost, 3 * 256 + 6);
       ints.put(0, job.tops).put(512, job.minBase).put(768, job.grid);
       job.putHeights(ints, 256);
-      MemoryUtil.memIntBuffer(lane.quartsHost, Math.max(1, job.quartCount)).put(0, job.quarts, 0, job.quartCount);
+      this.putQuarts(job, lane.quartsHost);
       GpuSelfTest.check(ncuMemcpyHtoDAsync(lane.kindsDevice, lane.kindsHost, n, lane.stream), "copy in");
       GpuSelfTest.check(ncuMemcpyHtoDAsync(lane.intsDevice, lane.intsHost, 4L * (3 * 256 + 6), lane.stream), "copy in");
-      GpuSelfTest.check(ncuMemcpyHtoDAsync(lane.quartsDevice, lane.quartsHost, 4L * Math.max(1, job.quartCount), lane.stream), "copy in");
+      GpuSelfTest.check(ncuMemcpyHtoDAsync(lane.quartsDevice, lane.quartsHost, 4L * Math.max(1, this.quartInts(job)), lane.stream), "copy in");
       long tops = lane.intsDevice;
       long heights = lane.intsDevice + 4L * 256;
       long minBase = lane.intsDevice + 4L * 512;

@@ -63,6 +63,7 @@ public final class SurfaceCodegen {
     * the column's first solid block) and by the rule (the biome at the last block above that went through the base rules).
     */
    private final boolean strata60 = ftfAtLeast("1.0.0060");
+   private boolean[] badlands60;
    /** The prepass's flags of the column's first stone's biome (2 badlands, 4 desert): its expression of fb, or none. */
    private String firstFlags = null;
    /** Early surfaceBlocks fast-path when root is FastStrataSequenceRule$Source (runs before steep/slope/biome lookup). */
@@ -111,6 +112,11 @@ public final class SurfaceCodegen {
       return y <= 0 ? y > bedrockY && above > (bad ? 20 : 10) : !bad && y > 8 && above > 20;
    }
 
+   /** By biome id, whether it is in badlands, for {@link #strata60}'s kernels (null: this tree does not ask for it). */
+   public boolean[] badlands60() {
+      return this.badlands60;
+   }
+
    public int minGenY() {
       return this.context.getMinGenY();
    }
@@ -144,6 +150,14 @@ public final class SurfaceCodegen {
          if (this.strata60) {
             this.code.append(strata60Helpers(this.maskTable(badlands), words, this.context.getMinGenY() + 5));
             this.firstFlags = FLAGS_60;
+            this.badlands60 = new boolean[words * 32];
+            for (Object key : badlands) {
+               @SuppressWarnings("unchecked")
+               Biome biome = Mc.value(this.biomes, (ResourceKey<Biome>)key);
+               if (biome != null) {
+                  this.badlands60[this.biomes.getId(biome)] = true;
+               }
+            }
          }
       }
 
@@ -152,7 +166,7 @@ public final class SurfaceCodegen {
       return this.root;
    }
 
-   /** {@link #strata60}'s column flags: 2 the first solid block is in badlands, 4 and a stone below it is not (the rule's own answer then changes down the column). */
+   /** {@link #strata60}'s column flags: 2 the first solid block is in badlands, 4 and a stone below it is not (the rule's own answer then changes down the column), its first one's y - minY from bit 3 on. */
    private static final String FLAGS_60 = """
              {
                  int solidY = (-2147483647 - 1);
@@ -162,13 +176,31 @@ public final class SurfaceCodegen {
                          break;
                      }
                  }
-                 if (solidY != (-2147483647 - 1) && sf60_bad(bm_biome(grid, g, zoomSeed, x, solidY, z))) {
+                 // SurfaceGpu.putQuarts' summary after the quarts: the highest quart outside badlands and the highest inside, over
+                 // the four quart columns this column takes its biomes from.
+                 const int* tops60 = grid + g[3] * g[4] * g[5] + (((x - 2) >> 2) - g[0]) * g[5] + ((z - 2) >> 2) - g[2];
+                 int topOther = max(max(tops60[0], tops60[1]), max(tops60[g[5]], tops60[g[5] + 1]));
+                 tops60 += g[3] * g[5];
+                 int topBad = max(max(tops60[0], tops60[1]), max(tops60[g[5]], tops60[g[5] + 1]));
+                 if (solidY != (-2147483647 - 1) && topBad >= 0
+                         && (min(max(((solidY - 2) >> 2) - g[1], 0), g[4] - 1) > topOther || sf60_bad(bm_biome(grid, g, zoomSeed, x, solidY, z)))) {
                      special[t] |= 2;
-                     for (int y = solidY; y >= minY; y--) {
-                         if ((kinds[(y - minY) * 256 + t] & 3) == 2 && !sf60_bad(bm_biome(grid, g, zoomSeed, x, y, z))) {
-                             special[t] |= 4;
-                             break;
+                     // Quart layer by quart layer: a block's biome is one of the eight quarts around it, so between two layers
+                     // all in badlands there is nothing to ask (a biome per block made this kernel three times slower).
+                     int layer = min((solidY - 2) >> 2, g[1] + topOther);
+                     int upper = topOther < 0 ? 1 : sf60_layer(grid, g, x, layer + 1, z);
+                     for (int found = topOther < 0; !found && layer * 4 + 5 >= minY; layer--) {
+                         int lower = sf60_layer(grid, g, x, layer, z);
+                         if (!(upper & lower & 1)) {
+                             for (int y = min(layer * 4 + 5, solidY); y >= max(layer * 4 + 2, minY); y--) {
+                                 if ((kinds[(y - minY) * 256 + t] & 3) == 2 && ((upper & lower) == 2 || !sf60_bad(bm_biome(grid, g, zoomSeed, x, y, z)))) {
+                                     special[t] |= 4 | ((y - minY) << 3);
+                                     found = 1;
+                                     break;
+                                 }
+                             }
                          }
+                         upper = lower;
                      }
                  }
              }
@@ -201,6 +233,18 @@ public final class SurfaceCodegen {
       return """
          __device__ int sf60_bad(int biome) {
              return sf_in(biome, %s, %d) ? 1 : 0;
+         }
+         // The four quarts of a layer that a column's blocks can take their biome from: 1 all in badlands, 2 none, 0 some.
+         __device__ int sf60_layer(const int* grid, const int* g, int x, int quartY, int z) {
+             int qx = ((x - 2) >> 2) - g[0];
+             int qz = ((z - 2) >> 2) - g[2];
+             int qy = min(max(quartY - g[1], 0), g[4] - 1);
+             if (qx < 0 || qx + 1 >= g[3] || qz < 0 || qz + 1 >= g[5]) return 0;
+             const int* q = grid + (qx * g[5] + qz) * g[4] + qy;
+             int a = sf60_bad(q[0]);
+             if (sf60_bad(q[g[4]]) != a) return 0;
+             q += g[5] * g[4];
+             return sf60_bad(q[0]) != a || sf60_bad(q[g[4]]) != a ? 0 : a ? 1 : 2;
          }
          __device__ int sf60_fast(int bad, int y, int above, int below) {
              if (below > 0 && below <= 4) return 0;
@@ -250,17 +294,26 @@ public final class SurfaceCodegen {
                          out[i] = (short)(sv >= 0 ? sv : fastY <= 0 ? %d : -1);
                          return;
                      }
-                     if ((columnFlags & 2) != 0 && sf60_fast(0, fastY, stone, below[i])) {
+                     int firstOther = columnFlags >> 2;
+                     if ((columnFlags & 2) != 0 && ly <= firstOther && sf60_fast(0, fastY, stone, below[i])) {
                          int bx = minX + t / 16;
                          int bz = minZ + t % 16;
                          int asked = 0;
+                         int layer = 2147483647;
+                         int same = 0;
                          for (int j = ly + 1; j < height; j++) {
+                             if (j > firstOther && asked) break;
                              int aboveJ = above[j * 256 + t];
                              if (aboveJ == 0) continue;
                              int belowJ = below[j * 256 + t];
                              if (sf60_fast(1, minY + j, aboveJ, belowJ)) continue;
                              asked = 1;
-                             if (!sf60_bad(bm_biome(grid, g, zoomSeed, bx, minY + j, bz))) {
+                             int layerJ = (minY + j - 2) >> 2;
+                             if (layerJ != layer) {
+                                 layer = layerJ;
+                                 same = sf60_layer(grid, g, bx, layer, bz) & sf60_layer(grid, g, bx, layer + 1, bz);
+                             }
+                             if (j <= firstOther && same != 1 && (same == 2 || !sf60_bad(bm_biome(grid, g, zoomSeed, bx, minY + j, bz)))) {
                                  ruleBad = 0;
                                  break;
                              }

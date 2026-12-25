@@ -372,7 +372,7 @@ public final class GpuSurface {
          fluid[i] = state != null && !state.getFluidState().isEmpty();
       }
       SurfaceGpu gpu = new SurfaceGpu(GpuService.context(), strataSource, strataMax, source, codegen.noiseData(), codegen.permutations(), inputs.noiseData(),
-         inputs.permutations(), inputs.simplexData(), inputs.simplexPermutations(), inputs.temperature(), inputs.modifier());
+         inputs.permutations(), inputs.simplexData(), inputs.simplexPermutations(), inputs.temperature(), inputs.modifier(), codegen.badlands60());
       WorldgenAccelerator.LOG.info(String.format(Locale.ROOT, "WGA GPU surface: rule tree of %s, %d block states, strata %s, CUDA source %,d KB", codegen.kinds(),
          states, strata == null ? "none" : "up to " + strataMax + " layers" + strataSampled, source.length() / 1024));
       int batch = Config.GPU_SURFACE_BATCH_CHUNKS.get();
