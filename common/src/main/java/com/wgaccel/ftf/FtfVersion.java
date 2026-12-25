@@ -63,6 +63,13 @@ public final class FtfVersion {
     */
    public static final boolean STEEP_BORDERS = atLeast("1.0.0061");
 
+   /**
+    * FreeTerraForged 1.0.0062 and later: the surface goes through the game's loop again, each column's rows worked out by
+    * FreeTerraForged (mixin/ftf/FastSurfaceColumnMixin), so other mods' code in that loop runs again; and its strata rule's
+    * badlands flag, once set, stays for the rest of the column.
+    */
+   public static final boolean COLUMN_LOOP = atLeast("1.0.0062");
+
    private FtfVersion() {
    }
 

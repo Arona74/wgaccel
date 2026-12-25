@@ -63,6 +63,8 @@ public final class SurfaceCodegen {
     * the column's first solid block) and by the rule (the biome at the last block above that went through the base rules).
     */
    private final boolean strata60 = ftfAtLeast("1.0.0060");
+   /** 1.0.0062: the rule's own flag, once set, stays set down the column (it was the last asked block's). */
+   private static final boolean STRATA_62 = ftfAtLeast("1.0.0062");
    private boolean[] badlands60;
    /** The prepass's flags of the column's first stone's biome (2 badlands, 4 desert): its expression of fb, or none. */
    private String firstFlags = null;
@@ -166,6 +168,52 @@ public final class SurfaceCodegen {
       return this.root;
    }
 
+   private static final String RULE_FLAG_60 = """
+                     // Quart layer by quart layer: a block's biome is one of the eight quarts around it, so between two layers
+                     // all in badlands there is nothing to ask (a biome per block made this kernel three times slower).
+                     int layer = min((solidY - 2) >> 2, g[1] + topOther);
+                     int upper = topOther < 0 ? 1 : sf60_layer(grid, g, x, layer + 1, z);
+                     for (int found = topOther < 0; !found && layer * 4 + 5 >= minY; layer--) {
+                         int lower = sf60_layer(grid, g, x, layer, z);
+                         if (!(upper & lower & 1)) {
+                             for (int y = min(layer * 4 + 5, solidY); y >= max(layer * 4 + 2, minY); y--) {
+                                 if ((kinds[(y - minY) * 256 + t] & 3) == 2 && ((upper & lower) == 2 || !sf60_bad(bm_biome(grid, g, zoomSeed, x, y, z)))) {
+                                     special[t] |= 4 | ((y - minY) << 3);
+                                     found = 1;
+                                     break;
+                                 }
+                             }
+                         }
+                         upper = lower;
+                     }
+      """;
+   /** 1.0.0062: 4 the rule's flag starts unset in a column whose first solid block is in badlands, set below the y - minY from bit 3 on. */
+   private static final String RULE_FLAG_62 = """
+                     // The rule's flag starts from the first default stone's biome. In badlands (nearly always: the first solid
+                     // block itself): set for the whole column. Else until the first block asked (not short-cut) in badlands.
+                     int ruleY = solidY;
+                     while (ruleY >= minY && (kinds[(ruleY - minY) * 256 + t] & 3) != 2) ruleY--;
+                     if (ruleY >= minY && ruleY < solidY && !sf60_bad(bm_biome(grid, g, zoomSeed, x, ruleY, z))) {
+                         special[t] |= 4;
+                         int depth = 0;
+                         int bottom = 2147483647;
+                         for (int y = solidY; y >= minY; y--) {
+                             int k = kinds[(y - minY) * 256 + t] & 3;
+                             if (k == 0) depth = 0;
+                             if (k < 2) continue;
+                             if (bottom >= y) {
+                                 bottom = y;
+                                 while (bottom > minY && (kinds[(bottom - 1 - minY) * 256 + t] & 3) >= 2) bottom--;
+                             }
+                             depth++;
+                             if (k == 2 && !sf60_fast(0, y, depth, y - bottom + 1) && sf60_bad(bm_biome(grid, g, zoomSeed, x, y, z))) {
+                                 special[t] |= (y - minY) << 3;
+                                 break;
+                             }
+                         }
+                     }
+      """;
+
    /** {@link #strata60}'s column flags: 2 the first solid block is in badlands, 4 and a stone below it is not (the rule's own answer then changes down the column), its first one's y - minY from bit 3 on. */
    private static final String FLAGS_60 = """
              {
@@ -185,26 +233,10 @@ public final class SurfaceCodegen {
                  if (solidY != (-2147483647 - 1) && topBad >= 0
                          && (min(max(((solidY - 2) >> 2) - g[1], 0), g[4] - 1) > topOther || sf60_bad(bm_biome(grid, g, zoomSeed, x, solidY, z)))) {
                      special[t] |= 2;
-                     // Quart layer by quart layer: a block's biome is one of the eight quarts around it, so between two layers
-                     // all in badlands there is nothing to ask (a biome per block made this kernel three times slower).
-                     int layer = min((solidY - 2) >> 2, g[1] + topOther);
-                     int upper = topOther < 0 ? 1 : sf60_layer(grid, g, x, layer + 1, z);
-                     for (int found = topOther < 0; !found && layer * 4 + 5 >= minY; layer--) {
-                         int lower = sf60_layer(grid, g, x, layer, z);
-                         if (!(upper & lower & 1)) {
-                             for (int y = min(layer * 4 + 5, solidY); y >= max(layer * 4 + 2, minY); y--) {
-                                 if ((kinds[(y - minY) * 256 + t] & 3) == 2 && ((upper & lower) == 2 || !sf60_bad(bm_biome(grid, g, zoomSeed, x, y, z)))) {
-                                     special[t] |= 4 | ((y - minY) << 3);
-                                     found = 1;
-                                     break;
-                                 }
-                             }
-                         }
-                         upper = lower;
-                     }
+WGA_RULE_FLAG
                  }
              }
-      """.replace("STEEP_INTS", Integer.toString(SurfaceGpu.STEEP_INTS));
+      """.replace("STEEP_INTS", Integer.toString(SurfaceGpu.STEEP_INTS)).replace("WGA_RULE_FLAG\n", STRATA_62 ? RULE_FLAG_62 : RULE_FLAG_60);
 
    /** The same, block after block, in the check's own walk ({@link #loopSource}): c.fastFlags as the rule tree wants it. */
    private static final String LOOP_FLAGS_60 = """
@@ -224,9 +256,9 @@ public final class SurfaceCodegen {
                          } else {
                              if (ruleBad < 0) ruleBad = sf60_bad(c.biome);
                              c.fastFlags = ruleBad;
-                             if (!sf60_fast(ruleBad, i3, i2, k3)) ruleBad = sf60_bad(c.biome);
+                             if (!sf60_fast(ruleBad, i3, i2, k3)) ruleBad = WGA_KEEP sf60_bad(c.biome);
                          }
-      """;
+      """.replace("WGA_KEEP", STRATA_62 ? "ruleBad ||" : "");
 
    /** Whether a stone goes straight to the strata (deepslate at y 0 and below), in badlands or not; and the badlands test. */
    private static String strata60Helpers(String badlands, int words, int bedrockY) {
@@ -253,6 +285,37 @@ public final class SurfaceCodegen {
          }
          """.formatted(badlands, words, bedrockY);
    }
+
+   /** 1.0.0060 and 1.0.0061: the rule's own flag at a block, from the blocks above it. */
+   private static final String RULE_BAD_60 = """
+                     int firstOther = columnFlags >> 2;
+                     if ((columnFlags & 2) != 0 && ly <= firstOther && sf60_fast(0, fastY, stone, below[i])) {
+                         int bx = minX + t / 16;
+                         int bz = minZ + t % 16;
+                         int asked = 0;
+                         int layer = 2147483647;
+                         int same = 0;
+                         for (int j = ly + 1; j < height; j++) {
+                             if (j > firstOther && asked) break;
+                             int aboveJ = above[j * 256 + t];
+                             if (aboveJ == 0) continue;
+                             int belowJ = below[j * 256 + t];
+                             if (sf60_fast(1, minY + j, aboveJ, belowJ)) continue;
+                             asked = 1;
+                             int layerJ = (minY + j - 2) >> 2;
+                             if (layerJ != layer) {
+                                 layer = layerJ;
+                                 same = sf60_layer(grid, g, bx, layer, bz) & sf60_layer(grid, g, bx, layer + 1, bz);
+                             }
+                             if (j <= firstOther && same != 1 && (same == 2 || !sf60_bad(bm_biome(grid, g, zoomSeed, bx, minY + j, bz)))) {
+                                 ruleBad = 0;
+                                 break;
+                             }
+                             if (!sf60_fast(0, minY + j, aboveJ, belowJ)) break;
+                         }
+                         if (!asked) ruleBad = sf60_bad(bm_biome(grid, g, zoomSeed, bx, fastY, bz));
+                     }
+      """;
 
    private String buildEarlyStrataFastPath(Object ruleSource) throws ReflectiveOperationException {
       if (!this.fastStrata) {
@@ -294,35 +357,10 @@ public final class SurfaceCodegen {
                          out[i] = (short)(sv >= 0 ? sv : fastY <= 0 ? %d : -1);
                          return;
                      }
-                     int firstOther = columnFlags >> 2;
-                     if ((columnFlags & 2) != 0 && ly <= firstOther && sf60_fast(0, fastY, stone, below[i])) {
-                         int bx = minX + t / 16;
-                         int bz = minZ + t % 16;
-                         int asked = 0;
-                         int layer = 2147483647;
-                         int same = 0;
-                         for (int j = ly + 1; j < height; j++) {
-                             if (j > firstOther && asked) break;
-                             int aboveJ = above[j * 256 + t];
-                             if (aboveJ == 0) continue;
-                             int belowJ = below[j * 256 + t];
-                             if (sf60_fast(1, minY + j, aboveJ, belowJ)) continue;
-                             asked = 1;
-                             int layerJ = (minY + j - 2) >> 2;
-                             if (layerJ != layer) {
-                                 layer = layerJ;
-                                 same = sf60_layer(grid, g, bx, layer, bz) & sf60_layer(grid, g, bx, layer + 1, bz);
-                             }
-                             if (j <= firstOther && same != 1 && (same == 2 || !sf60_bad(bm_biome(grid, g, zoomSeed, bx, minY + j, bz)))) {
-                                 ruleBad = 0;
-                                 break;
-                             }
-                             if (!sf60_fast(0, minY + j, aboveJ, belowJ)) break;
-                         }
-                         if (!asked) ruleBad = sf60_bad(bm_biome(grid, g, zoomSeed, bx, fastY, bz));
-                     }
+WGA_RULE_BAD
                  }
-            """.replaceFirst("%s", java.util.regex.Matcher.quoteReplacement(svEval)).replaceFirst("%d", Integer.toString(deepslate));
+            """.replace("WGA_RULE_BAD\n", STRATA_62 ? "if ((columnFlags & 2) != 0 && ly >= columnFlags >> 2) ruleBad = 0;\n" : RULE_BAD_60)
+            .replaceFirst("%s", java.util.regex.Matcher.quoteReplacement(svEval)).replaceFirst("%d", Integer.toString(deepslate));
       }
 
       if (this.strata14) {

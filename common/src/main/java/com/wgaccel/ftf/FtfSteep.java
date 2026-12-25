@@ -22,8 +22,8 @@ public final class FtfSteep {
    private FtfSteep() {
    }
 
-   /** Fills the 8 ints from the columns' WORLD_SURFACE_WG heights; false when this is no FreeTerraForged world (vanilla's test). */
-   public static boolean fill(ChunkAccess chunk, RandomState random, int[] heights, int[] bits) {
+   /** Fills the 8 ints from the columns' WORLD_SURFACE_WG heights (raised: how much of them the loop adds, south and east later); false when this is no FreeTerraForged world (vanilla's test). */
+   public static boolean fill(ChunkAccess chunk, RandomState random, int[] heights, int[] raised, int[] bits) {
       if (!((Object)random instanceof FTFRandomState ftf)) {
          return false;
       }
@@ -46,13 +46,13 @@ public final class FtfSteep {
          int south;
          if (lz > 0 && lz < 15) {
             north = heights[t - 1];
-            south = heights[t + 1];
+            south = heights[t + 1] - raised[t + 1];
          } else if (cells != null) {
             north = lz == 0 ? outside(context, cells, heights[t], lx, lz, lx, -1) : heights[t - 1];
-            south = lz == 15 ? outside(context, cells, heights[t], lx, lz, lx, 16) : heights[t + 1];
+            south = lz == 15 ? outside(context, cells, heights[t], lx, lz, lx, 16) : heights[t + 1] - raised[t + 1];
          } else {
             north = heights[lx * 16 + (lz == 0 ? 0 : 13)];
-            south = heights[lx * 16 + (lz == 0 ? 2 : 15)];
+            south = lz == 0 ? heights[t + 2] - raised[t + 2] : heights[t];
          }
 
          boolean steep = south >= north + 4;
@@ -61,13 +61,13 @@ public final class FtfSteep {
             int east;
             if (lx > 0 && lx < 15) {
                west = heights[t - 16];
-               east = heights[t + 16];
+               east = heights[t + 16] - raised[t + 16];
             } else if (cells != null) {
                west = lx == 0 ? outside(context, cells, heights[t], lx, lz, -1, lz) : heights[t - 16];
-               east = lx == 15 ? outside(context, cells, heights[t], lx, lz, 16, lz) : heights[t + 16];
+               east = lx == 15 ? outside(context, cells, heights[t], lx, lz, 16, lz) : heights[t + 16] - raised[t + 16];
             } else {
                west = heights[(lx == 0 ? 0 : 13) * 16 + lz];
-               east = heights[(lx == 0 ? 2 : 15) * 16 + lz];
+               east = lx == 0 ? heights[t + 32] - raised[t + 32] : heights[t];
             }
 
             steep = west >= east + 4;

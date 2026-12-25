@@ -22,6 +22,8 @@ public final class FtfMixinPlugin implements IMixinConfigPlugin {
    private boolean index36;
    /** FreeTerraForged 1.0.0060 or later (its own fill and surface loops: FastDoFillMixin, FastBuildSurfaceMixin). */
    private boolean loops60;
+   /** FreeTerraForged 1.0.0062 or later (its surface loop gone, a column at a time in the game's: FastSurfaceColumnMixin). */
+   private boolean columns62;
 
    @Override
    public void onLoad(String mixinPackage) {
@@ -33,6 +35,7 @@ public final class FtfMixinPlugin implements IMixinConfigPlugin {
          this.rivers39 = this.present && Platform.get().modAtLeast("freeterraforged", "1.0.0039");
          this.index36 = this.present && Platform.get().modAtLeast("freeterraforged", "1.0.0036");
          this.loops60 = this.present && Platform.get().modAtLeast("freeterraforged", "1.0.0060");
+         this.columns62 = this.present && Platform.get().modAtLeast("freeterraforged", "1.0.0062");
       } catch (RuntimeException | LinkageError failure) {
          this.present = false;
       }
@@ -47,6 +50,7 @@ public final class FtfMixinPlugin implements IMixinConfigPlugin {
    public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
       if (mixinClassName.endsWith(".CliffRelaxationGridMixin") && !this.rivers26) return false;
       if ((mixinClassName.endsWith(".FastDoFillMixin") || mixinClassName.endsWith(".FastBuildSurfaceMixin")) && !this.loops60) return false;
+      if (mixinClassName.endsWith(".FastBuildSurfaceMixin") && this.columns62 || mixinClassName.endsWith(".FastSurfaceColumnMixin") && !this.columns62) return false;
       if (mixinClassName.endsWith(".UndergroundSearchMixin") && !this.index36) return false;
       if (mixinClassName.endsWith(".ContinentCoastMixin") && !this.continents24) {
          return false;

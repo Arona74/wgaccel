@@ -335,6 +335,12 @@ public final class GpuSurface {
       }
 
       BlockState defaultBlock = (BlockState)field(system, "defaultBlock");
+      if (com.wgaccel.ftf.FtfVersion.COLUMN_LOOP && codegen.fastStrata() && !(Boolean)Names.method(
+            Names.forName("etcodehome.freeterraforged.world.worldgen.WorldgenFastPathHooks"), "isFastSurfaceEnabled").invoke(null)) {
+         // Without FreeTerraForged's column its rules alone decide which deep stone is short-cut: not the GPU's rule.
+         throw new IllegalStateException("FreeTerraForged's fast surface is turned off (freeterraforged.fastSurface)");
+      }
+
       boolean ftfLoop = ftfLoop(codegen, defaultBlock);
       if (ftfLoop) {
          WorldgenAccelerator.LOG.info("WGA GPU surface: FreeTerraForged's own surface loop (1.0.0060 and later); other mods' code in the game's loop does not run there, nor here");
@@ -384,10 +390,10 @@ public final class GpuSurface {
    /**
     * Whether this world's chunks get their surface from FreeTerraForged 1.0.0060's own loop (its MixinSurfaceSystem's test:
     * its strata rule wrapper and a plain rock default block), which leaves buildSurface at its head: Nature's Spirit's and
-    * Oh The Biomes We've Gone's pillars and Biolith's builders, all inside the game's loop, are not made then.
+    * Oh The Biomes We've Gone's pillars and Biolith's builders, all inside the game's loop, are not made then. Until 1.0.0061.
     */
    private static boolean ftfLoop(SurfaceCodegen codegen, BlockState defaultBlock) {
-      if (!com.wgaccel.ftf.FtfVersion.OWN_LOOPS || !codegen.fastStrata()) {
+      if (!com.wgaccel.ftf.FtfVersion.OWN_LOOPS || com.wgaccel.ftf.FtfVersion.COLUMN_LOOP || !codegen.fastStrata()) {
          return false;
       }
 
@@ -931,11 +937,6 @@ public final class GpuSurface {
          maxTop = Math.max(maxTop, height + 1);
       }
 
-      if (SurfaceGpu.STEEP_INTS > 0) {
-         SurfaceGpu.steepBits(chunk, p.random, job.heights, job.steep);
-         job.steepKnown = true;
-      }
-
       if (noiseBiomeSource == null) {
          Field source = Names.declaredField(BiomeManager.class, "noiseBiomeSource");
          source.setAccessible(true);
@@ -1147,6 +1148,12 @@ public final class GpuSurface {
             job.heights[t] = Math.max(job.heights[t], j);
             job.tops[t] = Math.max(job.tops[t], j + 1);
          }
+      }
+
+      if (SurfaceGpu.STEEP_INTS > 0) {
+         // After the pillars above, which the columns' heights hold as the loop reaches them.
+         SurfaceGpu.steepBits(chunk, p.random, job.heights, job.raised, job.steep);
+         job.steepKnown = true;
       }
 
       // SurfaceRules.Context.getMinSurfaceLevel without the surface depth: the preliminary surface at the 16-block cell's corners.
@@ -1913,6 +1920,11 @@ public final class GpuSurface {
    public static boolean skipping(ChunkAccess chunk) {
       Current current = CURRENT.get();
       return current.skipLoop && current.chunk == chunk;
+   }
+
+   /** As {@link #skipping}, for the chunk whose surface this thread is making. */
+   public static boolean skippingNow() {
+      return CURRENT.get().skipLoop;
    }
 
    /** Whether this thread's chunk is currently running CPU verification for a GPU CHECK comparison. */

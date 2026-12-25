@@ -452,11 +452,13 @@ public final class SurfaceGpu {
 
    /**
     * The steep surface condition per column (t = lx * 16 + lz) of a real chunk, a bit each, where the kernels read them:
-    * FreeTerraForged's own in its worlds, else the game's.
+    * FreeTerraForged's own in its worlds, else the game's. raised as {@link Job#raised}: the south and east neighbours
+    * are read before the loop has added theirs.
     */
-   public static void steepBits(net.minecraft.world.level.chunk.ChunkAccess chunk, net.minecraft.world.level.levelgen.RandomState random, int[] heights, int[] bits) {
-      if (!com.wgaccel.ftf.FtfSteep.fill(chunk, random, heights, bits)) {
-         SurfaceInputs.steepBits(heights, bits);
+   public static void steepBits(net.minecraft.world.level.chunk.ChunkAccess chunk, net.minecraft.world.level.levelgen.RandomState random, int[] heights,
+         int[] raised, int[] bits) {
+      if (!com.wgaccel.ftf.FtfSteep.fill(chunk, random, heights, raised, bits)) {
+         SurfaceInputs.steepBits(heights, raised, bits);
       }
    }
 
@@ -475,7 +477,7 @@ public final class SurfaceGpu {
       ints.put(0, job.quarts, 0, job.quartCount);
       if (STEEP_INTS > 0) {
          if (!job.steepKnown) {
-            SurfaceInputs.steepBits(job.heights, job.steep);
+            SurfaceInputs.steepBits(job.heights, job.raised, job.steep);
          }
 
          ints.put(job.quartCount, job.steep, 0, STEEP_INTS);

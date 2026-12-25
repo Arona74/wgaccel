@@ -92,14 +92,14 @@ public final class SurfaceInputs {
    }
 
    /** The same test on the CPU for all 256 columns (t = lx * 16 + lz), a bit each. */
-   static void steepBits(int[] heights, int[] bits) {
+   static void steepBits(int[] heights, int[] raised, int[] bits) {
       java.util.Arrays.fill(bits, 0, 8, 0);
       boolean either = eitherWay();
       for (int t = 0; t < 256; t++) {
          int lx = t >> 4;
          int lz = t & 15;
-         int southMinusNorth = heights[lx * 16 + Math.min(lz + 1, 15)] - heights[lx * 16 + Math.max(lz - 1, 0)];
-         int westMinusEast = heights[Math.max(lx - 1, 0) * 16 + lz] - heights[Math.min(lx + 1, 15) * 16 + lz];
+         int southMinusNorth = (lz < 15 ? heights[t + 1] - raised[t + 1] : heights[t]) - heights[lx * 16 + Math.max(lz - 1, 0)];
+         int westMinusEast = heights[Math.max(lx - 1, 0) * 16 + lz] - (lx < 15 ? heights[t + 16] - raised[t + 16] : heights[t]);
          if ((either ? Math.abs(southMinusNorth) : southMinusNorth) >= 4 || (either ? Math.abs(westMinusEast) : westMinusEast) >= 4) {
             bits[t >> 5] |= 1 << (t & 31);
          }

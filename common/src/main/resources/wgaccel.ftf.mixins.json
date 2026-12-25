@@ -41,7 +41,8 @@
     "SurfaceEnvelopeMixin",
     "CandidateFitMixin",
     "FastDoFillMixin",
-    "FastBuildSurfaceMixin"
+    "FastBuildSurfaceMixin",
+    "FastSurfaceColumnMixin"
   ],
   "injectors": {
     "defaultRequire": 0

@@ -66,6 +66,8 @@ public final class PlacementStreams {
       private static volatile Method surfaceMapMethod;
       private static volatile Method chunkLocalMapMethod;
       private static volatile Method oreMapMethod;
+      /** FreeTerraForged 1.0.0062 and later: the other features whose height range it spreads over the world's height; null before. */
+      private static volatile Method heightRangeMapMethod;
       private static volatile Method surfaceEligibleMethod;
       private static volatile Method chunkLocalEligibleMethod;
 
@@ -86,6 +88,7 @@ public final class PlacementStreams {
                Method sm = pfClass.getMethod("surfaceClassifications");
                Method cm = pfClass.getMethod("chunkLocalClassifications");
                Method om = pfClass.getMethod("oreTransforms");
+               heightRangeMapMethod = com.wgaccel.ftf.FtfVersion.COLUMN_LOOP ? pfClass.getMethod("canonicalHeightRanges") : null;
                Class<?> surfClass = Names.forName("etcodehome.freeterraforged.world.worldgen.feature.placement.SurfacePlacementClassifier$Classification");
                Method se = surfClass.getMethod("eligible");
                Class<?> clClass = Names.forName("etcodehome.freeterraforged.world.worldgen.feature.placement.ChunkLocalPlacementClassifier$Classification");
@@ -183,6 +186,13 @@ public final class PlacementStreams {
          if (ores != null) {
             for (Map.Entry<?, ?> entry : ores.entrySet()) {
                if (entry.getKey() instanceof PlacedFeature pf && entry.getValue() != null) {
+                  hooked.put(pf, Boolean.TRUE);
+               }
+            }
+         }
+         if (heightRangeMapMethod != null && heightRangeMapMethod.invoke(placedFeatures) instanceof Map<?, ?> ranges) {
+            for (Object key : ranges.keySet()) {
+               if (key instanceof PlacedFeature pf) {
                   hooked.put(pf, Boolean.TRUE);
                }
             }

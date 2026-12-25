@@ -231,7 +231,7 @@ public final class SurfaceTap {
 
          if (com.wgaccel.gpu.SurfaceGpu.STEEP_INTS > 0) {
             int[] steep = new int[com.wgaccel.gpu.SurfaceGpu.STEEP_INTS];
-            com.wgaccel.gpu.SurfaceGpu.steepBits(current.chunk, (net.minecraft.world.level.levelgen.RandomState)field(context, "randomState"), current.tap.heights, steep);
+            com.wgaccel.gpu.SurfaceGpu.steepBits(current.chunk, (net.minecraft.world.level.levelgen.RandomState)field(context, "randomState"), current.tap.heights, new int[256], steep);
             System.arraycopy(steep, 0, current.tap.quarts, current.tap.quarts.length - steep.length, steep.length);
          }
 
@@ -290,7 +290,8 @@ public final class SurfaceTap {
          // FreeTerraForged 1.0.0060's rule: badlands or not from the last block above that went through its base rules.
          current.fastFlags = current.badlands ? 1 : 0;
          if (!com.wgaccel.gpu.SurfaceCodegen.fast60(current.badlands, y, c.wgaccel$stoneAbove(), c.wgaccel$stoneBelow(), current.bedrockY)) {
-            current.badlands = biome.is(net.minecraft.tags.BiomeTags.IS_BADLANDS);
+            // 1.0.0062: once set, for the rest of the column.
+            current.badlands = com.wgaccel.ftf.FtfVersion.COLUMN_LOOP && current.badlands || biome.is(net.minecraft.tags.BiomeTags.IS_BADLANDS);
          }
       }
 
