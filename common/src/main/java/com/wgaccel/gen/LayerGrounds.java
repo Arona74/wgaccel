@@ -64,8 +64,8 @@ public final class LayerGrounds {
          if (this.chunkX != x >> 4 || this.chunkZ != z >> 4) {
             this.chunkX = x >> 4;
             this.chunkZ = z >> 4;
-            ChunkAccess found = context.getLevel().getChunk(this.chunkX, this.chunkZ);
-            this.chunk = RegionSections.fits(found) ? found : null;
+            ChunkAccess found = DirectReads.of(context.getLevel()) ? context.getLevel().getChunk(this.chunkX, this.chunkZ) : null;
+            this.chunk = found != null && RegionSections.fits(found) ? found : null;
             this.sections = this.chunk == null ? null : this.chunk.getSections();
             this.kinds = this.chunk == null ? null : new byte[this.sections.length];
          }

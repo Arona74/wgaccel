@@ -70,6 +70,12 @@ public final class FtfVersion {
     */
    public static final boolean COLUMN_LOOP = atLeast("1.0.0062");
 
+   /**
+    * FreeTerraForged 1.0.0073 and later: a lake's rim floor only stops the erosion and cliff filters from lowering a cell; one
+    * above the cell's own height no longer lifts it ({@link com.wgaccel.gpu.LakeRim}).
+    */
+   public static final boolean RIM_NEVER_LIFTS = atLeast("1.0.0073");
+
    private FtfVersion() {
    }
 

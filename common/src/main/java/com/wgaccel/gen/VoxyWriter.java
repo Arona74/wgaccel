@@ -704,6 +704,12 @@ public final class VoxyWriter {
       final int[] below = new int[256];
       /** Near tiles: the ground's top block and the fluid over it, for the features run as they are ({@link FeatureSandbox}). */
       final BlockState[] layerStates = new BlockState[256 * LodBuilder.GROUND_DEPTH];
+
+      /** The ground's top block is a snow block or powder snow. */
+      boolean snowGround(int col) {
+         BlockState top = this.layerStates[col * LodBuilder.GROUND_DEPTH];
+         return top != null && (top.is(Blocks.SNOW_BLOCK) || top.is(Blocks.POWDER_SNOW));
+      }
       final BlockState[] belowState = new BlockState[256];
       final BlockState[] fluidState = new BlockState[256];
       int lowest;
@@ -1311,7 +1317,7 @@ public final class VoxyWriter {
                      int ck = z - (z0 - 16);
                      boolean covered = kind.config != null && ci >= 0 && ci < 48 && ck >= 0 && ck < 48 && work.covered[ci * 48 + ck] == 2;
                      // Room to grow (TreeFeature's free height: the ground around the trunk, uphill on a slope, takes it).
-                     if (at.biomes[col] == biome && at.soil[col] && at.surface[col] == at.ground[col] && !covered
+                     if (at.biomes[col] == biome && (at.soil[col] || kind.onSnow && at.snowGround(col)) && at.surface[col] == at.ground[col] && !covered
                         && this.trees.fits(kind, height, x, z, at.ground[col] + 1, (gx, gz) -> groundAt(work, chunk, x0, z0, gx, gz))) {
                         base = at.ground[col] + 1;
                      }

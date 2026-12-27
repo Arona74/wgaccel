@@ -4,7 +4,6 @@ import com.wgaccel.Config;
 import com.wgaccel.platform.Mc;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
-import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
@@ -30,7 +29,7 @@ public final class BlobTargets {
    }
 
    public static BlockPos find(LevelAccessor level, BlockPos.MutableBlockPos pos, Block target, Game game) {
-      if (!CHECK.on() || !Config.FAST_LAYER_PLACEMENT.getAsBoolean() || !(level instanceof WorldGenRegion)) {
+      if (!CHECK.on() || !Config.FAST_LAYER_PLACEMENT.getAsBoolean() || !DirectReads.of(level)) {
          return game.find(pos);
       }
 

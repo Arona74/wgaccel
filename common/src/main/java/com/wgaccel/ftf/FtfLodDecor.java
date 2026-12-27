@@ -33,7 +33,8 @@ import net.minecraft.world.level.levelgen.RandomState;
  * FreeTerraForged's feature-step ground for the LOD columns, which the stand-ins (noise and surface only) do not have:
  * its scree feature (RAW_GENERATION: rock on steep and high ground, tuff bands, coarse dirt, gravel; sandstone and
  * terracotta on desert slopes) and its snow decorator's erosion (no snow on steep cold slopes), with FreeTerraForged's
- * own private methods for the choices (getMaterial, sampleMaterial, snowErosion, by reflection) on the column's cell.
+ * own private methods for the choices (getMaterial or 1.0.0069's resolveMaterial, sampleMaterial, snowErosion, by
+ * reflection) on the column's cell.
  *
  * <p>A column is its top blocks, from the ground down (blocks[0] at the ground), as the feature would leave them.
  */
@@ -150,7 +151,9 @@ public final class FtfLodDecor {
          Method getMaterial = null;
          Method sampleMaterial = null;
          for (Method method : feature.getDeclaredMethods()) {
-            if (method.getName().equals("getMaterial") && method.getParameterCount() == 12) {
+            // 1.0.0069: resolveMaterial, by the slope alone (no height, no levels).
+            if (method.getName().equals("getMaterial") && method.getParameterCount() == 12
+                  || method.getName().equals("resolveMaterial") && method.getParameterCount() == 9) {
                getMaterial = method;
             } else if (method.getName().equals("sampleMaterial") && method.getParameterCount() == 9) {
                sampleMaterial = method;
@@ -162,7 +165,8 @@ public final class FtfLodDecor {
          Method snowErosion = null;
          Class<?> snowFeature = Class.forName("etcodehome.freeterraforged.world.worldgen.feature.DecorateSnowFeature", false, FTFRandomState.class.getClassLoader());
          for (Method method : snowFeature.getDeclaredMethods()) {
-            if (method.getName().equals("snowErosion") && method.getParameterCount() == 5) {
+            // 1.0.0069: by the slope alone.
+            if (method.getName().equals("snowErosion") && (method.getParameterCount() == 5 || method.getParameterCount() == 2)) {
                snowErosion = method;
             }
          }
@@ -286,8 +290,11 @@ public final class FtfLodDecor {
             return;
          }
 
-         BlockState material = (BlockState)this.getMaterial.invoke(null, this.scree, this.levels, this.noises.rand, this.noises.clusterNoise, this.noises.warpX,
-            this.noises.warpZ, this.generator, cell, pos, ground, top, defaultBlock);
+         BlockState material = this.getMaterial.getParameterCount() == 9
+            ? (BlockState)this.getMaterial.invoke(null, this.scree, this.noises.rand, this.noises.clusterNoise, this.noises.warpX, this.noises.warpZ, cell, pos, top,
+               defaultBlock)
+            : (BlockState)this.getMaterial.invoke(null, this.scree, this.levels, this.noises.rand, this.noises.clusterNoise, this.noises.warpX,
+               this.noises.warpZ, this.generator, cell, pos, ground, top, defaultBlock);
          if (material != top) {
             CHANGED.increment();
             if (material.is(FTFBlockTags.ROCK) && !material.is(Blocks.TUFF)) {
@@ -394,7 +401,8 @@ public final class FtfLodDecor {
          float vModifier = cell.terrain == TerrainType.VOLCANO ? 0.15F : 0.0F;
          float height = cell.height + var + hNoise + vModifier;
          float steepness = cell.gradient + var + sNoise + vModifier;
-         boolean eroded = (Boolean)this.snowErosion.invoke(null, this.snowErode, (float)x, (float)z, steepness, height);
+         boolean eroded = this.snowErosion.getParameterCount() == 2 ? (Boolean)this.snowErosion.invoke(null, this.snowErode, steepness)
+            : (Boolean)this.snowErosion.invoke(null, this.snowErode, (float)x, (float)z, steepness, height);
          COLD.increment();
          if (eroded) {
             COLD_ERODED.increment();

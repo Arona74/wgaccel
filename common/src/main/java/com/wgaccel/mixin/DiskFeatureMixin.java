@@ -26,7 +26,7 @@ public abstract class DiskFeatureMixin {
 
    @WrapMethod(method = "place", require = 0)
    private boolean wgaccel$place(FeaturePlaceContext<DiskConfiguration> context, Operation<Boolean> original) {
-      if (!DiskColumns.on()) {
+      if (!DiskColumns.on(context.level())) {
          return original.call(context);
       }
 
@@ -81,7 +81,7 @@ public abstract class DiskFeatureMixin {
       target = "Lnet/minecraft/world/level/levelgen/feature/DiskFeature;placeColumn(Lnet/minecraft/world/level/levelgen/feature/configurations/DiskConfiguration;Lnet/minecraft/world/level/WorldGenLevel;Lnet/minecraft/util/RandomSource;IILnet/minecraft/core/BlockPos$MutableBlockPos;)Z"),
       require = 0)
    private boolean wgaccel$column(DiskFeature self, DiskConfiguration config, WorldGenLevel level, RandomSource random, int top, int bottom, BlockPos.MutableBlockPos pos) {
-      if (DiskColumns.on() && DiskColumns.skip(config.target(), level, top, bottom, pos)) {
+      if (DiskColumns.on(level) && DiskColumns.skip(config.target(), level, top, bottom, pos)) {
          return false;
       }
 

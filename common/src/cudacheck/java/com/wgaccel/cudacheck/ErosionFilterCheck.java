@@ -21,9 +21,14 @@ public final class ErosionFilterCheck {
    /** FreeTerraForged 1.0.0054's lake rim floors (0: none) for the v2 and cliff checks, or null: an older FreeTerraForged. */
    private static float[] rim;
 
-   /** The mask buffer's entry (ErosionKernels: 1 masked, 0 open, else open with this rim floor). */
+   /** 1.0.0065's terrain ceiling and the one of cells raised after it (0: none), and those cells, for the v2 check. */
+   private static float ceiling;
+   private static float postCeiling;
+   private static boolean[] raised;
+
+   /** The mask buffer's entry (ErosionKernels: 1 masked, 0 open, else open with this rim floor; the sign bit: raised). */
    private static int maskEntry(boolean masked, int i) {
-      return masked ? 1 : rim != null && rim[i] > 0.0F ? Float.floatToRawIntBits(rim[i]) : 0;
+      return masked ? 1 : (rim != null && rim[i] > 0.0F ? Float.floatToRawIntBits(rim[i]) : 0) | (raised != null && raised[i] ? 0x80000000 : 0);
    }
 
    private static float atRim(float height, int i) {
@@ -179,6 +184,19 @@ public final class ErosionFilterCheck {
       System.out.printf(Locale.ROOT, "With FreeTerraForged 1.0.0054's lake rim floors (%,d cells):%n", rims);
       v2(n, height, mask, emod, edge, river, blockX, blockZ, p, random, ErosionKernels.Variant.FTF_1_0_0013);
       cliff(n, height, mask, emod, edge, river, blockX, blockZ);
+      // 1.0.0065 and 1.0.0073: a ceiling through the heights, another for raised cells, and rim floors never above their cell.
+      ceiling = p[24] = 0.42F;
+      postCeiling = p[25] = 0.46F;
+      raised = new boolean[n * n];
+      int above = 0;
+      for (int i = 0; i < rim.length; i++) {
+         raised[i] = random.nextInt(3) == 0;
+         rim[i] = Math.min(height[i], rim[i]);
+         above += height[i] > (raised[i] ? postCeiling : ceiling) ? 1 : 0;
+      }
+
+      System.out.printf(Locale.ROOT, "With FreeTerraForged 1.0.0065's terrain ceiling (%,d cells above theirs):%n", above);
+      v2(n, height, mask, emod, edge, river, blockX, blockZ, p, random, ErosionKernels.Variant.FTF_1_0_0013);
    }
 
    /** S6.2: FreeTerraForged's CliffRelaxation (Java copy below) against {@link ErosionKernels#runCliff}, the same tile. */
@@ -699,15 +717,30 @@ public final class ErosionFilterCheck {
             float maxDepth = variant.depthPerSlope() * capSlope * SCALE_BLOCKS;
             float gatedBlocks = clamp(accumulatedHeightDelta * flatGate * sedimentModifier, -maxDepth, maxDepth);
             float limitedBlocks = gatedBlocks;
+            float positiveCeilingNorm = raised == null ? Float.POSITIVE_INFINITY : raised[idx] ? postCeiling : ceiling;
             if (limitedBlocks > 0.0f) {
                float headroom = (envHi[idx] - baseHeight) * wh + variant.margin();
-               limitedBlocks = limitedBlocks * headroom / (limitedBlocks + headroom);
+               if (Float.isFinite(positiveCeilingNorm)) {
+                  float ceilingHeadroom = (positiveCeilingNorm - baseHeight) * wh;
+                  if (ceilingHeadroom <= 0.0f) {
+                     headroom = 0.0f;
+                  } else if (ceilingHeadroom < headroom) {
+                     headroom = ceilingHeadroom;
+                  }
+               }
+
+               limitedBlocks = headroom > 0.0f ? limitedBlocks * headroom / (limitedBlocks + headroom) : 0.0f;
             }
 
             float deltaNormalized = limitedBlocks / WORLD_HEIGHT;
             float change = erosionFactor * deltaNormalized;
             if (rim != null) {
-               float nextHeight = atRim(cellHeight[idx] + change, idx);
+               float nextHeight = cellHeight[idx] + change;
+               if (change > 0.0f && Float.isFinite(positiveCeilingNorm) && baseHeight <= positiveCeilingNorm && nextHeight > positiveCeilingNorm) {
+                  nextHeight = positiveCeilingNorm;
+               }
+
+               nextHeight = atRim(nextHeight, idx);
                heightErosion[idx] += nextHeight - cellHeight[idx];
                cellHeight[idx] = nextHeight;
             } else {

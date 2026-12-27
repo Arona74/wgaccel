@@ -81,6 +81,8 @@ final class LodTrees {
        * (the game's heightmap finds the leaves, a sapling does not take there).
        */
       int footprint = 2;
+      /** Also grows on snow blocks and powder snow (FreeTerraForged 1.0.0068's grove spruces). */
+      boolean onSnow;
       /**
        * The counting and spreading modifiers of the placed features between the source and this tree (a selector's
        * entry with its own count, a random patch's tries: Still Life's groups), run again from the source's spot; null
@@ -206,6 +208,8 @@ final class LodTrees {
    private static final Source[] NONE = new Source[0];
    private final ToIntFunction<BlockState> ids;
    private final ServerLevel level;
+   /** The level FreeTerraForged's tree chances are asked with ({@link ChunklessLevel}). */
+   private final net.minecraft.world.level.WorldGenLevel chunkless;
    private final long seed;
    /** FreeTerraForged installed: its plan's features and its placements ({@link com.wgaccel.ftf.FtfTrees}). */
    private final boolean ftf = com.wgaccel.platform.Platform.get().isModLoaded("freeterraforged");
@@ -424,6 +428,7 @@ final class LodTrees {
    LodTrees(ToIntFunction<BlockState> ids, ServerLevel level) {
       this.ids = ids;
       this.level = level;
+      this.chunkless = ChunklessLevel.of(level);
       this.seed = level.getSeed();
       this.sandbox = new FeatureSandbox(level);
    }
@@ -576,7 +581,7 @@ final class LodTrees {
                float[] weights = new float[source.picks.length];
                float total = 0;
                for (int i = 0; i < weights.length; i++) {
-                  weights[i] = com.wgaccel.ftf.FtfTrees.entryChance(source.picks[i].entry, this.level, own, x, z);
+                  weights[i] = com.wgaccel.ftf.FtfTrees.entryChance(source.picks[i].entry, this.level, this.chunkless, own, x, z);
                   total += weights[i];
                }
 
@@ -1116,6 +1121,7 @@ final class LodTrees {
                int reach = Math.max(1, Math.round(sum / (float)templates.size()));
                Kind kind = new Kind(templates, Math.min(reach, REACH - 1), "template " + com.wgaccel.ftf.FtfTrees.templateNames(config));
                kind.footprint = reach;
+               kind.onSnow = com.wgaccel.ftf.FtfTrees.onSnow(config);
                chances.add(new float[]{weight});
                kinds.add(kind);
                this.kindsByConfig.put(config, kind);

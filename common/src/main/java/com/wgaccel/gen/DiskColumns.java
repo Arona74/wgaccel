@@ -63,10 +63,10 @@ public final class DiskColumns {
    public static final int DISK_UNINDEXED = 0;
    public static final int DISK_ACTIVE = 1;
 
-   public static boolean on() {
+   public static boolean on(WorldGenLevel level) {
       // Not on a Voxy LOD stand-in level: its chunks are empty, its blocks only from getBlockState (Still Life's snow
       // disks found no snow there and placed nothing).
-      return !off && Config.FAST_DISK_COLUMNS.get() && !SandboxPlacing.active();
+      return !off && Config.FAST_DISK_COLUMNS.get() && DirectReads.of(level) && !SandboxPlacing.active();
    }
 
    /**

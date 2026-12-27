@@ -14,7 +14,9 @@ package com.wgaccel.gpu;
  * 20 minRelief, 21 invRange, 22 FreeTerraForged 1.0.0026's chunk grid filter (1: cells at ground level or below left
  * alone; a modifier of 0 or less still updates the sediment and only stops the carve; 0 otherwise, as the filters before),
  * 23 FreeTerraForged 1.0.0054's (1: the carve stops at a lake's rim floor and heightErosion gets the heights' difference).
- * The mask of the 21 Oct filter and the cliff relaxation: 1 masked, 0 open, else open with that rim floor ({@link LakeRim}).
+ * 24 and 25 FreeTerraForged 1.0.0065's terrain ceiling and the one of cells raised after it (0: none): what the carve lifts
+ * stays under it. The mask of the 21 Oct filter and the cliff relaxation: 1 masked, 0 open, else open with that rim floor
+ * ({@link LakeRim}), and in the erosion filter the sign bit for a cell raised after the ceiling.
  */
 public final class ErosionKernels {
    /**
@@ -526,15 +528,24 @@ public final class ErosionKernels {
                               float capSlope = java_minf(smoothSlope, 3.0f);
                               float maxDepth = depthPerSlope * capSlope * P[0];
                               float limitedBlocks = ftf_clamp(accumulatedHeightDelta * flatGate * sedimentModifier, -maxDepth, maxDepth);
+                              float ceiling = emask[idx] < 0 ? P[25] : P[24];
                               if (limitedBlocks > 0.0f) {
                                   float headroom = (env[idx] - baseHeight) * P[1] + margin;
-                                  limitedBlocks = limitedBlocks * headroom / (limitedBlocks + headroom);
+                                  if (ceiling > 0.0f) {
+                                      float under = (ceiling - baseHeight) * P[1];
+                                      if (under <= 0.0f) headroom = 0.0f;
+                                      else if (under < headroom) headroom = under;
+                                      limitedBlocks = headroom > 0.0f ? limitedBlocks * headroom / (limitedBlocks + headroom) : 0.0f;
+                                  } else {
+                                      limitedBlocks = limitedBlocks * headroom / (limitedBlocks + headroom);
+                                  }
                               }
                               float deltaNormalized = limitedBlocks / P[1];
                               float change = erosionFactor * deltaNormalized;
                               if (P[23] != 0.0f) {
                                   float next = height + change;
-                                  float rim = __int_as_float(emask[idx]);
+                                  if (ceiling > 0.0f && change > 0.0f && baseHeight <= ceiling && next > ceiling) next = ceiling;
+                                  float rim = __int_as_float(emask[idx] & 0x7fffffff);
                                   if (rim > 0.0f && next < rim) next = rim;
                                   erosionSum += next - height;
                                   height = next;
@@ -880,7 +891,7 @@ public final class ErosionKernels {
 
    /** Device buffers for tiles of up to this many cells; inputs are copied into the first eight before {@link #run}. */
    public static final class Buffers {
-      public static final int PARAMS = 24;
+      public static final int PARAMS = 26;
       public final int cells;
       public final long params;
       public final long height;

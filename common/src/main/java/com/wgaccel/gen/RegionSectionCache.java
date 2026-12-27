@@ -53,7 +53,7 @@ public final class RegionSectionCache {
          return null;
       }
 
-      if (!(level instanceof WorldGenRegion region)) {
+      if (!DirectReads.of(level) || !(level instanceof WorldGenRegion region)) {
          return null;
       }
 
@@ -77,7 +77,7 @@ public final class RegionSectionCache {
     * predicate scope is open or the chunk/section is out of range.
     */
    public static BlockState blockState(WorldGenRegion region, int x, int y, int z) {
-      if (region instanceof PredicateReads.Holder holder && holder.wgaccel$predicateReads().open()) {
+      if (!DirectReads.of(region) || region instanceof PredicateReads.Holder holder && holder.wgaccel$predicateReads().open()) {
          return null;
       }
 
@@ -102,7 +102,7 @@ public final class RegionSectionCache {
     * Returns {@code Boolean.TRUE}/{@code Boolean.FALSE} when resolved, or {@code null} to fall back to vanilla.
     */
    public static Boolean canPlaceDripstonePool(WorldGenRegion region, BlockPos pos) {
-      if (region instanceof PredicateReads.Holder holder && holder.wgaccel$predicateReads().open()) {
+      if (!DirectReads.of(region) || region instanceof PredicateReads.Holder holder && holder.wgaccel$predicateReads().open()) {
          return null;
       }
 
@@ -182,7 +182,7 @@ public final class RegionSectionCache {
          int range,
          Predicate<BlockState> insideTest,
          Predicate<BlockState> stopTest) {
-      if (region instanceof PredicateReads.Holder holder && holder.wgaccel$predicateReads().open()) {
+      if (!DirectReads.of(region) || region instanceof PredicateReads.Holder holder && holder.wgaccel$predicateReads().open()) {
          return null;
       }
 

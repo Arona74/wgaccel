@@ -40,6 +40,10 @@ public final class ErosionFilterGpu {
    private static final AtomicLong unsureCells = new AtomicLong();
    /** Checked open cells with a lake's rim floor ({@link LakeRim}). */
    private static final AtomicLong rimCells = new AtomicLong();
+   /** Checked open cells whose lift the terrain ceiling limits (within {@link #NEAR_CEILING} blocks under it, or over it), and those raised after it. */
+   private static final AtomicLong ceilingCells = new AtomicLong();
+   private static final AtomicLong raisedCells = new AtomicLong();
+   private static final float NEAR_CEILING = 8.0F;
    private static final AtomicLong gpuDiffer = new AtomicLong();
    private static final AtomicLong cpuDiffer = new AtomicLong();
    private static final AtomicLong gpuNanos = new AtomicLong();
@@ -381,8 +385,20 @@ public final class ErosionFilterGpu {
          Cell cell = backing[i];
          int x = i % job.n;
          int z = i / job.n;
-         if ((job.mask.get(i) & ~1) != 0) {
+         if ((job.mask.get(i) & ~(1 | LakeRim.POST_CEILING)) != 0) {
             rimCells.incrementAndGet();
+         }
+
+         if (job.params.postCeiling > 0.0F && !cell.erosionMask) {
+            boolean raised = job.mask.get(i) < 0;
+            float ceiling = raised ? job.params.postCeiling : job.params.ceiling;
+            if (raised) {
+               raisedCells.incrementAndGet();
+            }
+
+            if (ceiling > 0.0F && (ceiling - job.height.get(i)) * job.params.worldHeight < NEAR_CEILING) {
+               ceilingCells.incrementAndGet();
+            }
          }
 
          if (job.unsure.get(i) != 0) {
@@ -464,7 +480,8 @@ public final class ErosionFilterGpu {
             "WGA GPU erosion filter check: %,d tiles, %,d cells: GPU %s, CPU step %s; %,d unsure cells (left to the CPU step)%s; GPU %.2f ms per tile (with copies), FreeTerraForged %.1f ms",
             done, cells.get(), gpuDiffer.get() == 0 ? "BIT-IDENTICAL" : String.format(Locale.ROOT, "%,d cells DIFFER", gpuDiffer.get()),
             cpuDiffer.get() == 0 ? "BIT-IDENTICAL" : String.format(Locale.ROOT, "%,d cells DIFFER", cpuDiffer.get()), unsureCells.get(),
-            LakeRim.PRESENT ? String.format(Locale.ROOT, ", %,d lake rim cells", rimCells.get()) : "",
+            (LakeRim.PRESENT ? String.format(Locale.ROOT, ", %,d lake rim cells", rimCells.get()) : "")
+               + (job.params.postCeiling > 0.0F ? String.format(Locale.ROOT, ", %,d cells at their ceiling, %,d raised by volcanoes", ceilingCells.get(), raisedCells.get()) : ""),
             gpuNanos.get() / 1.0e6 / done, ftfNanos.get() / 1.0e6 / done));
       }
 
@@ -649,7 +666,7 @@ public final class ErosionFilterGpu {
          for (int i = 0; i < this.count; i++) {
             Cell cell = backing[i];
             this.height.put(i, cell.height);
-            this.mask.put(i, LakeRim.mask(cell));
+            this.mask.put(i, LakeRim.erosionMask(cell));
             float erosionModifier = cell.terrain.erosionModifier();
             boolean fades = params.coastFade != null && erosionModifier != 1.0F;
             this.modifier.put(i, fades ? params.coastFade.strength(cell, erosionModifier) : erosionModifier);
@@ -799,6 +816,12 @@ public final class ErosionFilterGpu {
       final boolean v59;
       /** FreeTerraForged 1.0.0054 and later: the carve stops at a lake's rim floor ({@link LakeRim}). */
       final boolean lakeRim;
+      /**
+       * FreeTerraForged 1.0.0065 and later: the terrain ceiling (Erosion.ceilingMaxNorm, and postCeilingMaxNorm for the cells a
+       * volcano raised after it) the carve's lifts stay under; 0: none (older, or the preset has no ceiling).
+       */
+      final float ceiling;
+      final float postCeiling;
       final FloatBuffer packed;
 
       Params(Object erosion, int algorithm) throws ReflectiveOperationException {
@@ -848,15 +871,33 @@ public final class ErosionFilterGpu {
          this.v41 = algorithm == 3 && com.wgaccel.ftf.FtfVersion.PEAK_WEIRDNESS;
          this.v59 = algorithm == 3 && com.wgaccel.ftf.FtfVersion.CELL_WEIRDNESS;
          this.lakeRim = algorithm == 3 && LakeRim.PRESENT;
+         this.ceiling = ceiling(erosion, "ceilingMaxNorm", algorithm);
+         this.postCeiling = ceiling(erosion, "postCeilingMaxNorm", algorithm);
          float minRelief = 3.0F / this.worldHeight;
          float maxRelief = 8.0F / this.worldHeight;
          float invRange = 1.0F / Math.max(1.0E-5F, maxRelief - minRelief);
          float[] p = {this.scaleBlocks, this.worldHeight, this.strength, this.gullyWeight, this.detail, this.lacunarity, this.gain, this.phacelleScale,
             this.phacelleOffset, this.phacelleNormalization, this.roundingMin, this.roundingMax, this.slopeOnsetBase, this.slopeOnsetRidge, this.slopeOnsetOctave,
             (Float)field(this.modifier, "min"), (Float)field(this.modifier, "max"), (Float)field(this.modifier, "range"), this.water, this.ground, minRelief,
-            invRange, this.v26 ? 1.0F : 0.0F, this.lakeRim ? 1.0F : 0.0F};
+            invRange, this.v26 ? 1.0F : 0.0F, this.lakeRim ? 1.0F : 0.0F, this.ceiling, this.postCeiling};
          this.packed = MemoryUtil.memAllocFloat(PACKED).put(0, p);
       }
+   }
+
+   /** One of the filter's ceilings; 0 when it has none (not finite, or a filter before 1.0.0065). */
+   private static float ceiling(Object erosion, String name, int algorithm) throws ReflectiveOperationException {
+      if (algorithm != 3) {
+         return 0.0F;
+      }
+
+      float ceiling;
+      try {
+         ceiling = (Float)field(erosion, name);
+      } catch (NoSuchFieldException older) {
+         return 0.0F;
+      }
+
+      return Float.isFinite(ceiling) ? ceiling : 0.0F;
    }
 
    private static Params params(Object erosion, int algorithm) throws ReflectiveOperationException {
@@ -1199,9 +1240,22 @@ public final class ErosionFilterGpu {
       float maxDepth = v.depthPerSlope() * capSlope * p.scaleBlocks;
       float gatedBlocks = NoiseUtil.clamp(accumulatedHeightDelta * flatGate * sedimentModifier, -maxDepth, maxDepth);
       float limitedBlocks = gatedBlocks;
+      // 1.0.0065: a lift stays under the terrain's ceiling (Erosion.applyBoundedHeightDelta).
+      float ceiling = LakeRim.afterCeiling(cell) ? p.postCeiling : p.ceiling;
       if (limitedBlocks > 0.0F) {
          float headroom = (envelope[idx] - baseHeight) * p.worldHeight + v.margin();
-         limitedBlocks = limitedBlocks * headroom / (limitedBlocks + headroom);
+         if (ceiling > 0.0F) {
+            float under = (ceiling - baseHeight) * p.worldHeight;
+            if (under <= 0.0F) {
+               headroom = 0.0F;
+            } else if (under < headroom) {
+               headroom = under;
+            }
+
+            limitedBlocks = headroom > 0.0F ? limitedBlocks * headroom / (limitedBlocks + headroom) : 0.0F;
+         } else {
+            limitedBlocks = limitedBlocks * headroom / (limitedBlocks + headroom);
+         }
       }
 
       float deltaNormalized = limitedBlocks / p.worldHeight;
@@ -1209,7 +1263,11 @@ public final class ErosionFilterGpu {
       if (p.lakeRim) {
          // 1.0.0054: heightErosion gets the heights' difference (its rounding is not the change's).
          float next = cell.height + change;
-         float floor = LakeRim.floor(cell);
+         if (ceiling > 0.0F && change > 0.0F && baseHeight <= ceiling && next > ceiling) {
+            next = ceiling;
+         }
+
+         float floor = LakeRim.floor(cell, baseHeight);
          if (floor > 0.0F && next < floor) {
             next = floor;
          }

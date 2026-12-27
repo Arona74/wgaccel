@@ -539,7 +539,7 @@ public final class FastPredicates {
          }
 
          this.level = level;
-         if (level instanceof WorldGenRegion r) {
+         if (DirectReads.of(level) && level instanceof WorldGenRegion r) {
             this.region = r;
             this.minY = Mc.minY(r);
             this.maxY = Mc.maxY(r);

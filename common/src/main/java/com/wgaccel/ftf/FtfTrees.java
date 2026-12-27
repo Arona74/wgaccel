@@ -85,6 +85,18 @@ public final class FtfTrees {
       return config instanceof TemplateFeature.Config<?>;
    }
 
+   /** Whether the template tree also stands on snow (TreePlacement's allow_snow, 1.0.0068 and later: groves' spruces). */
+   public static boolean onSnow(FeatureConfiguration config) {
+      Object placement = ((TemplateFeature.Config<?>)config).placement();
+      try {
+         java.lang.reflect.Method allowSnow = placement.getClass().getDeclaredMethod("allowSnow");
+         allowSnow.setAccessible(true);
+         return (Boolean)allowSnow.invoke(placement);
+      } catch (ReflectiveOperationException | RuntimeException older) {
+         return false;
+      }
+   }
+
    /** Its weighted pick (ChanceFeature): the features and their base chances (elevation and biome edge modifiers left out). */
    public static boolean chance(FeatureConfiguration config) {
       return config instanceof ChanceFeature.Config;
@@ -184,13 +196,14 @@ public final class FtfTrees {
 
    /**
     * An entry's chance at block column (x, z): its base chance times its modifiers' (elevation, biome edge), which read
-    * FreeTerraForged's cells there from a context holding only the level and the spot. The base chance when they fail.
+    * FreeTerraForged's cells there from a context holding only the level and the spot (chunkless: the level without its
+    * chunks, gen/ChunklessLevel). The base chance when they fail.
     */
-   public static float entryChance(Object entry, ServerLevel level, net.minecraft.util.RandomSource random, int x, int z) {
+   public static float entryChance(Object entry, ServerLevel level, net.minecraft.world.level.WorldGenLevel chunkless, net.minecraft.util.RandomSource random, int x, int z) {
       ChanceFeature.Entry chance = (ChanceFeature.Entry)entry;
       try {
          net.minecraft.world.level.levelgen.feature.FeaturePlaceContext<FeatureConfiguration> context = new net.minecraft.world.level.levelgen.feature.FeaturePlaceContext<>(
-            java.util.Optional.empty(), level, level.getChunkSource().getGenerator(), random, new BlockPos(x, 0, z), null);
+            java.util.Optional.empty(), chunkless, level.getChunkSource().getGenerator(), random, new BlockPos(x, 0, z), null);
          return chance.getChance(null, context);
       } catch (RuntimeException odd) {
          return chance.chance();
