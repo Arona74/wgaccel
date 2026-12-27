@@ -972,7 +972,7 @@ public final class Config {
          "noise fill or surface, on the CPU (voxyCpu). /wgaccel lod voxy runs it once by hand.").push("voxy");
       VOXY_GENERATOR = Setting.custom(builder
          .comment("The automatic Voxy LOD generator on or off (only does anything with Voxy installed). On by default since 0.70.3;",
-            "a config written by an older version keeps its value.")
+            "a config written by an older version keeps its value. Always off with Farland installed, which draws Voxy's distant land.")
          .define("voxyGenerator", true));
       VOXY_RINGS = Setting.custom(builder
          .comment("The rings, nearest first, as \"radius:stride\": radius in chunks from the player, stride the blocks between the",

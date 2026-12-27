@@ -1,6 +1,5 @@
 package com.wgaccel.mixin.compat;
 
-import com.wgaccel.Config;
 import com.wgaccel.WorldgenAccelerator;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
@@ -25,7 +24,7 @@ public abstract class LssHostHandshakeMixin {
 
    @Inject(method = "hostHandshakeHasConsumer", at = @At("HEAD"), cancellable = true, remap = false, require = 0)
    private static void wgaccel$leaveHostToVoxyGenerator(CallbackInfoReturnable<Boolean> cir) {
-      if (Config.VOXY_GENERATOR.get() && com.wgaccel.platform.Platform.get().isModLoaded("voxy")) {
+      if (com.wgaccel.gen.VoxyAuto.on() && com.wgaccel.platform.Platform.get().isModLoaded("voxy")) {
          if (!wgaccel$said) {
             wgaccel$said = true;
             WorldgenAccelerator.LOG.info("WGA Voxy LOD generator: the LAN host's own LOD Server Support session skipped (wgaccel draws"

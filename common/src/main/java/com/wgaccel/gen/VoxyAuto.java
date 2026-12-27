@@ -194,6 +194,16 @@ public final class VoxyAuto {
       return auto == null ? null : auto.writer;
    }
 
+   /** Whether Farland is installed: it draws Voxy's distant land itself, so nothing here writes LODs. */
+   public static boolean farland() {
+      return com.wgaccel.platform.Platform.get().isModLoaded("farland");
+   }
+
+   /** Whether the automatic generator runs: voxyGenerator, and no Farland. */
+   public static boolean on() {
+      return Config.VOXY_GENERATOR.get() && !farland();
+   }
+
    /** From the server's start: the generator's scheduler (it does nothing while voxyGenerator is off). */
    public static void start(MinecraftServer server) {
       if (!com.wgaccel.platform.Platform.get().isModLoaded("voxy")) {
@@ -203,6 +213,10 @@ public final class VoxyAuto {
       VoxyAuto auto = new VoxyAuto(server);
       auto.load();
       instance = auto;
+      if (farland()) {
+         WorldgenAccelerator.LOG.info(LevelLogger.ALWAYS, "WGA Voxy LOD generator: off (Farland is installed and draws Voxy's distant land)");
+      }
+
       Thread scheduler = new Thread(auto::schedule, "WGA Voxy auto");
       scheduler.setDaemon(true);
       scheduler.start();
@@ -303,7 +317,7 @@ public final class VoxyAuto {
             return;
          }
 
-         boolean on = Config.VOXY_GENERATOR.get();
+         boolean on = on();
          if (on != wasOn) {
             WorldgenAccelerator.LOG.info(LevelLogger.ALWAYS, "WGA Voxy LOD generator: {}", on ? "on (config voxyGenerator)" : "off");
             wasOn = on;
@@ -932,7 +946,7 @@ public final class VoxyAuto {
       LodBuilder.Worker worker = null;
       while (!this.stopping()) {
          try {
-            if (!Config.VOXY_GENERATOR.get() || this.writer == null || this.plan == null || this.broken || slot >= this.threads) {
+            if (!on() || this.writer == null || this.plan == null || this.broken || slot >= this.threads) {
                Thread.sleep(500L);
                continue;
             }

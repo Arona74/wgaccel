@@ -100,6 +100,11 @@ public final class WgaCommands {
                .executes(context -> lodVoxy(context, 64, 4, 1, 0))
                .then(Commands.literal("stop").executes(context -> com.wgaccel.gen.VoxyLodGenerator.stop(reporter(context)) ? 1 : 0))
                .then(Commands.literal("reset").executes(context -> {
+                  if (com.wgaccel.gen.VoxyAuto.farland()) {
+                     reporter(context).accept(FARLAND_DRAWS);
+                     return 0;
+                  }
+
                   int count = com.wgaccel.gen.VoxyAuto.reset();
                   reporter(context).accept(count < 0 ? "WGA Voxy LOD generator: the automatic generator is not running (Voxy not installed)"
                      : "WGA Voxy LOD generator: " + count + " tiles done forgotten; the automatic generator makes them again");
@@ -188,7 +193,14 @@ public final class WgaCommands {
       return 1;
    }
 
+   private static final String FARLAND_DRAWS = "WGA Voxy LOD generator: off, Farland is installed and draws Voxy's distant land (/farland)";
+
    private static int lodVoxy(CommandContext<CommandSourceStack> context, int radius, int threads, int stride, int from) {
+      if (com.wgaccel.gen.VoxyAuto.farland()) {
+         reporter(context).accept(FARLAND_DRAWS);
+         return 0;
+      }
+
       CommandSourceStack source = context.getSource();
       java.util.function.Consumer<String> report = reporter(context);
       if (Integer.bitCount(stride) != 1) {

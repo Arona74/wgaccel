@@ -297,6 +297,9 @@ public final class WgaScreen extends CanvasScreen {
          + " Chunks already generated are never written over. Overworld only."), left, y, this.width - left - 8, GREY) + 6;
       if (!com.wgaccel.platform.Platform.get().isModLoaded("voxy")) {
          y += this.text(Component.literal("Voxy is not installed: these settings do nothing until it is."), left, y, this.width - left - 8, YELLOW) + 6;
+      } else if (com.wgaccel.gen.VoxyAuto.farland()) {
+         y += this.text(Component.literal("Farland is installed and draws Voxy's distant land: this generator stays off, whatever is set here."),
+            left, y, this.width - left - 8, YELLOW) + 6;
       }
 
       y += this.text(Component.literal("Generator").withStyle(ChatFormatting.BOLD), left, y, this.width - left - 8, WHITE) + 4;
