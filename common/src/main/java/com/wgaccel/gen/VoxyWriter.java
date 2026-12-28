@@ -555,7 +555,32 @@ public final class VoxyWriter {
 
    private int farTile(LodBuilder.Worker worker, int tx, int tz, int stride, ChunkTest test) {
       Work work = this.launchFar(worker, tx, tz, stride, test);
-      return work == null ? 0 : this.expandFar(work, tx, tz, stride, test);
+      if (work == null) {
+         return 0;
+      }
+
+      CoarseSections.Engine engine = Config.VOXY_COARSE_FAR.get() ? this.target.coarse() : null;
+      if (engine == null || !CoarseSections.use()) {
+         return this.expandFar(work, tx, tz, stride, test);
+      }
+
+      CoarseSections.Tile tile = new CoarseSections.Tile(engine);
+      work.coarse = tile;
+      work.coarseLevel = CoarseSections.level(stride);
+      try {
+         return this.expandFar(work, tx, tz, stride, test);
+      } finally {
+         work.coarse = null;
+         this.writingSince.put(Thread.currentThread(), System.nanoTime());
+         long finish = System.nanoTime();
+         try {
+            tile.finish();
+         } finally {
+            this.writingSince.remove(Thread.currentThread());
+            this.insertNanos.add(System.nanoTime() - finish);
+            this.sections.add(tile.sections);
+         }
+      }
    }
 
    /** A far tile's samples worked out into work.columns (null: none of its chunks to write). */
@@ -620,6 +645,14 @@ public final class VoxyWriter {
       int originZ = sample0Z * span;
       ChunkColumns out = work.out;
       int written = 0;
+      // Coarse and without features: only the columns its voxels are made from.
+      boolean few = work.coarse != null && bareFar(work.lastRing);
+      for (int i = 0; i < work.count && few; i++) {
+         // Lifeforged's rock rule (rockSnow) reads the columns around.
+         few = work.columns[i].snow[0] == 0 || Float.isNaN(work.columns[i].slope[0]);
+      }
+
+      int voxel = few ? 1 << work.coarseLevel : 1;
       for (int cx = tx * unit; cx < (tx + 1) * unit; cx++) {
          for (int cz = tz * unit; cz < (tz + 1) * unit; cz++) {
             if (!test.write(cx, cz)) {
@@ -633,44 +666,23 @@ public final class VoxyWriter {
             ChunkColumns c01 = work.columns[a * 8 + b + 1];
             ChunkColumns c11 = work.columns[(a + 1) * 8 + b + 1];
             out.pos = Mc.chunk(Mc.key(cx, cz));
-            out.highest = Integer.MIN_VALUE;
             out.rough = c00.rough || c10.rough || c01.rough || c11.rough;
             int lowest = Math.min(Math.min(c00.ground[0], c10.ground[0]), Math.min(c01.ground[0], c11.ground[0]));
-            for (int x = 0; x < 16; x++) {
-               double fx = (cx * 16 + x - originX - a * span) / (double)span;
-               for (int z = 0; z < 16; z++) {
-                  double fz = (cz * 16 + z - originZ - b * span) / (double)span;
-                  double w00 = (1 - fx) * (1 - fz);
-                  double w10 = fx * (1 - fz);
-                  double w01 = (1 - fx) * fz;
-                  double w11 = fx * fz;
-                  // Rounded up or down at random by its fraction: even slopes' 1-block steps then have ragged edges,
-                  // not regular contour lines (stripes and moire far away).
-                  double exact = w00 * c00.ground[0] + w10 * c10.ground[0] + w01 * c01.ground[0] + w11 * c11.ground[0];
-                  int ground = (int)Math.floor(exact);
-                  ground += random(cz * 16 + z + 0x5F3759DF, cx * 16 + x) < exact - ground ? 1 : 0;
-                  double r = random(cx * 16 + x, cz * 16 + z);
-                  ChunkColumns from = r < w00 ? c00 : r < w00 + w10 ? c10 : r < w00 + w10 + w01 ? c01 : c11;
-                  int col = z << 4 | x;
-                  boolean wet = from.surface[0] > from.ground[0] && from.surface[0] > ground;
-                  out.ground[col] = ground;
-                  out.surface[col] = wet ? from.surface[0] : ground;
-                  out.fluid[col] = wet ? from.fluid[0] : 0;
-                  out.ice[col] = wet && from.ice[0];
-                  out.snow[col] = wet ? 0 : from.snow[0];
-                  out.slope[col] = from.slope[0];
-                  out.biome[col] = from.biome[0];
-                  out.biomes[col] = from.biomes[0];
-                  out.soil[col] = from.soil[0];
-                  out.below[col] = from.below[0];
-                  System.arraycopy(from.layerStates, 0, out.layerStates, col * LodBuilder.GROUND_DEPTH, LodBuilder.GROUND_DEPTH);
-                  out.belowState[col] = from.belowState[0];
-                  out.fluidState[col] = wet ? from.fluidState[0] : null;
-                  System.arraycopy(from.layers, 0, out.layers, col * LodBuilder.GROUND_DEPTH, LodBuilder.GROUND_DEPTH);
-                  out.highest = Math.max(out.highest, out.snow[col] > 0 ? out.surface[col] + 1 : out.surface[col]);
+            int cellX = originX + a * span;
+            int cellZ = originZ + b * span;
+            if (voxel > 1) {
+               interpolate(out, cx, cz, cellX, cellZ, span, voxel, c00, c10, c01, c11);
+               work.treeTop = Integer.MIN_VALUE;
+               long coarse = this.writeCoarse(work, out, lowest);
+               if (coarse >= 0) {
+                  insertNanos += coarse;
+                  this.written.increment();
+                  written++;
+                  continue;
                }
             }
 
+            interpolate(out, cx, cz, cellX, cellZ, span, 1, c00, c10, c01, c11);
             int highest = Math.max(Math.max(c00.highest, c10.highest), Math.max(c01.highest, c11.highest));
             insertNanos += this.writeChunk(work, out, lowest, highest);
             written++;
@@ -681,6 +693,81 @@ public final class VoxyWriter {
       this.insertNanos.add(insertNanos);
       this.chunks.add(written);
       return written;
+   }
+
+   /**
+    * A far chunk's columns between its cell's four samples (the cell from block (cellX, cellZ), span blocks wide): every
+    * column, or (coarse) the middle one of each voxel of this many blocks.
+    */
+   private static void interpolate(ChunkColumns out, int cx, int cz, int cellX, int cellZ, int span, int every, ChunkColumns c00, ChunkColumns c10,
+      ChunkColumns c01, ChunkColumns c11) {
+      out.highest = Integer.MIN_VALUE;
+      for (int x = every / 2; x < 16; x += every) {
+         double fx = (cx * 16 + x - cellX) / (double)span;
+         for (int z = every / 2; z < 16; z += every) {
+            double fz = (cz * 16 + z - cellZ) / (double)span;
+            double w00 = (1 - fx) * (1 - fz);
+            double w10 = fx * (1 - fz);
+            double w01 = (1 - fx) * fz;
+            double w11 = fx * fz;
+            // Rounded up or down at random by its fraction: even slopes' 1-block steps then have ragged edges,
+            // not regular contour lines (stripes and moire far away).
+            double exact = w00 * c00.ground[0] + w10 * c10.ground[0] + w01 * c01.ground[0] + w11 * c11.ground[0];
+            int ground = (int)Math.floor(exact);
+            ground += random(cz * 16 + z + 0x5F3759DF, cx * 16 + x) < exact - ground ? 1 : 0;
+            double r = random(cx * 16 + x, cz * 16 + z);
+            ChunkColumns from = r < w00 ? c00 : r < w00 + w10 ? c10 : r < w00 + w10 + w01 ? c01 : c11;
+            int col = z << 4 | x;
+            boolean wet = from.surface[0] > from.ground[0] && from.surface[0] > ground;
+            out.ground[col] = ground;
+            out.surface[col] = wet ? from.surface[0] : ground;
+            out.fluid[col] = wet ? from.fluid[0] : 0;
+            out.ice[col] = wet && from.ice[0];
+            out.snow[col] = wet ? 0 : from.snow[0];
+            out.slope[col] = from.slope[0];
+            out.biome[col] = from.biome[0];
+            out.biomes[col] = from.biomes[0];
+            out.soil[col] = from.soil[0];
+            out.below[col] = from.below[0];
+            System.arraycopy(from.layerStates, 0, out.layerStates, col * LodBuilder.GROUND_DEPTH, LodBuilder.GROUND_DEPTH);
+            out.belowState[col] = from.belowState[0];
+            out.fluidState[col] = wet ? from.fluidState[0] : null;
+            System.arraycopy(from.layers, 0, out.layers, col * LodBuilder.GROUND_DEPTH, LodBuilder.GROUND_DEPTH);
+            out.highest = Math.max(out.highest, out.snow[col] > 0 ? out.surface[col] + 1 : out.surface[col]);
+         }
+      }
+   }
+
+   /**
+    * voxyCoarseFar: the chunk's columns (and work.trees) written at Voxy's coarse levels; the time it took, or -1 when
+    * finer data is there (then the chunk goes in block by block).
+    */
+   private long writeCoarse(Work work, ChunkColumns chunk, int lowest) {
+      CoarseSections.Columns c = work.coarseColumns;
+      c.ground = chunk.ground;
+      c.surface = chunk.surface;
+      c.fluid = chunk.fluid;
+      c.biome = chunk.biome;
+      c.snow = chunk.snow;
+      c.ice = chunk.ice;
+      c.layers = chunk.layers;
+      c.depth = LodBuilder.GROUND_DEPTH;
+      c.below = chunk.below;
+      c.above = work.trees;
+      c.aboveTop = work.treeTop;
+      c.snowBlock = work.snowIds[8];
+      c.iceBlock = work.iceId;
+      c.stepSides = work.stepSidesOn;
+      c.bottom = lowest - UNDER;
+      c.minY = this.minY;
+      c.maxY = this.minY + this.height;
+      this.enter();
+      try {
+         long start = System.nanoTime();
+         return work.coarse.write(Mc.x(chunk.pos), Mc.z(chunk.pos), work.coarseLevel, c) ? System.nanoTime() - start : -1;
+      } finally {
+         this.leave();
+      }
    }
 
    /** One chunk's columns as Voxy block and biome ids, index z << 4 | x. */
@@ -801,6 +888,10 @@ public final class VoxyWriter {
       int farStep = 1;
       /** The builder's launch is a far tile's samples (voxySnowDepth's NEAR leaves them at one layer). */
       boolean farLaunch;
+      /** voxyCoarseFar: the far tile's coarse sections (null: block by block), the level its chunks start at. */
+      CoarseSections.Tile coarse;
+      int coarseLevel;
+      final CoarseSections.Columns coarseColumns = new CoarseSections.Columns();
       /** {@link #farFromSamples}: the terrain only (no features, no level), with the sender's overlays laid on. */
       boolean bare;
       final Map<Long, Overlay> overlays = new HashMap<>();
@@ -1010,6 +1101,13 @@ public final class VoxyWriter {
          return 0;
       }
 
+      if (work.coarse != null) {
+         long coarse = this.writeCoarse(work, chunk, lowest);
+         if (coarse >= 0) {
+            return coarse;
+         }
+      }
+
       int topSection = (this.minY + this.height - 1) >> 4;
       int from = Math.max(this.minY, lowest - UNDER) >> 4;
       int to = Math.min(topSection, (Math.max(Math.max(highest, chunk.highest), work.treeTop) >> 4) + 1);
@@ -1021,6 +1119,12 @@ public final class VoxyWriter {
       long[] data = this.target.data(work.section);
       this.enter();
       try {
+         // Taller terrain written here before (another ring's, with other samples) would be left floating over this one.
+         CoarseSections.Engine engine = this.target.coarse();
+         if (engine != null) {
+            to = Math.max(to, CoarseSections.highest(engine, cx, cz, to + 1, topSection));
+         }
+
          for (int sy = from; sy <= to; sy++) {
             this.pin(work, cx, sy, cz);
             int nonAir = fill(chunk, work, data, sy << 4, work.trees.get(sy));

@@ -1,0 +1,614 @@
+package com.wgaccel.gen;
+
+import com.wgaccel.WorldgenAccelerator;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.LongAdder;
+import java.util.concurrent.locks.ReentrantLock;
+
+/**
+ * voxyCoarseFar (prototype): the far rings' chunks put into Voxy's coarse levels only (level 1: a voxel of 2 blocks, level
+ * 2: 4...), instead of every block at level 0 with Voxy working out the levels above.
+ *
+ * <p>Voxy's world is a tree: a world section is 32^3 voxels of 2^level blocks, with a mask of its eight children (the
+ * sections one level finer) that hold blocks. Voxy itself always has the finer data, so what it draws of a refined
+ * section is its children only. A <em>coarse leaf</em> is a section with blocks and no children: ours. The rules kept:
+ *
+ * <ul>
+ *   <li>A chunk is written at the ring's level only where the sections there have no children; else it goes in block by
+ *   block as before ({@link #write} returns false).
+ *   <li>Before anything is inserted at level 0 (a real chunk, a near ring's, an import: all through Voxy's insertUpdate,
+ *   {@link com.wgaccel.mixin.compat.VoxyCoarseInsertMixin}), the coarse leaves over it are split ({@link #split}): each
+ *   of a leaf's eighths with blocks becomes a child, its voxels doubled. So a section with children has all of them, and
+ *   refining it never opens a hole.
+ *   <li>Both under one lock per level-4 column (32 x 32 chunks: every level of a chunk is inside one).
+ * </ul>
+ */
+public final class CoarseSections {
+   /** What is asked of Voxy's world engine and its sections ({@link VoxyAccess}). */
+   public interface Engine {
+      /** World section (lvl, x, y, z), a reference taken (all air when Voxy has none). */
+      Object acquire(int lvl, int x, int y, int z);
+
+      void release(Object section);
+
+      /** Its 32^3 ids, index y << 10 | z << 5 | x. */
+      long[] data(Object section);
+
+      /** The mask of its children with blocks: bit x | z << 1 | y << 2. */
+      int children(Object section);
+
+      void children(Object section, int mask);
+
+      /** Level 0: this many more blocks in it, and its mask from its count. */
+      void addBlocks(Object section, int count);
+
+      /** To be saved and drawn again: its voxels (its neighbours' faces too), its mask. */
+      void changed(Object section, boolean voxels, boolean mask);
+   }
+
+   /** One chunk's columns, index z << 4 | x, as {@link VoxyWriter} has them (ids of blocks, not packed). */
+   public static final class Columns {
+      public int[] ground;
+      public int[] surface;
+      public int[] fluid;
+      public int[] biome;
+      public byte[] snow;
+      public boolean[] ice;
+      /** layers[column * depth + k]: the block k under the ground's top; below: what lies under those. */
+      public int[] layers;
+      public int depth;
+      public int[] below;
+      /** Blocks over the ground by section (y >> 4), index y << 8 | z << 4 | x, 0 none; the highest one's y. */
+      public Map<Integer, int[]> above;
+      public int aboveTop = Integer.MIN_VALUE;
+      public int snowBlock;
+      public int iceBlock;
+      /** voxyStepSides. */
+      public boolean stepSides;
+      /** Blocks to reach down to (the lowest ground around). */
+      public int bottom;
+      public int minY;
+      /** The first y over the world. */
+      public int maxY;
+   }
+
+   public static final int TOP = 4;
+   private static final long AIR = VoxyAccess.air(15);
+   private static final long BLOCK_BITS = 0xFFFFFL << 27;
+   private static final ReentrantLock[] LOCKS = new ReentrantLock[256];
+   /** Kept once any coarse section was written on this game: Voxy's worlds may hold some from then on. */
+   private static final String MARK = "wgaccel-voxy-coarse.txt";
+   private static volatile Boolean used;
+   /** The lock an insertUpdate holds on this thread (let go at its next one when Voxy threw). */
+   private static final ThreadLocal<ReentrantLock> INSERTING = new ThreadLocal<>();
+   private static volatile boolean waitLogged;
+   public static final LongAdder SPLITS = new LongAdder();
+
+   static {
+      for (int i = 0; i < LOCKS.length; i++) {
+         LOCKS[i] = new ReentrantLock();
+      }
+   }
+
+   private CoarseSections() {
+   }
+
+   /** The level a far ring is written at: voxels a sixteenth of its sample spacing (32: 2 blocks, 64: 4, 128: 8, 256: 16). */
+   public static int level(int stride) {
+      return Math.clamp(Integer.numberOfTrailingZeros(stride) - 4, 1, TOP);
+   }
+
+   /** Whether Voxy's worlds on this game may hold coarse leaves (this session or an earlier one). */
+   public static boolean used() {
+      Boolean known = used;
+      if (known == null) {
+         try {
+            known = java.nio.file.Files.exists(com.wgaccel.platform.Platform.get().configDir().resolve(MARK));
+         } catch (RuntimeException outside) {
+            known = false;
+         }
+
+         used = known;
+      }
+
+      return known;
+   }
+
+   /** Before the first coarse write: from now on inserts split and Voxy's renderer takes childless sections. False: not kept. */
+   public static synchronized boolean use() {
+      if (used()) {
+         return true;
+      }
+
+      try {
+         java.nio.file.Files.writeString(com.wgaccel.platform.Platform.get().configDir().resolve(MARK),
+            "Written by Worldgen Accelerator (voxyCoarseFar): some of this game's Voxy worlds hold coarse sections, which it\n"
+               + "must split before finer chunks are put over them. Delete this file only together with Voxy's worlds (.voxy).\n");
+      } catch (java.io.IOException | RuntimeException failure) {
+         WorldgenAccelerator.LOG.warn("WGA Voxy LOD generator: coarse far rings off, their mark could not be written", failure);
+         return false;
+      }
+
+      used = true;
+      return true;
+   }
+
+   private static ReentrantLock lock(int chunkX, int chunkZ) {
+      int h = (chunkX >> 5) * 0x9E3779B1 ^ (chunkZ >> 5) * 0x85EBCA77;
+      return LOCKS[(h ^ h >>> 15) & LOCKS.length - 1];
+   }
+
+   // ---- before an insert at level 0 ----
+
+   /** Voxy's insertUpdate begins for chunk section (x, y, z): the column's lock taken, the coarse leaves over it split. */
+   public static void insertBegins(Engine engine, int x, int y, int z) {
+      insertEnds();
+      ReentrantLock lock = lock(x, z);
+      try {
+         if (!lock.tryLock(10L, TimeUnit.SECONDS)) {
+            // Its holder is stuck inside Voxy (its section race): this insert goes on as without us.
+            if (!waitLogged) {
+               waitLogged = true;
+               WorldgenAccelerator.LOG.warn("WGA Voxy LOD generator: a Voxy column stayed locked for 10 s; inserting without splitting its coarse sections");
+            }
+
+            return;
+         }
+      } catch (InterruptedException interrupted) {
+         Thread.currentThread().interrupt();
+         return;
+      }
+
+      INSERTING.set(lock);
+      split(engine, x, y, z, 0);
+   }
+
+   /** Voxy's insertUpdate returned. */
+   public static void insertEnds() {
+      ReentrantLock held = INSERTING.get();
+      if (held != null) {
+         INSERTING.remove();
+         held.unlock();
+      }
+   }
+
+   /** The coarse leaves over chunk section (x, y, z) split down to a level. The column's lock held. */
+   static void split(Engine engine, int x, int y, int z, int down) {
+      for (int lvl = TOP; lvl > down; lvl--) {
+         int sx = x >> lvl + 1;
+         int sy = y >> lvl + 1;
+         int sz = z >> lvl + 1;
+         int path = bit(x >> lvl, y >> lvl, z >> lvl);
+         Object section = engine.acquire(lvl, sx, sy, sz);
+         try {
+            int mask = engine.children(section);
+            if (mask == 0) {
+               mask = splitLeaf(engine, section, lvl, sx, sy, sz);
+            }
+
+            if ((mask & path) == 0) {
+               // Nothing of ours there: the finer levels have nothing either.
+               return;
+            }
+         } finally {
+            engine.release(section);
+         }
+      }
+   }
+
+   /**
+    * The highest chunk section from..to of chunk (cx, cz) Voxy may have blocks in (to its 32-block sections at level 0, which
+    * four chunks share), from - 1 when none.
+    */
+   static int highest(Engine engine, int cx, int cz, int from, int to) {
+      int sy = to;
+      while (sy >= from) {
+         int next = Integer.MIN_VALUE;
+         for (int lvl = TOP; lvl >= 1 && next == Integer.MIN_VALUE; lvl--) {
+            Object section = engine.acquire(lvl, cx >> lvl + 1, sy >> lvl + 1, cz >> lvl + 1);
+            try {
+               int mask = engine.children(section);
+               if (mask == 0) {
+                  int base = sy >> lvl + 1 << 5;
+                  int top = top(engine.data(section), lvl, cx, cz);
+                  if (top >= 0 && (base + top + 1 << lvl) - 1 >> 4 >= from) {
+                     return Math.min(sy, (base + top + 1 << lvl) - 1 >> 4);
+                  }
+
+                  next = (sy >> lvl + 1 << lvl + 1) - 1;
+               } else if ((mask & bit(cx >> lvl, sy >> lvl, cz >> lvl)) == 0) {
+                  next = (sy >> lvl << lvl) - 1;
+               }
+            } finally {
+               engine.release(section);
+            }
+         }
+
+         if (next == Integer.MIN_VALUE) {
+            return sy;
+         }
+
+         sy = next;
+      }
+
+      return from - 1;
+   }
+
+   /** The highest voxel with a block over chunk (cx, cz) in a section of level lvl, -1 none. */
+   private static int top(long[] data, int lvl, int cx, int cz) {
+      int n = 16 >> lvl;
+      int vx = (cx & (2 << lvl) - 1) * n;
+      int vz = (cz & (2 << lvl) - 1) * n;
+      for (int y = 31; y >= 0; y--) {
+         for (int z = 0; z < n; z++) {
+            for (int x = 0; x < n; x++) {
+               if ((data[y << 10 | vz + z << 5 | vx + x] & BLOCK_BITS) != 0) {
+                  return y;
+               }
+            }
+         }
+      }
+
+      return -1;
+   }
+
+   private static int splitLeaf(Engine engine, Object section, int lvl, int sx, int sy, int sz) {
+      long[] data = engine.data(section);
+      int mask = 0;
+      for (int o = 0; o < 8; o++) {
+         int ox = (o & 1) * 16;
+         int oz = (o >> 1 & 1) * 16;
+         int oy = (o >> 2) * 16;
+         if (!solid(data, ox, oy, oz)) {
+            continue;
+         }
+
+         Object child = engine.acquire(lvl - 1, sx * 2 + (o & 1), sy * 2 + (o >> 2), sz * 2 + (o >> 1 & 1));
+         try {
+            long[] into = engine.data(child);
+            int blocks = 0;
+            for (int y = 0; y < 32; y += 2) {
+               int layer = y << 10;
+               for (int z = 0; z < 32; z += 2) {
+                  int from = oy + (y >> 1) << 10 | oz + (z >> 1) << 5 | ox;
+                  int row = layer | z << 5;
+                  for (int i = 0; i < 16; i++) {
+                     long id = data[from + i];
+                     into[row + i * 2] = id;
+                     into[row + i * 2 + 1] = id;
+                     blocks += (id & BLOCK_BITS) != 0 ? 8 : 0;
+                  }
+
+                  System.arraycopy(into, row, into, row + 32, 32);
+               }
+
+               System.arraycopy(into, layer, into, layer + 1024, 1024);
+            }
+
+            if (lvl == 1) {
+               engine.addBlocks(child, blocks);
+            }
+
+            engine.changed(child, true, lvl == 1);
+         } finally {
+            engine.release(child);
+         }
+
+         mask |= 1 << o;
+      }
+
+      if (mask != 0) {
+         // Once all are there: Voxy asks for the children as soon as it knows of them.
+         engine.children(section, mask);
+         engine.changed(section, false, true);
+         SPLITS.increment();
+      }
+
+      return mask;
+   }
+
+   private static boolean solid(long[] data, int ox, int oy, int oz) {
+      for (int y = oy; y < oy + 16; y++) {
+         for (int z = oz; z < oz + 16; z++) {
+            int row = y << 10 | z << 5 | ox;
+            long any = 0;
+            for (int i = 0; i < 16; i++) {
+               any |= data[row + i];
+            }
+
+            if ((any & BLOCK_BITS) != 0) {
+               return true;
+            }
+         }
+      }
+
+      return false;
+   }
+
+   private static int bit(int x, int y, int z) {
+      return 1 << (x & 1 | (z & 1) << 1 | (y & 1) << 2);
+   }
+
+   // ---- the far chunks ----
+
+   /**
+    * One thread's far tile: the sections it writes held (written by many of its chunks, given to Voxy once each at {@link
+    * #finish}).
+    */
+   public static final class Tile {
+      private record Key(int lvl, int x, int y, int z) {
+      }
+
+      private static final class Held {
+         Object section;
+         boolean voxels;
+         boolean mask;
+      }
+
+      private final Engine engine;
+      private final Map<Key, Held> held = new HashMap<>();
+      private final int[][] picks = new int[TOP + 1][];
+      private int[] trees = new int[0];
+      /** Sections given to Voxy so far. */
+      public long sections;
+
+      public Tile(Engine engine) {
+         this.engine = engine;
+         for (int lvl = 1; lvl <= TOP; lvl++) {
+            this.picks[lvl] = new int[(16 >> lvl) * (16 >> lvl)];
+         }
+      }
+
+      /** The block column (0-15) level lvl's voxel i takes its blocks from: its middle. */
+      public static int middle(int lvl, int i) {
+         return (i << lvl) + (1 << lvl - 1);
+      }
+
+      private Held held(int lvl, int x, int y, int z) {
+         return this.held.computeIfAbsent(new Key(lvl, x, y, z), key -> {
+            Held made = new Held();
+            made.section = this.engine.acquire(lvl, x, y, z);
+            return made;
+         });
+      }
+
+      /**
+       * Chunk (cx, cz)'s columns written at level first and the levels over it. Only the columns at {@link #middle} of the
+       * first level's voxels are read. False, nothing written: finer data is there.
+       */
+      public boolean write(int cx, int cz, int first, Columns c) {
+         this.pick(first, c);
+         ReentrantLock lock = lock(cx, cz);
+         lock.lock();
+         try {
+            int low = section(Math.max(c.minY, c.bottom), first);
+            int high = section(this.top(first, c), first);
+            for (int sy = low; sy <= high; sy++) {
+               if (this.engine.children(this.held(first, cx >> first + 1, sy, cz >> first + 1).section) != 0) {
+                  return false;
+               }
+            }
+
+            // Taller terrain there before: block by block, which clears it.
+            int over = high + 1 << first + 1;
+            if (CoarseSections.highest(this.engine, cx, cz, over, c.maxY - 1 >> 4) >= over) {
+               return false;
+            }
+
+            // Over a coarser ring's leaves (the player has moved): split, so that all of their eighths get children, not ours only.
+            for (int sy = low; sy <= high; sy++) {
+               split(this.engine, cx, sy << first + 1, cz, first);
+            }
+
+            for (int lvl = first; lvl <= TOP; lvl++) {
+               this.level(cx, cz, lvl, low << first + 5, c);
+               if (lvl > first) {
+                  this.link(cx, cz, lvl, c);
+               }
+            }
+
+            return true;
+         } finally {
+            lock.unlock();
+         }
+      }
+
+      /** Each level's column per voxel: the first's middle ones; over it, the highest of the four below (Voxy keeps any block). */
+      private void pick(int first, Columns c) {
+         int n = 16 >> first;
+         for (int z = 0; z < n; z++) {
+            for (int x = 0; x < n; x++) {
+               this.picks[first][z * n + x] = middle(first, z) << 4 | middle(first, x);
+            }
+         }
+
+         for (int lvl = first + 1; lvl <= TOP; lvl++) {
+            int[] finer = this.picks[lvl - 1];
+            int m = n;
+            n >>= 1;
+            for (int z = 0; z < n; z++) {
+               for (int x = 0; x < n; x++) {
+                  int best = finer[z * 2 * m + x * 2];
+                  for (int i = 1; i < 4; i++) {
+                     int other = finer[(z * 2 + (i >> 1)) * m + x * 2 + (i & 1)];
+                     best = c.surface[other] > c.surface[best] ? other : best;
+                  }
+
+                  this.picks[lvl][z * n + x] = best;
+               }
+            }
+         }
+      }
+
+      /** The y of the chunk's highest block at a level (every level's: the highest is always picked). */
+      private int top(int lvl, Columns c) {
+         return Math.max(c.minY, Math.min(c.maxY - 1, this.highest(lvl, c)));
+      }
+
+      private int highest(int lvl, Columns c) {
+         int top = c.aboveTop;
+         for (int col : this.picks[lvl]) {
+            top = Math.max(top, c.surface[col]);
+         }
+
+         return top;
+      }
+
+      /** The world section of block y at a level. */
+      private static int section(int y, int lvl) {
+         return y >> lvl + 5;
+      }
+
+      /** bottom: where the first level's lowest section starts, no level goes under it (its sections there would lack children). */
+      private void level(int cx, int cz, int lvl, int bottom, Columns c) {
+         int n = 16 >> lvl;
+         int[] picks = this.picks[lvl];
+         int topY = this.top(lvl, c);
+         int low = section(Math.max(c.minY, c.bottom), lvl);
+         // The voxel over the highest too: faces take their light from it.
+         int high = section(Math.min(c.maxY - 1, topY + (1 << lvl)), lvl);
+         int floor = Math.max(c.minY, bottom) >> lvl;
+         int from = Math.max(low << 5, floor);
+         int height = (high + 1 << 5) - from;
+         boolean trees = c.aboveTop != Integer.MIN_VALUE;
+         if (trees) {
+            this.trees(lvl, c, from, height);
+         }
+
+         int vx = (cx & (2 << lvl) - 1) * n;
+         int vz = (cz & (2 << lvl) - 1) * n;
+         for (int sy = low; sy <= high; sy++) {
+            Held held = this.held(lvl, cx >> lvl + 1, sy, cz >> lvl + 1);
+            long[] data = this.engine.data(held.section);
+            boolean changed = false;
+            for (int z = 0; z < n; z++) {
+               for (int x = 0; x < n; x++) {
+                  int col = picks[z * n + x];
+                  int ground = c.ground[col];
+                  int surface = c.surface[col];
+                  boolean wet = surface > ground;
+                  int top = surface >> lvl;
+                  // Water thinner than a voxel still shows: the ground a voxel under it.
+                  int groundTop = wet ? Math.min(ground >> lvl, top - 1) : top;
+                  int side = c.stepSides && !wet ? lowest(c, picks, n, x, z) >> lvl : groundTop;
+                  int biome = c.biome[col];
+                  int first = c.snow[col] > 0 && !wet ? c.snowBlock : c.layers[col * c.depth];
+                  int groundLight = Math.max(0, 15 - (surface - ground));
+                  for (int i = 0; i < 32; i++) {
+                     int y = sy << 5 | i;
+                     long id;
+                     if (y > top) {
+                        int tree = trees ? this.trees[(z * n + x) * height + y - from] : 0;
+                        id = tree != 0 ? VoxyAccess.id(15, tree, biome) : AIR;
+                     } else if (y < floor) {
+                        // What another ring wrote deeper stays, as in its finer sections.
+                        continue;
+                     } else if (y > groundTop) {
+                        int depth = Math.max(0, surface - ((y + 1 << lvl) - 1));
+                        id = VoxyAccess.id(Math.max(0, 15 - depth), y == top && c.ice[col] ? c.iceBlock : c.fluid[col], biome);
+                     } else {
+                        int k = groundTop - y << lvl;
+                        int block = k == 0 || y > side ? first : k < c.depth ? c.layers[col * c.depth + k] : c.below[col];
+                        id = VoxyAccess.id(groundLight, block, biome);
+                     }
+
+                     int at = i << 10 | vz + z << 5 | vx + x;
+                     changed |= data[at] != id;
+                     data[at] = id;
+                  }
+               }
+            }
+
+            held.voxels |= changed;
+         }
+      }
+
+      /** The chunk's blocks over the ground as the level's voxels: any block makes one, the highest's kind. */
+      private void trees(int lvl, Columns c, int from, int height) {
+         int n = 16 >> lvl;
+         int size = n * n * height;
+         if (this.trees.length < size) {
+            this.trees = new int[size];
+         } else {
+            Arrays.fill(this.trees, 0, size, 0);
+         }
+
+         for (int sy = c.aboveTop >> 4; sy >= from << lvl >> 4; sy--) {
+            int[] blocks = c.above.get(sy);
+            if (blocks == null) {
+               continue;
+            }
+
+            for (int i = 4095; i >= 0; i--) {
+               int y = (sy << 4 | i >> 8) >> lvl;
+               if (blocks[i] != 0 && y >= from && y < from + height) {
+                  int at = ((i >> 4 & 15) >> lvl) * n * height + ((i & 15) >> lvl) * height + y - from;
+                  if (this.trees[at] == 0) {
+                     this.trees[at] = blocks[i];
+                  }
+               }
+            }
+         }
+      }
+
+      private static int lowest(Columns c, int[] picks, int n, int x, int z) {
+         int low = c.ground[picks[z * n + x]];
+         low = Math.min(low, x > 0 ? c.ground[picks[z * n + x - 1]] : low);
+         low = Math.min(low, x < n - 1 ? c.ground[picks[z * n + x + 1]] : low);
+         low = Math.min(low, z > 0 ? c.ground[picks[(z - 1) * n + x]] : low);
+         return Math.min(low, z < n - 1 ? c.ground[picks[(z + 1) * n + x]] : low);
+      }
+
+      /** The level's sections told of the chunk's sections one level finer. */
+      private void link(int cx, int cz, int lvl, Columns c) {
+         if (this.highest(lvl, c) < c.minY) {
+            return;
+         }
+
+         int low = section(Math.max(c.minY, c.bottom), lvl - 1);
+         int high = section(this.top(lvl - 1, c), lvl - 1);
+         for (int sy = low; sy <= high; sy++) {
+            Held held = this.held(lvl, cx >> lvl + 1, sy >> 1, cz >> lvl + 1);
+            int mask = this.engine.children(held.section);
+            int with = mask | bit(cx >> lvl, sy, cz >> lvl);
+            if (with != mask) {
+               this.engine.children(held.section, with);
+               held.mask = true;
+            }
+         }
+      }
+
+      /** Every section written handed to Voxy (to save, to draw), our references given back. */
+      public void finish() {
+         RuntimeException failure = null;
+         // Finest first: a section's children are there when Voxy hears of them.
+         for (int lvl = 1; lvl <= TOP; lvl++) {
+            for (Map.Entry<Key, Held> entry : this.held.entrySet()) {
+               if (entry.getKey().lvl != lvl) {
+                  continue;
+               }
+
+               Held held = entry.getValue();
+               try {
+                  if (held.voxels || held.mask) {
+                     this.sections++;
+                     this.engine.changed(held.section, held.voxels, held.mask);
+                  }
+               } catch (RuntimeException error) {
+                  failure = error;
+               } finally {
+                  this.engine.release(held.section);
+               }
+            }
+         }
+
+         this.held.clear();
+         if (failure != null) {
+            throw failure;
+         }
+      }
+   }
+}

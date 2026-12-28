@@ -284,7 +284,7 @@ public final class WgaScreen extends CanvasScreen {
    // The Voxy LODs tab.
 
    /** The tab's settings (its Defaults button resets them). */
-   private static final List<Setting<?>> LOD_SETTINGS = List.of(Config.VOXY_GENERATOR, Config.VOXY_RINGS, Config.VOXY_PERFORMANCE, Config.VOXY_THREADS,
+   private static final List<Setting<?>> LOD_SETTINGS = List.of(Config.VOXY_GENERATOR, Config.VOXY_RINGS, Config.VOXY_COARSE_FAR, Config.VOXY_PERFORMANCE, Config.VOXY_THREADS,
       Config.VOXY_PAUSE_ABOVE_MSPT, Config.VOXY_CPU, Config.VOXY_HEIGHT_DITHER, Config.VOXY_STEP_SIDES, Config.VOXY_TREES, Config.VOXY_LITHOS, Config.VOXY_LITHOS_STRATA, Config.VOXY_LITHOS_LAYERED_STONE, Config.VOXY_LITHOS_CLIFF_STONE, Config.VOXY_LITHOS_GROUND_COVER, Config.VOXY_LITHOS_VEGETATION_FILL, Config.VOXY_ARBOREA_FORESTS, Config.VOXY_PLANTS, Config.VOXY_ARONA_LAYERS, Config.VOXY_STRUCTURES, Config.VOXY_TERRAIN_FEATURES, Config.VOXY_TERRAIN_COST_LIMIT, Config.VOXY_SNOW_DEPTH, Config.VOXY_WITH_VWG, Config.VOXY_VWG_TASKS, Config.VOXY_VWG_AFTER_RADIUS, Config.VOXY_REAL_CHUNKS, Config.VOXY_REAL_CHUNKS_RADIUS, Config.VOXY_PROGRESS, Config.VOXY_OVERLAY_CORNER,
       Config.VOXY_OVERLAY_HIDE_WHEN_DONE, Config.VOXY_OVERLAY_ANIMATION, Config.VOXY_OVERLAY_SCALE, Config.VOXY_VIEW_LEGEND_SIDE);
 
@@ -308,6 +308,9 @@ public final class WgaScreen extends CanvasScreen {
          "Nearest first, as radius:stride (radius in chunks; stride the blocks between the columns worked out). 1 is full detail (about 1,000"
             + " chunks/s on an RX 9070 XT); 32-256 is one column every stride/16 chunks, the heights between interpolated (32: about"
             + " 3,000 chunks/s; 64: about 9,000, blotchier blocks). Default: 64:1; 192:32; 512:64.", y);
+      y += this.setting(widgets, Config.VOXY_COARSE_FAR, "Coarse far rings (prototype)",
+         "The far rings written straight at Voxy's coarse levels (2-block voxels at stride 32, 4 at 64) instead of block by block: much less to"
+            + " write and save. New LODs only: use a new world, or delete the world's Voxy folder first.", y);
       y += this.setting(widgets, Config.VOXY_PERFORMANCE, "Performance",
          "How much of the CPU it takes. LOW: an eighth of the threads, low priority; MEDIUM: a quarter; HIGH: half; EXTREME: all but two;"
             + " DYNAMIC: HIGH for the first ring, MEDIUM for the second, LOW after (Voxy World Gen V2 gets more tasks as ours slows). Applies at once.", y);

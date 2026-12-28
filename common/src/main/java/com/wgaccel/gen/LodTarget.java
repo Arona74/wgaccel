@@ -43,6 +43,11 @@ public interface LodTarget {
    default void unpin(Object section) {
    }
 
+   /** Voxy's world sections themselves (voxyCoarseFar: the far rings at its coarse levels), or null: chunk sections only. */
+   default CoarseSections.Engine coarse() {
+      return null;
+   }
+
    /** The target given back (once). */
    default void release() {
    }

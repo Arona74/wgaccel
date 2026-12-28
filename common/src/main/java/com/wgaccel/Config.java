@@ -52,6 +52,7 @@ public final class Config {
    public static final Setting<Integer> VOXY_VWG_AFTER_RADIUS;
    public static final Setting<VoxyDither> VOXY_HEIGHT_DITHER;
    public static final Setting<Boolean> VOXY_STEP_SIDES;
+   public static final Setting<Boolean> VOXY_COARSE_FAR;
    public static final Setting<VoxyFeature> VOXY_TREES;
    public static final Setting<VoxyFeature> VOXY_LITHOS;
    public static final Setting<Boolean> VOXY_LITHOS_STRATA;
@@ -983,6 +984,12 @@ public final class Config {
             "Default: full detail to 64 chunks (1,024 blocks), one column per 2 x 2 chunks to 192 chunks (3,072 blocks), then",
             "one column per 4 x 4 chunks to 512 chunks (8,192 blocks): about 1 million chunks in 2 minutes.")
          .defineListAllowEmpty("voxyRings", java.util.List.of("64:1", "192:32", "512:64"), () -> "512:64", value -> value instanceof String));
+      VOXY_COARSE_FAR = Setting.custom(builder
+         .comment("PROTOTYPE, off by default: the far rings (stride 32 and up) written straight at Voxy's coarse levels, a voxel of",
+            "stride / 16 blocks (32: 2 blocks, 64: 4), instead of block by block: much less to write, save and load. Chunks",
+            "generated or made in full there later replace them as before. Singleplayer. Try it on a new world, or delete the",
+            "world's Voxy folder and run /wgaccel lod voxy reset. Once used, Voxy worlds made with it need this mod.")
+         .define("voxyCoarseFar", false));
       VOXY_PERFORMANCE = Setting.custom(builder
          .comment("How much of the CPU the generator takes (changes apply at once):",
             "LOW: an eighth of the CPU's threads (1-2), low priority, one writing into Voxy at a time;",

@@ -67,6 +67,8 @@ public final class VoxyAuto {
    private final Path regionDir;
    private final Path doneFile;
    private final Set<Long> done = ConcurrentHashMap.newKeySet();
+   /** The tiles being written now: a coarser one beside them leaves their chunks to them. */
+   private final Set<Long> running = ConcurrentHashMap.newKeySet();
    /**
     * The overworld chunks sent to a player (or handed to Voxy's ingest by us): Voxy has those from the real chunks.
     * Guarded by itself.
@@ -980,8 +982,15 @@ public final class VoxyAuto {
             this.why = "";
             Job job = plan.jobs.get(index);
             if (!this.isDone(job.stride, job.tx, job.tz)) {
-               this.run(worker, job);
-               this.done.add(key(job.stride, job.tx, job.tz));
+               long key = key(job.stride, job.tx, job.tz);
+               this.running.add(key);
+               try {
+                  this.run(worker, job);
+                  this.done.add(key);
+               } finally {
+                  this.running.remove(key);
+               }
+
                this.dirty = true;
             }
 
@@ -1088,8 +1097,8 @@ public final class VoxyAuto {
             }
          }
 
-         // A far tile leaves the chunks of near tiles already done (finer) alone.
-         return !far || !this.nearDone(x, z);
+         // A far tile leaves the chunks of finer tiles (near ones, finer far rings') alone.
+         return !far || !this.finerDone(job.stride, x, z);
       });
       if (LodBuilder.cpuUsed() && this.cpuTiles.add(key(job.stride, job.tx, job.tz))) {
          this.dirty = true;
@@ -1305,11 +1314,15 @@ public final class VoxyAuto {
       }
    }
 
-   private boolean nearDone(int x, int z) {
-      int tx = Math.floorDiv(x, VoxyWriter.TILE);
-      int tz = Math.floorDiv(z, VoxyWriter.TILE);
-      for (int stride : NEAR_STRIDES) {
-         if (this.done.contains(key(stride, tx, tz))) {
+   /**
+    * Chunk (x, z) is in a tile of a finer stride, done or being written. The finer far rings' too (until 0.74.14 only strides
+    * of 16 and under: the 512 ring's tiles over the 192 ring's edge wrote its chunks again, coarser).
+    */
+   private boolean finerDone(int stride, int x, int z) {
+      for (int finer = 1; finer < stride; finer *= 2) {
+         int unit = VoxyWriter.unit(finer);
+         long key = key(finer, Math.floorDiv(x, unit), Math.floorDiv(z, unit));
+         if (this.running.contains(key) || this.done.contains(key)) {
             return true;
          }
       }

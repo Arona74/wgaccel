@@ -3,6 +3,7 @@ package com.wgaccel.gen;
 import com.wgaccel.WorldgenAccelerator;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.concurrent.ConcurrentHashMap;
@@ -49,6 +50,8 @@ public final class VoxyAccess {
     */
    private final MethodHandle acquireSection;
    private final MethodHandle releaseSection;
+   /** The world sections' own data ({@link CoarseSections}), or null when this Voxy has it otherwise. */
+   private final Sections sections;
    /** VoxelIngestService.tryAutoIngestChunk(LevelChunk): Voxy's own ingest of a real chunk (null when missing). */
    private final MethodHandle ingest;
 
@@ -112,12 +115,149 @@ public final class VoxyAccess {
 
       this.acquireSection = acquireSection;
       this.releaseSection = releaseSection;
+      Sections sections = null;
+      try {
+         sections = new Sections(lookup, engine, section);
+      } catch (ReflectiveOperationException missing) {
+         WorldgenAccelerator.LOG.info("WGA Voxy LOD generator: this Voxy's world sections differ, voxyCoarseFar does nothing ({})", missing.toString());
+      }
+
+      this.sections = sections;
       // The id layout checked against Voxy's own.
       Method compose = mapper.getMethod("composeMappingId", byte.class, int.class, int.class);
       long theirs = (long)compose.invoke(null, (byte)0x5A, 12345, 321);
       if (theirs != id(0x5A, 12345, 321) || (long)compose.invoke(null, (byte)0x0F, 0, 7) != air(0x0F)) {
          throw new IllegalStateException("Voxy's id layout differs from the one expected");
       }
+   }
+
+   /** Voxy's world sections by reflection: what {@link CoarseSections} asks of them. */
+   private static final class Sections {
+      final MethodHandle acquire;
+      final MethodHandle release;
+      final MethodHandle data;
+      final MethodHandle children;
+      final MethodHandle setChildren;
+      final MethodHandle addBlocks;
+      final MethodHandle levelZero;
+      final MethodHandle dirty;
+      final MethodHandle x;
+      final MethodHandle y;
+      final MethodHandle z;
+
+      Sections(MethodHandles.Lookup lookup, Class<?> engine, Class<?> chunkSection) throws ReflectiveOperationException {
+         Method acquire = engine.getMethod("acquire", int.class, int.class, int.class, int.class);
+         Class<?> section = acquire.getReturnType();
+         this.acquire = lookup.unreflect(acquire).asType(MethodType.methodType(Object.class, Object.class, int.class, int.class, int.class, int.class));
+         this.release = lookup.unreflect(section.getMethod("release")).asType(MethodType.methodType(void.class, Object.class));
+         this.data = lookup.unreflect(section.getMethod("_unsafeGetRawDataArray")).asType(MethodType.methodType(long[].class, Object.class));
+         this.children = lookup.unreflect(section.getMethod("getNonEmptyChildren")).asType(MethodType.methodType(byte.class, Object.class));
+         this.setChildren = lookup.unreflect(section.getMethod("_unsafeSetNonEmptyChildren", byte.class))
+            .asType(MethodType.methodType(void.class, Object.class, byte.class));
+         this.addBlocks = lookup.unreflect(section.getMethod("addNonEmptyBlockCount", int.class))
+            .asType(MethodType.methodType(void.class, Object.class, int.class));
+         this.levelZero = lookup.unreflect(section.getMethod("updateLvl0State")).asType(MethodType.methodType(void.class, Object.class));
+         this.dirty = lookup.unreflect(engine.getMethod("markDirty", section, int.class, int.class))
+            .asType(MethodType.methodType(void.class, Object.class, Object.class, int.class, int.class));
+         MethodType position = MethodType.methodType(int.class, Object.class);
+         this.x = lookup.findGetter(chunkSection, "x", int.class).asType(position);
+         this.y = lookup.findGetter(chunkSection, "y", int.class).asType(position);
+         this.z = lookup.findGetter(chunkSection, "z", int.class).asType(position);
+      }
+
+      CoarseSections.Engine of(Object engine) {
+         return new CoarseSections.Engine() {
+            @Override
+            public Object acquire(int lvl, int x, int y, int z) {
+               try {
+                  return (Object)Sections.this.acquire.invokeExact(engine, lvl, x, y, z);
+               } catch (Throwable error) {
+                  throw failed(error);
+               }
+            }
+
+            @Override
+            public void release(Object section) {
+               try {
+                  Sections.this.release.invokeExact(section);
+               } catch (Throwable error) {
+                  throw failed(error);
+               }
+            }
+
+            @Override
+            public long[] data(Object section) {
+               try {
+                  return (long[])Sections.this.data.invokeExact(section);
+               } catch (Throwable error) {
+                  throw failed(error);
+               }
+            }
+
+            @Override
+            public int children(Object section) {
+               try {
+                  return (byte)Sections.this.children.invokeExact(section) & 0xFF;
+               } catch (Throwable error) {
+                  throw failed(error);
+               }
+            }
+
+            @Override
+            public void children(Object section, int mask) {
+               try {
+                  Sections.this.setChildren.invokeExact(section, (byte)mask);
+               } catch (Throwable error) {
+                  throw failed(error);
+               }
+            }
+
+            @Override
+            public void addBlocks(Object section, int count) {
+               try {
+                  Sections.this.addBlocks.invokeExact(section, count);
+                  Sections.this.levelZero.invokeExact(section);
+               } catch (Throwable error) {
+                  throw failed(error);
+               }
+            }
+
+            @Override
+            public void changed(Object section, boolean voxels, boolean mask) {
+               try {
+                  // WorldEngine's UPDATE_TYPE bits: 1 its blocks, 2 its children; the six sides' neighbours drawn again.
+                  Sections.this.dirty.invokeExact(engine, section, (voxels ? 1 : 0) | (mask ? 2 : 0), voxels ? 0b111111 : 0);
+               } catch (Throwable error) {
+                  throw failed(error);
+               }
+            }
+         };
+      }
+
+      private static RuntimeException failed(Throwable error) {
+         return new IllegalStateException("Voxy's world section", error);
+      }
+   }
+
+   /** Voxy's insertUpdate begins ({@link com.wgaccel.mixin.compat.VoxyCoarseInsertMixin}): the coarse sections over it split. */
+   public static void insertBegins(Object engine, Object section) {
+      VoxyAccess access = get();
+      if (access == null || access.sections == null) {
+         return;
+      }
+
+      int x;
+      int y;
+      int z;
+      try {
+         x = (int)access.sections.x.invokeExact(section);
+         y = (int)access.sections.y.invokeExact(section);
+         z = (int)access.sections.z.invokeExact(section);
+      } catch (Throwable error) {
+         throw new IllegalStateException("Voxy's section position", error);
+      }
+
+      CoarseSections.insertBegins(access.sections.of(engine), x, y, z);
    }
 
    /** The access, or null when Voxy is missing or its classes differ (logged once). */
@@ -324,6 +464,11 @@ public final class VoxyAccess {
          } catch (Throwable error) {
             WorldgenAccelerator.LOG.debug("WGA Voxy LOD generator: a section's reference not given back", error);
          }
+      }
+
+      @Override
+      public CoarseSections.Engine coarse() {
+         return VoxyAccess.this.sections == null ? null : VoxyAccess.this.sections.of(this.engine);
       }
 
       /** The world's reference given back (once). */

@@ -17,11 +17,13 @@
     "AllTheLeaksReportManagerMixin",
     "VoxySentChunksMixin",
     "VoxyIngestMixin",
+    "VoxyCoarseInsertMixin",
     "VssGenerationMixin",
     "ChunkyBossBarMixin"
   ],
   "client": [
     "LssHostHandshakeMixin",
+    "VoxyCoarseNodesMixin",
     "VoxyShaderLoaderMixin",
     "VoxySectionRendererMixin"
   ],
