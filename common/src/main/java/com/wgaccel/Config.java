@@ -70,6 +70,7 @@ public final class Config {
    public static final Setting<VoxyFeature> VOXY_TERRAIN_FEATURES;
    public static final Setting<Integer> VOXY_TERRAIN_COST_LIMIT;
    public static final Setting<VoxyFeature> VOXY_SNOW_DEPTH;
+   public static final Setting<Boolean> VOXY_KEEP_SNOW;
    public static final Setting<Integer> VOXY_REAL_CHUNKS_RADIUS;
    public static final Setting<Boolean> VOXY_FOR_VSS;
    public static final Setting<Integer> VOXY_VSS_REAL_RADIUS;
@@ -1007,8 +1008,9 @@ public final class Config {
             "0: off. Conquest's worlds: all of it is, whatever this says.")
          .defineInRange("voxyHorizonFine", 1024, 0, 4096));
       VOXY_SPYGLASS = Setting.custom(builder
-         .comment("Looking through a spyglass: the distant land in its view is made next, in full detail out to 12,000 blocks (as the",
-            "first ring's), in blocks of 2 further out with voxyCoarseFar. It stays that way. Singleplayer.")
+         .comment("Looking through a spyglass, or zoomed in with a zoom mod (WI Zoom, Ok Zoomer...): the distant land in its view is made",
+            "next, in full detail out to 12,000 blocks (as the first ring's), in blocks of 2 further out with voxyCoarseFar. It stays",
+            "that way. Singleplayer.")
          .define("voxySpyglass", true));
       VOXY_PERFORMANCE = Setting.custom(builder
          .comment("How much of the CPU the generator takes (changes apply at once):",
@@ -1118,6 +1120,11 @@ public final class Config {
             "cover_plants, small plants under 2 layers or more are snowed over. Off: one layer, as vanilla. Cheap (no feature",
             "run); FAR, the default, leaves the outermost ring at one layer.")
          .defineEnum("voxySnowDepth", VoxyFeature.FAR));
+      VOXY_KEEP_SNOW = Setting.custom(builder
+         .comment("Snow layers kept in the distance: Voxy's coarser levels keep the ground under thin snow, not the snow, so snowy",
+            "land turns green or brown a few hundred blocks away. On: they show snow, for real chunks too. Land already in Voxy",
+            "changes once it is written again. Does nothing with Layer Supported LOD, which keeps layers itself.")
+         .define("voxyKeepSnow", true));
       builder.pop();
       VOXY_WITH_VWG = Setting.custom(builder
          .comment("With Voxy World Gen V2 (VWG) installed and on (its config/voxyworldgenv2.json, only read):",

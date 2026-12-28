@@ -382,28 +382,72 @@ final class LodTrees {
 
    /** Each run's chunk runs, time (ns) and blocks it showed in its own chunk: [0] runs, [1] ns, [2] shown. */
    private final Map<Run, java.util.concurrent.atomic.LongAdder[]> watch = new ConcurrentHashMap<>();
-   /** Runs left out: costly, and nothing of them showed in {@link #WATCHED} chunk runs (palm crowns where no palm grows). */
-   private final java.util.Set<Run> idle = ConcurrentHashMap.newKeySet();
+   /** Runs left out everywhere: over voxyTerrainCostLimit. */
+   private final java.util.Set<Run> costly = ConcurrentHashMap.newKeySet();
 
-   private java.util.concurrent.atomic.LongAdder[] watch(Run run) {
-      return this.watch.computeIfAbsent(run, k -> new java.util.concurrent.atomic.LongAdder[]{
-         new java.util.concurrent.atomic.LongAdder(), new java.util.concurrent.atomic.LongAdder(), new java.util.concurrent.atomic.LongAdder()});
+   /**
+    * Where a run is watched for showing nothing: the chunk's biome (its middle's) and ground (0 dry, 1 shore, 2 all under
+    * water). Judged over the whole world, a session's first tiles over the sea left Conquest's ground cover and layers out
+    * of all the land made after them.
+    */
+   private record Place(Run run, Holder<Biome> biome, int ground) {
    }
 
-   /** Adds a chunk run to run's watch; leaves it out once it has cost time for nothing. */
-   private void watched(Run run, long nanos, int shown) {
-      java.util.concurrent.atomic.LongAdder[] w = this.watch(run);
+   /** Each place's chunk runs, time (ns) and blocks shown, as {@link #watch}. */
+   private final Map<Place, java.util.concurrent.atomic.LongAdder[]> places = new ConcurrentHashMap<>();
+   /** Places a run is left out of: costly, and nothing of it showed there in {@link #WATCHED} chunk runs. */
+   private final java.util.Set<Place> idle = ConcurrentHashMap.newKeySet();
+   /** Runs whose first place left out was logged. */
+   private final java.util.Set<Run> idleSaid = ConcurrentHashMap.newKeySet();
+   /** One chunk in this many still runs what is left out there: once it shows something it is back for good. */
+   private static final int RETRIED = 8;
+
+   private static boolean retried(int cx, int cz) {
+      return (mix(cx * 0x9E3779B97F4A7C15L + cz * 0xC2B2AE3D27D4EB4FL) >>> 32) % RETRIED == 0;
+   }
+
+   /** The chunk's ground for {@link Place}: 0 dry, 1 some of it under water, 2 all. */
+   private static int wet(int cx, int cz, FeatureSandbox.Columns columns) {
+      int wet = 0;
+      for (int i = 0; i < 256; i++) {
+         int x = (cx << 4) + (i & 15);
+         int z = (cz << 4) + (i >> 4);
+         wet += columns.surface(x, z) > columns.ground(x, z) ? 1 : 0;
+      }
+
+      return wet == 0 ? 0 : wet == 256 ? 2 : 1;
+   }
+
+   private static <K> java.util.concurrent.atomic.LongAdder[] watch(Map<K, java.util.concurrent.atomic.LongAdder[]> watch, K of, long nanos, int shown) {
+      java.util.concurrent.atomic.LongAdder[] w = watch.computeIfAbsent(of, k -> new java.util.concurrent.atomic.LongAdder[]{
+         new java.util.concurrent.atomic.LongAdder(), new java.util.concurrent.atomic.LongAdder(), new java.util.concurrent.atomic.LongAdder()});
       w[0].increment();
       w[1].add(nanos);
       w[2].add(shown);
+      return w;
+   }
+
+   /**
+    * Adds a chunk run to run's watch; a terrain feature is left out of places like this one once it has cost time for
+    * nothing there. Never plants, trees or Lithos's cover: gaps in those show, chunk by chunk.
+    */
+   private void watched(Run run, Holder<Biome> biome, int ground, long nanos, int shown) {
+      Place place = new Place(run, biome, ground);
+      java.util.concurrent.atomic.LongAdder[] w = watch(this.places, place, nanos, shown);
       long n = w[0].sum();
-      if (n >= WATCHED && w[2].sum() == 0 && w[1].sum() / n >= IDLE_COST && this.idle.add(run)) {
-         WorldgenAccelerator.LOG.info("WGA Voxy LODs: {} left out where it ran ({} ms a chunk run, nothing shown in {} chunk runs)",
-            run.name(), String.format(java.util.Locale.ROOT, "%.2f", w[1].sum() / 1.0e6 / n), n);
+      if (shown > 0) {
+         this.idle.remove(place);
+      } else if (run.kind() == TERRAIN && n >= WATCHED && w[2].sum() == 0 && w[1].sum() / n >= IDLE_COST && this.idle.add(place) && this.idleSaid.add(run)) {
+         WorldgenAccelerator.LOG.info("WGA Voxy LODs: {} left out of 7 chunks in 8 in {} on {} ({} ms a chunk run, nothing shown in {} chunk runs"
+            + " there; said for its first such place only)", run.name(), biome.unwrapKey().map(com.wgaccel.platform.Mc::id).map(String::valueOf).orElse("a biome"),
+            ground == 0 ? "dry land" : ground == 1 ? "shores" : "land under water", String.format(java.util.Locale.ROOT, "%.2f", w[1].sum() / 1.0e6 / n), n);
       }
 
+      w = watch(this.watch, run, nanos, shown);
+      n = w[0].sum();
+
       int limit = com.wgaccel.Config.VOXY_TERRAIN_COST_LIMIT.get();
-      if (run.kind() == TERRAIN && limit > 0 && n >= WATCHED && w[1].sum() / n > limit * 1_000_000L && this.idle.add(run)) {
+      if (run.kind() == TERRAIN && limit > 0 && n >= WATCHED && w[1].sum() / n > limit * 1_000_000L && this.costly.add(run)) {
          WorldgenAccelerator.LOG.info("WGA Voxy LODs: {} left out where it ran: {} ms a chunk run, over voxyTerrainCostLimit ({} ms; it showed {}"
             + " blocks a chunk run)", run.name(), String.format(java.util.Locale.ROOT, "%.2f", w[1].sum() / 1.0e6 / n), limit,
             String.format(java.util.Locale.ROOT, "%.1f", w[2].sum() / (double)n));
@@ -451,10 +495,13 @@ final class LodTrees {
       RunKey at = new RunKey(key, runs, context);
       int[] blocks = ran.get(at);
       if (blocks == null) {
-         if (!this.idle.isEmpty()) {
+         Holder<Biome> biome = columns.biome((cx << 4) + 8, (cz << 4) + 8);
+         int wet = wet(cx, cz, columns);
+         if (!this.idle.isEmpty() || !this.costly.isEmpty()) {
+            boolean retried = retried(cx, cz);
             List<Run> busy = new ArrayList<>(runs.size());
             for (Run run : runs) {
-               if (!this.idle.contains(run)) {
+               if (!this.costly.contains(run) && (retried || !this.idle.contains(new Place(run, biome, wet)))) {
                   busy.add(run);
                }
             }
@@ -524,7 +571,7 @@ final class LodTrees {
          }, nanos);
          for (int r = 0; r < nanos.length; r++) {
             counts[r][4].add(nanos[r]);
-            this.watched(runs.get(r), nanos[r], shown[r]);
+            this.watched(runs.get(r), biome, wet, nanos[r], shown[r]);
             if (shown[r] == 0 && running.get(r).kind() == TERRAIN && nanos[r] > 2_000_000L && DESCRIBED.add(running.get(r).name())) {
                describe(running.get(r).name(), cx, cz, columns, nanos[r], setAll[r], setAir[r]);
             }

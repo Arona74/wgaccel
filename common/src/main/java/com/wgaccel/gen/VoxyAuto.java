@@ -865,8 +865,11 @@ public final class VoxyAuto {
 
       if (!this.horizonAsked) {
          this.horizonAsked = true;
-         this.horizon = CoarseSections.use() ? VoxyHorizon.of(this.writer) : null;
-         if (this.horizon == null) {
+         boolean coarse = this.writer.target.coarse() != null;
+         this.horizon = coarse && CoarseSections.use() ? VoxyHorizon.of(this.writer) : null;
+         if (!coarse) {
+            WorldgenAccelerator.LOG.info(LevelLogger.ALWAYS, "WGA Voxy LOD generator: no horizon (voxyHorizon) and no voxyCoarseFar: this Voxy version's world sections are not the ones known");
+         } else if (this.horizon == null) {
             WorldgenAccelerator.LOG.info(LevelLogger.ALWAYS, "WGA Voxy LOD generator: no horizon (voxyHorizon): it needs a FreeTerraForged or Conquest ReTerraForged world");
          }
       }
@@ -1525,13 +1528,16 @@ public final class VoxyAuto {
    private final LongAdder spiedMade = new LongAdder();
    private volatile long spiedFirst;
 
-   /** voxySpyglass: what the player with a spyglass up sees put before everything else. */
+   /** The player of this game while zoomed in without a spyglass (a zoom mod), else null: set by the client. */
+   public static volatile java.util.UUID zooming;
+
+   /** voxySpyglass: what the player with a spyglass up (or zoomed in) sees put before everything else. */
    private void spyglass() {
       VoxyWriter writer = this.writer;
       ServerPlayer player = null;
       if (on() && Config.VOXY_SPYGLASS.get() && writer != null && this.plan != null && !this.broken) {
          for (ServerPlayer one : this.server.getPlayerList().getPlayers()) {
-            if (one.level() == this.level && one.isScoping()) {
+            if (one.level() == this.level && (one.isScoping() || one.getUUID().equals(zooming))) {
                player = one;
                break;
             }

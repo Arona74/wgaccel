@@ -404,6 +404,7 @@ public final class RemoteLodClient {
    public static synchronized void tick() {
       Minecraft minecraft = Minecraft.getInstance();
       VoxyClientIngest.tick();
+      ZoomWatch.tick(minecraft);
       if (!welcomed || minecraft.player == null || minecraft.level == null || !minecraft.level.dimension().equals(net.minecraft.world.level.Level.OVERWORLD)) {
          return;
       }

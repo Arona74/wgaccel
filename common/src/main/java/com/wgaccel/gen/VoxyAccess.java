@@ -136,6 +136,14 @@ public final class VoxyAccess {
       final MethodHandle acquire;
       final MethodHandle release;
       final MethodHandle data;
+      /** Neo-Voxy: a section's ids or null when it is one block all over, that block; null handles elsewhere. */
+      final MethodHandle dense;
+      final MethodHandle uniform;
+      /** Neo-Voxy: a section's level, its "made from its own blocks" mark set to all; null handles elsewhere. */
+      final MethodHandle level;
+      final MethodHandle known;
+      final Object[] all = new Object[CoarseSections.TOP + 1];
+      final ThreadLocal<long[]> filled = ThreadLocal.withInitial(() -> new long[32768]);
       final MethodHandle children;
       final MethodHandle setChildren;
       final MethodHandle addBlocks;
@@ -150,7 +158,38 @@ public final class VoxyAccess {
          Class<?> section = acquire.getReturnType();
          this.acquire = lookup.unreflect(acquire).asType(MethodType.methodType(Object.class, Object.class, int.class, int.class, int.class, int.class));
          this.release = lookup.unreflect(section.getMethod("release")).asType(MethodType.methodType(void.class, Object.class));
-         this.data = lookup.unreflect(section.getMethod("_unsafeGetRawDataArray")).asType(MethodType.methodType(long[].class, Object.class));
+         MethodHandle dense = null;
+         MethodHandle uniform = null;
+         MethodHandle level = null;
+         MethodHandle known = null;
+         Method ids;
+         try {
+            ids = section.getMethod("_unsafeGetRawDataArray");
+         } catch (NoSuchMethodException neo) {
+            // Neo-Voxy (0.5): a section of one block all over has no array until materialize() makes it.
+            ids = section.getMethod("materialize");
+            dense = lookup.unreflect(section.getMethod("_rawOrNull")).asType(MethodType.methodType(long[].class, Object.class));
+            uniform = lookup.unreflect(section.getMethod("getUniformValue")).asType(MethodType.methodType(long.class, Object.class));
+            try {
+               Class<?> coverage = section.getMethod("getSurfaceData").getReturnType();
+               java.lang.reflect.Field mark = section.getDeclaredField("surfaceData");
+               mark.setAccessible(true);
+               known = lookup.unreflectSetter(mark).asType(MethodType.methodType(void.class, Object.class, Object.class));
+               level = lookup.findGetter(section, "lvl", int.class).asType(MethodType.methodType(int.class, Object.class));
+               for (int lvl = 1; lvl <= CoarseSections.TOP; lvl++) {
+                  this.all[lvl] = coverage.getMethod("raw", int.class).invoke(null, lvl);
+               }
+            } catch (ReflectiveOperationException | RuntimeException missing) {
+               // It then looks for the finer blocks of our coarse sections from time to time, and finds none.
+               known = null;
+            }
+         }
+
+         this.data = lookup.unreflect(ids).asType(MethodType.methodType(long[].class, Object.class));
+         this.dense = dense;
+         this.uniform = uniform;
+         this.level = level;
+         this.known = known;
          this.children = lookup.unreflect(section.getMethod("getNonEmptyChildren")).asType(MethodType.methodType(byte.class, Object.class));
          this.setChildren = lookup.unreflect(section.getMethod("_unsafeSetNonEmptyChildren", byte.class))
             .asType(MethodType.methodType(void.class, Object.class, byte.class));
@@ -195,6 +234,30 @@ public final class VoxyAccess {
             }
 
             @Override
+            public long[] read(Object section) {
+               if (Sections.this.dense == null) {
+                  return this.data(section);
+               }
+
+               try {
+                  long[] ids = (long[])Sections.this.dense.invokeExact(section);
+                  if (ids == null) {
+                     long all = (long)Sections.this.uniform.invokeExact(section);
+                     // Given an array in between: that one.
+                     ids = (long[])Sections.this.dense.invokeExact(section);
+                     if (ids == null) {
+                        ids = Sections.this.filled.get();
+                        java.util.Arrays.fill(ids, all);
+                     }
+                  }
+
+                  return ids;
+               } catch (Throwable error) {
+                  throw failed(error);
+               }
+            }
+
+            @Override
             public int children(Object section) {
                try {
                   return (byte)Sections.this.children.invokeExact(section) & 0xFF;
@@ -225,6 +288,14 @@ public final class VoxyAccess {
             @Override
             public void changed(Object section, boolean voxels, boolean mask) {
                try {
+                  if (voxels && Sections.this.known != null) {
+                     int lvl = (int)Sections.this.level.invokeExact(section);
+                     if (lvl > 0) {
+                        // Neo-Voxy: these blocks are its own, none to make from finer ones.
+                        Sections.this.known.invokeExact(section, Sections.this.all[lvl]);
+                     }
+                  }
+
                   // WorldEngine's UPDATE_TYPE bits: 1 its blocks, 2 its children; the six sides' neighbours drawn again.
                   Sections.this.dirty.invokeExact(engine, section, (voxels ? 1 : 0) | (mask ? 2 : 0), voxels ? 0b111111 : 0);
                } catch (Throwable error) {
@@ -237,6 +308,68 @@ public final class VoxyAccess {
       private static RuntimeException failed(Throwable error) {
          return new IllegalStateException("Voxy's world section", error);
       }
+   }
+
+   /** The last world's snow ids ({@link SnowMips}), with its engine. */
+   private static volatile SnowMips snow;
+
+   /** Voxy's insertUpdate begins: snow layers kept in the section's coarser levels (voxyKeepSnow, {@link SnowMips}). */
+   public static void keepSnow(Object engine, Object section) {
+      VoxyAccess access = get();
+      if (access == null) {
+         return;
+      }
+
+      try {
+         SnowMips known = snow;
+         if (known == null || !known.of(engine)) {
+            synchronized (SnowMips.class) {
+               known = snow;
+               if (known == null || !known.of(engine)) {
+                  known = access.snowOf(engine);
+                  snow = known;
+               }
+            }
+         }
+
+         known.keep((long[])access.data.get(section));
+      } catch (Throwable error) {
+         if (!snowFailed) {
+            snowFailed = true;
+            WorldgenAccelerator.LOG.warn("WGA Voxy LODs: voxyKeepSnow failed; Voxy's own coarse levels are kept (said once)", error);
+         }
+      }
+   }
+
+   private static volatile boolean snowFailed;
+
+   private SnowMips snowOf(Object engine) throws Throwable {
+      Object mapper = this.getMapper.invoke(engine);
+      int[] ids = new int[9];
+      for (int depth = 1; depth <= 8; depth++) {
+         ids[depth] = (int)this.blockId.invoke(mapper, LodBuilder.snow(depth));
+      }
+
+      // Its depth of 8 above is a snow block; the layers' own 8th is another state.
+      ids[0] = (int)this.blockId.invoke(mapper, net.minecraft.world.level.block.Blocks.SNOW.defaultBlockState()
+         .setValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS, 8));
+      // Snow on stone put through Voxy's own mips: a mod that keeps layers there (Layer Supported LOD) is left to it.
+      Object probe = this.createEmpty.invoke();
+      long[] data = (long[])this.data.get(probe);
+      int stone = (int)this.blockId.invoke(mapper, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+      java.util.Arrays.fill(data, 0, 4096, air(15));
+      java.util.Arrays.fill(data, 0, 256, id(0, stone, 0));
+      java.util.Arrays.fill(data, 256, 512, id(15, ids[1], 0));
+      this.mip.invoke(probe, mapper);
+      MethodHandle states = MethodHandles.lookup().unreflect(mapper.getClass().getMethod("getBlockStateFromBlockId", int.class))
+         .bindTo(mapper).asType(MethodType.methodType(BlockState.class, int.class));
+      return new SnowMips(engine, ids, SnowMips.block(data[4096]) == stone, block -> {
+         try {
+            return (BlockState)states.invokeExact(block);
+         } catch (Throwable error) {
+            throw new IllegalStateException("Voxy's block of id " + block, error);
+         }
+      });
    }
 
    /** Voxy's insertUpdate begins ({@link com.wgaccel.mixin.compat.VoxyCoarseInsertMixin}): the coarse sections over it split. */

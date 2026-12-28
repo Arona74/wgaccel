@@ -37,6 +37,11 @@ public final class CoarseSections {
       /** Its 32^3 ids, index y << 10 | z << 5 | x. */
       long[] data(Object section);
 
+      /** The same to read only (until this thread's next call): a section of one block all over may have no ids of its own yet. */
+      default long[] read(Object section) {
+         return this.data(section);
+      }
+
       /** The mask of its children with blocks: bit x | z << 1 | y << 2. */
       int children(Object section);
 
@@ -212,7 +217,7 @@ public final class CoarseSections {
                int mask = lvl == 0 ? 0 : engine.children(section);
                if (mask == 0) {
                   int base = sy >> lvl + 1 << 5;
-                  int top = top(engine.data(section), lvl, cx, cz);
+                  int top = top(engine.read(section), lvl, cx, cz);
                   if (top >= 0 && (base + top + 1 << lvl) - 1 >> 4 >= from) {
                      return Math.min(sy, (base + top + 1 << lvl) - 1 >> 4);
                   }
@@ -272,7 +277,7 @@ public final class CoarseSections {
    }
 
    private static int splitLeaf(Engine engine, Object section, int lvl, int sx, int sy, int sz) {
-      long[] data = engine.data(section);
+      long[] data = engine.read(section);
       int mask = 0;
       for (int o = 0; o < 8; o++) {
          int ox = (o & 1) * 16;
@@ -359,7 +364,7 @@ public final class CoarseSections {
                   continue;
                }
 
-               long[] data = engine.data(section);
+               long[] data = engine.read(section);
                int n = 16 >> lvl;
                int vx = (cx & (2 << lvl) - 1) * n;
                int vz = (cz & (2 << lvl) - 1) * n;
@@ -444,12 +449,13 @@ public final class CoarseSections {
          }
 
          for (int s = 0; s < sections.length; s++) {
-            long[] data = engine.data(sections[s]);
             boolean changed = false;
             int base = low + s << 5;
-            if ((base > highest || base + 31 < floor) && !any(data)) {
+            if ((base > highest || base + 31 < floor) && !any(engine.read(sections[s]))) {
                continue;
             }
+
+            long[] data = engine.data(sections[s]);
 
             for (int col = 0; col < Horizon.SIDE * Horizon.SIDE; col++) {
                int ground = h.ground[col];
@@ -746,7 +752,7 @@ public final class CoarseSections {
             if (sy > high) {
                // Cleared: its section may hold nothing any more.
                Object child = this.held(lvl - 1, cx >> lvl, sy, cz >> lvl).section;
-               with = this.engine.children(child) != 0 || any(this.engine.data(child)) ? mask | bit : mask & ~bit;
+               with = this.engine.children(child) != 0 || any(this.engine.read(child)) ? mask | bit : mask & ~bit;
             }
 
             if (with != mask) {

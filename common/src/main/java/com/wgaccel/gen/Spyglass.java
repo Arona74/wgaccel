@@ -169,7 +169,7 @@ final class Spyglass {
    private Section read(At at) {
       Object held = this.engine.acquire(at.lvl, at.x, at.y, at.z);
       try {
-         long[] data = this.engine.data(held);
+         long[] data = this.engine.read(held);
          byte[] highest = new byte[1024];
          java.util.Arrays.fill(highest, (byte)-1);
          int left = 1024;

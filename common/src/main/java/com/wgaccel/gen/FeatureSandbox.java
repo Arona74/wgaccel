@@ -53,6 +53,10 @@ final class FeatureSandbox {
       void set(int x, int y, int z, BlockState state, int run);
    }
 
+   private static final Heightmap.Types[] TYPES = Heightmap.Types.values();
+   /** The heightmaps that follow the blocks features set. */
+   private static final Heightmap.Types[] LIVE = {Heightmap.Types.WORLD_SURFACE, Heightmap.Types.OCEAN_FLOOR, Heightmap.Types.MOTION_BLOCKING,
+      Heightmap.Types.MOTION_BLOCKING_NO_LEAVES};
    private static final Set<String> SAID = ConcurrentHashMap.newKeySet();
 
    /**
@@ -296,6 +300,12 @@ final class FeatureSandbox {
       /** Which run set each of them last ({@link #current} when it did). */
       final it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap by = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
       int current;
+      /**
+       * The live heightmaps (by type's ordinal) of the columns a block was set in: the game's follow each block a feature
+       * sets, all but the two world-gen ones. Read as the bare ground's, whatever starts from them after Lithos's grass
+       * layers (its own vegetation fill, plants) started in the layer and placed nothing: whole chunks without plants.
+       */
+      final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<int[]> raised = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
       /** The chunk being decorated. */
       int cx;
       int cz;
@@ -358,15 +368,63 @@ final class FeatureSandbox {
             return this.blocks.getHeight(kept, x & 15, z & 15) + 1;
          }
 
+         if (type != Heightmap.Types.WORLD_SURFACE_WG && type != Heightmap.Types.OCEAN_FLOOR_WG && !this.raised.isEmpty()) {
+            int[] raised = this.raised.get(column(x, z));
+            if (raised != null) {
+               return raised[type.ordinal()];
+            }
+         }
+
+         return this.bare(type, x, z);
+      }
+
+      /** The heightmap before any feature. */
+      private int bare(Heightmap.Types type, int x, int z) {
          // One over the highest block the heightmap counts: the ground, or the water's top for those that count fluids.
          boolean fluids = type != Heightmap.Types.OCEAN_FLOOR && type != Heightmap.Types.OCEAN_FLOOR_WG;
          int top = fluids ? Math.max(this.columns.ground(x, z), this.columns.surface(x, z)) : this.columns.ground(x, z);
          return top + 1;
       }
 
+      private static long column(int x, int z) {
+         return (long)x << 32 | z & 0xFFFFFFFFL;
+      }
+
       void put(BlockPos pos, BlockState state) {
          this.set.put(pos.asLong(), state);
          this.by.put(pos.asLong(), this.current);
+         int x = pos.getX();
+         int y = pos.getY();
+         int z = pos.getZ();
+         int[] heights = this.raised.get(column(x, z));
+         if (heights == null) {
+            heights = new int[TYPES.length];
+            for (Heightmap.Types type : LIVE) {
+               heights[type.ordinal()] = this.bare(type, x, z);
+            }
+
+            this.raised.put(column(x, z), heights);
+         }
+
+         // As Heightmap.update: up to a block it counts set over it, down to the next one when its own goes.
+         for (Heightmap.Types type : LIVE) {
+            int top = heights[type.ordinal()];
+            if (y < top - 1) {
+               continue;
+            }
+
+            if (type.isOpaque().test(state)) {
+               heights[type.ordinal()] = y + 1;
+            } else if (y == top - 1) {
+               BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+               int below = y - 1;
+               while (below >= FeatureSandbox.this.minY && !type.isOpaque().test(this.state(at.set(x, below, z)))) {
+                  below--;
+               }
+
+               heights[type.ordinal()] = below + 1;
+            }
+         }
       }
 
       Holder<Biome> biome(int qx, int qy, int qz) {

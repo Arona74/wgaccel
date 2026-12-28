@@ -285,7 +285,7 @@ public final class WgaScreen extends CanvasScreen {
 
    /** The tab's settings (its Defaults button resets them). */
    private static final List<Setting<?>> LOD_SETTINGS = List.of(Config.VOXY_GENERATOR, Config.VOXY_RINGS, Config.VOXY_COARSE_FAR, Config.VOXY_HORIZON, Config.VOXY_HORIZON_FINE, Config.VOXY_SPYGLASS, Config.VOXY_PERFORMANCE, Config.VOXY_THREADS,
-      Config.VOXY_PAUSE_ABOVE_MSPT, Config.VOXY_CPU, Config.VOXY_HEIGHT_DITHER, Config.VOXY_STEP_SIDES, Config.VOXY_TREES, Config.VOXY_LITHOS, Config.VOXY_LITHOS_STRATA, Config.VOXY_LITHOS_LAYERED_STONE, Config.VOXY_LITHOS_CLIFF_STONE, Config.VOXY_LITHOS_GROUND_COVER, Config.VOXY_LITHOS_VEGETATION_FILL, Config.VOXY_ARBOREA_FORESTS, Config.VOXY_PLANTS, Config.VOXY_ARONA_LAYERS, Config.VOXY_STRUCTURES, Config.VOXY_TERRAIN_FEATURES, Config.VOXY_TERRAIN_COST_LIMIT, Config.VOXY_SNOW_DEPTH, Config.VOXY_WITH_VWG, Config.VOXY_VWG_TASKS, Config.VOXY_VWG_AFTER_RADIUS, Config.VOXY_REAL_CHUNKS, Config.VOXY_REAL_CHUNKS_RADIUS, Config.VOXY_PROGRESS, Config.VOXY_OVERLAY_CORNER,
+      Config.VOXY_PAUSE_ABOVE_MSPT, Config.VOXY_CPU, Config.VOXY_HEIGHT_DITHER, Config.VOXY_STEP_SIDES, Config.VOXY_TREES, Config.VOXY_LITHOS, Config.VOXY_LITHOS_STRATA, Config.VOXY_LITHOS_LAYERED_STONE, Config.VOXY_LITHOS_CLIFF_STONE, Config.VOXY_LITHOS_GROUND_COVER, Config.VOXY_LITHOS_VEGETATION_FILL, Config.VOXY_ARBOREA_FORESTS, Config.VOXY_PLANTS, Config.VOXY_ARONA_LAYERS, Config.VOXY_STRUCTURES, Config.VOXY_TERRAIN_FEATURES, Config.VOXY_TERRAIN_COST_LIMIT, Config.VOXY_SNOW_DEPTH, Config.VOXY_KEEP_SNOW, Config.VOXY_WITH_VWG, Config.VOXY_VWG_TASKS, Config.VOXY_VWG_AFTER_RADIUS, Config.VOXY_REAL_CHUNKS, Config.VOXY_REAL_CHUNKS_RADIUS, Config.VOXY_PROGRESS, Config.VOXY_OVERLAY_CORNER,
       Config.VOXY_OVERLAY_HIDE_WHEN_DONE, Config.VOXY_OVERLAY_ANIMATION, Config.VOXY_OVERLAY_SCALE, Config.VOXY_VIEW_LEGEND_SIDE);
 
    private int lods(List<Placed> widgets) {
@@ -318,7 +318,7 @@ public final class WgaScreen extends CanvasScreen {
       y += this.setting(widgets, Config.VOXY_HORIZON_FINE, "Finer horizon (chunks)",
          "The horizon in blocks of 8 from the last ring out to here, so the step down from the rings shows less. 0: off.", y);
       y += this.setting(widgets, Config.VOXY_SPYGLASS, "Spyglass detail",
-         "The distant land you look at through a spyglass is made next, in full detail out to 12,000 blocks, and stays that way.", y);
+         "The distant land you look at through a spyglass or a zoom mod is made next, in full detail out to 12,000 blocks, and stays that way.", y);
       y += this.setting(widgets, Config.VOXY_PERFORMANCE, "Performance",
          "How much of the CPU it takes. LOW: an eighth of the threads, low priority; MEDIUM: a quarter; HIGH: half; EXTREME: all but two;"
             + " DYNAMIC: HIGH for the first ring, MEDIUM for the second, LOW after (Voxy World Gen V2 gets more tasks as ours slows). Applies at once.", y);
@@ -370,6 +370,9 @@ public final class WgaScreen extends CanvasScreen {
       y += this.setting(widgets, Config.VOXY_SNOW_DEPTH, "Deep snow (FreeTerraForged)",
          "FreeTerraForged's smoothed snow: 1 to 8 layers or a snow block from its terrain's height, instead of one layer; small plants under deep snow covered. Cheap."
             + " FAR: all rings but the outermost; ALL: every ring. New LODs only (/wgaccel lod voxy reset).", y);
+      y += this.setting(widgets, Config.VOXY_KEEP_SNOW, "Keep thin snow far away",
+         "Voxy drops thin snow from its coarser levels, so snowy land turns green far away. On: it stays white, for real chunks too."
+            + " Land written from now on only (/wgaccel lod voxy reset for ours).", y);
       y += this.setting(widgets, Config.VOXY_STRUCTURES, "Structures (in progress)",
          "Villages, temples, outposts and ruins in the LODs: found from the seed and placed by their own code (underground ones left out)."
             + " Full-detail rings for now. New LODs only (/wgaccel lod voxy reset).", y);
