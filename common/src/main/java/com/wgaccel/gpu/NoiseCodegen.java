@@ -86,7 +86,7 @@ public final class NoiseCodegen {
              unsure[blockIdx.y * points + p] = u;
          }
          """);
-      return NoiseKernels.NOISE_UTIL + NoiseKernels.PERLIN + NoiseKernels.RIDGE + NoiseKernels.SIMPLEX + NoiseKernels.PERLIN2 + NoiseKernels.WORLEY
+      return NoiseKernels.LATTICE + NoiseKernels.NOISE_UTIL + NoiseKernels.PERLIN + NoiseKernels.RIDGE + NoiseKernels.SIMPLEX + NoiseKernels.PERLIN2 + NoiseKernels.WORLEY
          + NoiseKernels.JAVA_MATH + this.tables + NoiseKernels.TREES + this.code + kernel;
    }
 

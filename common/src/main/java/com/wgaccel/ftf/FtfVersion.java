@@ -76,6 +76,12 @@ public final class FtfVersion {
     */
    public static final boolean RIM_NEVER_LIFTS = atLeast("1.0.0073");
 
+   /**
+    * FreeTerraForged 1.0.0076 and later: Perlin and cubic noise at 2^31 lattice cells or more from the origin wrap around
+    * (NoiseLattice) instead of stopping at the last cell (NoiseKernels, FTF_LATTICE_WRAP).
+    */
+   public static final boolean LATTICE_WRAP = atLeast("1.0.0076");
+
    private FtfVersion() {
    }
 

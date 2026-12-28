@@ -392,7 +392,7 @@ public final class TileNoiseGpu {
       return table.program.climate;
    }
 
-   /** The climate's four values at the block column (macro biome, moisture, temperature, erosion) when the GPU made them sure. */
+   /** The climate's four values at the block column (macro biome or weirdness variant, moisture, temperature, erosion) when the GPU made them sure. */
    public static boolean climate(Table table, int worldX, int worldZ, float[] out) {
       int n = table.program.climate;
       if (n < 0 || table.program.epoch != EPOCH.get() || !table.contains(worldX, worldZ)) {

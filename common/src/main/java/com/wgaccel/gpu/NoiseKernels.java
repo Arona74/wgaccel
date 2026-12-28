@@ -6,10 +6,17 @@ package com.wgaccel.gpu;
  * bit-identical. Integer hashing uses unsigned arithmetic (Java's int wraps; C++ signed overflow is undefined).
  */
 public final class NoiseKernels {
+   /** Before the other sources: FreeTerraForged 1.0.0076's lattice wrap in Perlin and cubic noise, where it has it. */
+   public static final String LATTICE = com.wgaccel.ftf.FtfVersion.LATTICE_WRAP ? "#define FTF_LATTICE_WRAP 1\n" : "";
+
    /** FTF's NoiseUtil: floor, lerp, the 2D gradient hash, interpolation curves, clamp and map. */
    public static final String NOISE_UTIL = """
       __device__ __forceinline__ int ftf_floor(float f) {
           return f >= 0.0f ? (int)f : (int)f - 1;
+      }
+      /* NoiseLattice.wrappedIndex: the low 32 bits of the lattice cell (all 0 from 2^63 on). */
+      __device__ __forceinline__ int ftf_wrapped(float f) {
+          return fabsf(f) >= 9223372036854775808.0f ? 0 : (int)(long long)floorf(f);
       }
       __device__ __forceinline__ float ftf_lerp(float a, float b, float alpha) {
           return a + alpha * (b - a);
@@ -42,14 +49,28 @@ public final class NoiseKernels {
    /** FTF's Perlin module: octaves of gradient noise (it uses its own stored seed, not the one passed in). */
    public static final String PERLIN = """
       __device__ float ftf_perlin_sample(float x, float y, int seed, int interp) {
-          int x2 = ftf_floor(x);
-          int y2 = ftf_floor(y);
+          int x2;
+          int y2;
+          float xd0;
+          float yd0;
+      #ifdef FTF_LATTICE_WRAP
+          if (fabsf(x) >= 2147483648.0f || fabsf(y) >= 2147483648.0f) {
+              x2 = ftf_wrapped(x);
+              y2 = ftf_wrapped(y);
+              xd0 = fabsf(x) >= 2147483648.0f ? 0.0f : x - (float)x2;
+              yd0 = fabsf(y) >= 2147483648.0f ? 0.0f : y - (float)y2;
+          } else
+      #endif
+          {
+              x2 = ftf_floor(x);
+              y2 = ftf_floor(y);
+              xd0 = x - (float)x2;
+              yd0 = y - (float)y2;
+          }
           int x3 = x2 + 1;
           int y3 = y2 + 1;
-          float xs = ftf_interp(interp, x - (float)x2);
-          float ys = ftf_interp(interp, y - (float)y2);
-          float xd0 = x - (float)x2;
-          float yd0 = y - (float)y2;
+          float xs = ftf_interp(interp, xd0);
+          float ys = ftf_interp(interp, yd0);
           float xd2 = xd0 - 1.0f;
           float yd2 = yd0 - 1.0f;
           float xf0 = ftf_lerp(ftf_grad_coord_2d(seed, x2, y2, xd0, yd0), ftf_grad_coord_2d(seed, x3, y2, xd2, yd0), xs);
@@ -177,14 +198,28 @@ public final class NoiseKernels {
    /** FTF's Perlin2: Perlin with the 32-entry gradient table (GRAD_2D_24); it uses its own stored seed. Needs SIMPLEX. */
    public static final String PERLIN2 = """
       __device__ float ftf_perlin2_sample(const float* g24, float x, float y, int seed, int interp) {
-          int x2 = ftf_floor(x);
-          int y2 = ftf_floor(y);
+          int x2;
+          int y2;
+          float xd0;
+          float yd0;
+      #ifdef FTF_LATTICE_WRAP
+          if (fabsf(x) >= 2147483648.0f || fabsf(y) >= 2147483648.0f) {
+              x2 = ftf_wrapped(x);
+              y2 = ftf_wrapped(y);
+              xd0 = fabsf(x) >= 2147483648.0f ? 0.0f : x - (float)x2;
+              yd0 = fabsf(y) >= 2147483648.0f ? 0.0f : y - (float)y2;
+          } else
+      #endif
+          {
+              x2 = ftf_floor(x);
+              y2 = ftf_floor(y);
+              xd0 = x - (float)x2;
+              yd0 = y - (float)y2;
+          }
           int x3 = x2 + 1;
           int y3 = y2 + 1;
-          float xs = ftf_interp(interp, x - (float)x2);
-          float ys = ftf_interp(interp, y - (float)y2);
-          float xd0 = x - (float)x2;
-          float yd0 = y - (float)y2;
+          float xs = ftf_interp(interp, xd0);
+          float ys = ftf_interp(interp, yd0);
           float xd2 = xd0 - 1.0f;
           float yd2 = yd0 - 1.0f;
           float xf0 = ftf_lerp(ftf_grad_coord_2d_24(g24, seed, x2, y2, xd0, yd0), ftf_grad_coord_2d_24(g24, seed, x3, y2, xd2, yd0), xs);
@@ -397,16 +432,30 @@ public final class NoiseKernels {
           return t * t * t * p + t * t * (a - b - p) + t * (c - a) + b;
       }
       __device__ float ftf_cubic_sample(float x, float y, int seed) {
-          int x2 = ftf_floor(x);
-          int y2 = ftf_floor(y);
+          int x2;
+          int y2;
+          float xs;
+          float ys;
+      #ifdef FTF_LATTICE_WRAP
+          if (fabsf(x) >= 2147483648.0f || fabsf(y) >= 2147483648.0f) {
+              x2 = ftf_wrapped(x);
+              y2 = ftf_wrapped(y);
+              xs = fabsf(x) >= 2147483648.0f ? 0.0f : x - (float)x2;
+              ys = fabsf(y) >= 2147483648.0f ? 0.0f : y - (float)y2;
+          } else
+      #endif
+          {
+              x2 = ftf_floor(x);
+              y2 = ftf_floor(y);
+              xs = x - (float)x2;
+              ys = y - (float)y2;
+          }
           int x3 = x2 - 1;
           int y3 = y2 - 1;
           int x4 = x2 + 1;
           int y4 = y2 + 1;
           int x5 = x2 + 2;
           int y5 = y2 + 2;
-          float xs = x - (float)x2;
-          float ys = y - (float)y2;
           return ftf_cubic_lerp(
               ftf_cubic_lerp(ftf_val_coord_2d(seed, x3, y3), ftf_val_coord_2d(seed, x2, y3), ftf_val_coord_2d(seed, x4, y3), ftf_val_coord_2d(seed, x5, y3), xs),
               ftf_cubic_lerp(ftf_val_coord_2d(seed, x3, y2), ftf_val_coord_2d(seed, x2, y2), ftf_val_coord_2d(seed, x4, y2), ftf_val_coord_2d(seed, x5, y2), xs),

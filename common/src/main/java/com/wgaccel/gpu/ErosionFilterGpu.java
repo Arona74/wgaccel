@@ -3,6 +3,7 @@ package com.wgaccel.gpu;
 import com.wgaccel.Config;
 import com.wgaccel.WorldgenAccelerator;
 import com.wgaccel.platform.Names;
+import com.wgaccel.ftf.FtfVariant;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
@@ -944,6 +945,7 @@ public final class ErosionFilterGpu {
     * and the magnitude is at least 0.055. 1.0.0041: the magnitude goes from 0.055 to 2/3 over sediment -0.6..0.55, macroBiomeId
     * only chooses the sign, and river, lake and wetland water gets an erosion of at least -0.37.
     * 1.0.0059: {@link #landWeirdness} for land, and sea water's weirdness from macroBiomeId (river, lake and wetland water: 0).
+    * 1.0.0079: Cell.weirdnessVariant in place of macroBiomeId ({@link FtfVariant}).
     */
    private static void weirdness(Params p, Cell cell) {
       boolean water = cell.erosionMask || cell.height <= p.ground;
@@ -963,7 +965,7 @@ public final class ErosionFilterGpu {
                }
             } else if (p.v59) {
                // ReferenceWeirdness.forOcean.
-               cell.weirdness = NoiseUtil.clamp((cell.macroBiomeId - 0.5F) * 3.0F, -1.0F, 1.0F) * 0.65F;
+               cell.weirdness = FtfVariant.sea(cell) * 0.65F;
             }
          }
       } else if (p.v59 && (cell.terrain == TerrainType.VOLCANO_PIPE || cell.erosion <= -0.38F)) {
@@ -971,7 +973,7 @@ public final class ErosionFilterGpu {
       } else if (p.v41) {
          float t = NoiseUtil.clamp((cell.sediment - -0.60F) / (0.55F - -0.60F), 0.0F, 1.0F);
          float magnitude = NoiseUtil.lerp(0.055F, 2.0F / 3.0F, t);
-         cell.weirdness = cell.macroBiomeId >= 0.5F ? magnitude : -magnitude;
+         cell.weirdness = FtfVariant.positive(cell) ? magnitude : -magnitude;
       } else if (p.v27) {
          float magnitude = NoiseUtil.clamp(0.35F + 0.45F * cell.sediment, 0.055F, 0.95F);
          float macroBias = NoiseUtil.clamp((cell.macroBiomeId - 0.5F) * 2.0F, -1.0F, 1.0F);
@@ -990,7 +992,7 @@ public final class ErosionFilterGpu {
     * less (from 0 on dry valley floors through the peaks' 2/3 to 0.94 on the highest crests).
     */
    private static float landWeirdness(Cell cell) {
-      float sign = cell.macroBiomeId >= 0.5F ? 1.0F : -1.0F;
+      float sign = FtfVariant.positive(cell) ? 1.0F : -1.0F;
       if (cell.terrain == TerrainType.VOLCANO_PIPE) {
          return sign * 0.85F;
       }

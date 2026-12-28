@@ -25,7 +25,7 @@ import org.lwjgl.system.MemoryUtil;
  */
 public final class NoiseCheck {
    private static final int POINTS = 4096;
-   private static final String SOURCE = NoiseKernels.NOISE_UTIL + NoiseKernels.PERLIN + NoiseKernels.RIDGE + NoiseKernels.SIMPLEX + NoiseKernels.PERLIN2 + NoiseKernels.WORLEY + NoiseKernels.PERLIN_CHECK;
+   private static final String SOURCE = NoiseKernels.LATTICE + NoiseKernels.NOISE_UTIL + NoiseKernels.PERLIN + NoiseKernels.RIDGE + NoiseKernels.SIMPLEX + NoiseKernels.PERLIN2 + NoiseKernels.WORLEY + NoiseKernels.PERLIN_CHECK;
 
    private NoiseCheck() {
    }

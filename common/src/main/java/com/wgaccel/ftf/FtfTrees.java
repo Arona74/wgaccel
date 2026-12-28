@@ -1,6 +1,5 @@
 package com.wgaccel.ftf;
 
-import com.wgaccel.mixin.ftf.FastPoissonAccessor;
 import etcodehome.freeterraforged.world.worldgen.FTFRandomState;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.WorldLookup;
 import etcodehome.freeterraforged.world.worldgen.feature.placement.poisson.BiomeVariance;
@@ -37,7 +36,7 @@ import net.minecraft.world.level.levelgen.placement.PlacementModifier;
  *   <li>A biome's features as FreeTerraForged decorates it: its plan applies its biome modifiers (its own trees in place
  *   of vanilla's: PresetBiomeModifierData, customBiomeFeatures), which the biome's own settings do not show.
  *   <li>Its Poisson-disk placement (FastPoissonModifier: forests' trees at least a radius apart, denser and sparser by a
- *   noise and towards biome edges), from the seed and chunk (FastPoissonAccessor).
+ *   noise and, before 1.0.0079, towards biome edges), from the seed and chunk ({@link Poisson}).
  * </ul>
  */
 public final class FtfTrees {
@@ -62,18 +61,56 @@ public final class FtfTrees {
       return modifier.getClass().getName().equals("etcodehome.freeterraforged.world.worldgen.feature.placement.LegacyCountExtraModifier");
    }
 
+   /**
+    * FastPoissonModifier's own spots in a chunk from the seed and chunk alone (private; its getPositions(PlacementContext...)
+    * asks the level for the chunk, a chunk load off the server thread): with the biome lookup and its biomeFade before
+    * FreeTerraForged 1.0.0079, without them since.
+    */
+   private static final class Poisson {
+      static final java.lang.reflect.Method POSITIONS;
+      static final java.lang.reflect.Field BIOME_FADE;
+
+      static {
+         java.lang.reflect.Method positions;
+         java.lang.reflect.Field fade = null;
+         try {
+            try {
+               positions = FastPoissonModifier.class.getDeclaredMethod("getPositions", int.class, long.class, int.class, int.class);
+            } catch (NoSuchMethodException older) {
+               positions = FastPoissonModifier.class.getDeclaredMethod("getPositions", int.class, long.class, int.class, int.class, WorldLookup.class);
+               fade = FastPoissonModifier.class.getDeclaredField("biomeFade");
+               fade.setAccessible(true);
+            }
+         } catch (ReflectiveOperationException changed) {
+            throw new ExceptionInInitializerError(changed);
+         }
+
+         positions.setAccessible(true);
+         POSITIONS = positions;
+         BIOME_FADE = fade;
+      }
+   }
+
    /** The Poisson placement's spots in chunk (cx, cz), as its getPositions works them out (seed, chunk, biome fade). */
+   @SuppressWarnings("unchecked")
    public static Stream<BlockPos> poissonPositions(PlacementModifier modifier, ServerLevel level, int cx, int cz) {
-      FastPoissonAccessor poisson = (FastPoissonAccessor)modifier;
       long levelSeed = level.getSeed();
       int seed = (int)levelSeed + 234523;
-      WorldLookup lookup = null;
-      if (poisson.wgaccel$biomeFade() > BiomeVariance.MIN_FADE && (Object)level.getChunkSource().randomState() instanceof FTFRandomState state
-         && state.generatorContext() != null) {
-         lookup = state.generatorContext().lookup;
-      }
+      try {
+         if (Poisson.BIOME_FADE == null) {
+            return (Stream<BlockPos>)Poisson.POSITIONS.invoke(modifier, seed, levelSeed, cx, cz);
+         }
 
-      return poisson.wgaccel$positions(seed, levelSeed, cx, cz, lookup);
+         WorldLookup lookup = null;
+         if (Poisson.BIOME_FADE.getFloat(modifier) > BiomeVariance.MIN_FADE && (Object)level.getChunkSource().randomState() instanceof FTFRandomState state
+            && state.generatorContext() != null) {
+            lookup = state.generatorContext().lookup;
+         }
+
+         return (Stream<BlockPos>)Poisson.POSITIONS.invoke(modifier, seed, levelSeed, cx, cz, lookup);
+      } catch (ReflectiveOperationException failure) {
+         throw new IllegalStateException("FreeTerraForged's tree placement", failure);
+      }
    }
 
    /** A template's blocks in one mirror and rotation, relative to its origin (air left out). */

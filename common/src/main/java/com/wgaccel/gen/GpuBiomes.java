@@ -949,7 +949,7 @@ public final class GpuBiomes {
 
    /**
     * C1: the chunk's 16 quart columns' providers as FreeTerraForged chooses them (the region cell of the column by
-    * WorldLookup.applyBiomeRegion, then the plan's spatial resolver), into the job (0 for an unknown domain) and known
+    * WorldLookup.applyBiomeRegion, from 1.0.0079 Climate.resolveProviderCell, then the plan's spatial resolver), into the job (0 for an unknown domain) and known
     * (-1 there: the CPU's); false without a context yet.
     */
    static boolean regions(BiomeGpu.Job job, int[] known, BiomeTable table, int quartX, int quartZ) {
@@ -963,16 +963,31 @@ public final class GpuBiomes {
          (etcodehome.freeterraforged.world.worldgen.runtime.WorldgenPlans.SpatialResolver)table.spatialResolver;
       etcodehome.freeterraforged.concurrent.Resource<etcodehome.freeterraforged.world.worldgen.cell.Cell> resource = etcodehome.freeterraforged.world.worldgen.cell.Cell.getResource();
       try {
+         Object climate = com.wgaccel.ftf.FtfProviderCells.present()
+            ? com.wgaccel.ftf.FtfProviderCells.climate((etcodehome.freeterraforged.world.worldgen.GeneratorContext)context) : null;
          for (int qx = 0; qx < 4; qx++) {
             for (int qz = 0; qz < 4; qz++) {
-               etcodehome.freeterraforged.world.worldgen.cell.Cell cell = resource.get().reset();
-               lookup.applyBiomeRegion(cell, (quartX + qx) << 2, (quartZ + qz) << 2);
-               Object domain = resolver.resolve(cell.biomeRegionX, cell.biomeRegionZ).domain();
+               long regionX;
+               long regionZ;
+               if (climate != null) {
+                  long packed = com.wgaccel.ftf.FtfProviderCells.resolve(climate, (quartX + qx) << 2, (quartZ + qz) << 2);
+                  regionX = etcodehome.freeterraforged.world.worldgen.util.PosUtil.unpackLeft(packed);
+                  regionZ = etcodehome.freeterraforged.world.worldgen.util.PosUtil.unpackRight(packed);
+               } else {
+                  etcodehome.freeterraforged.world.worldgen.cell.Cell cell = resource.get().reset();
+                  lookup.applyBiomeRegion(cell, (quartX + qx) << 2, (quartZ + qz) << 2);
+                  regionX = cell.biomeRegionX;
+                  regionZ = cell.biomeRegionZ;
+               }
+
+               Object domain = resolver.resolve(regionX, regionZ).domain();
                int k = table.providerId.equals(domain) ? 0 : table.extraIds.indexOf(domain) + 1;
                known[qx * 4 + qz] = k > 0 || table.providerId.equals(domain) ? k : -1;
                job.provider[qx * 4 + qz] = Math.max(0, known[qx * 4 + qz]);
             }
          }
+      } catch (ReflectiveOperationException changed) {
+         throw new LinkageError("FreeTerraForged's climate", changed);
       } catch (IllegalStateException closed) {
          if (decorContext == context) {
             decorContext = null;
