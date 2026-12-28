@@ -69,6 +69,10 @@ public final class FtfSurfaceEnvelope {
    }
 
    public static int minimumSurfaceY(Object lookup, boolean accurate, int quartX, int quartZ, IntSupplier make) {
+      if (FtfHorizon.active()) {
+         return make.getAsInt();
+      }
+
       if (off || !Config.FTF_SHARED_CHUNK_CELLS.get() || !FtfSlowPaths.surfaceEnvelope()) {
          return make.getAsInt();
       }
@@ -115,6 +119,10 @@ public final class FtfSurfaceEnvelope {
    }
 
    public static int blockHeight(Object context, int x, int z, IntSupplier make) {
+      if (FtfHorizon.active()) {
+         return make.getAsInt();
+      }
+
       if (off || !Config.FTF_SHARED_CHUNK_CELLS.get() || !FtfSlowPaths.surfaceEnvelope()) {
          return make.getAsInt();
       }

@@ -1,0 +1,210 @@
+package com.wgaccel.ftf;
+
+import etcodehome.freeterraforged.world.worldgen.FTFRandomState;
+import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
+import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.WorldLookup;
+import net.minecraft.core.Holder;
+import net.minecraft.core.QuartPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.levelgen.RandomState;
+
+/**
+ * FreeTerraForged's terrain for single columns far apart, straight from its heightmap (no stand-in chunk, no GPU): the ground
+ * height and the biome, for the horizon ring of the Voxy LODs. Not eroded: the region filters are left out, as in {@link
+ * FtfLodCells}. A column's block coordinates are multiples of 4 (the biome's cell is then the same column's).
+ */
+public final class FtfHorizon {
+   private static final boolean FTF = com.wgaccel.platform.Platform.get().isModLoaded("freeterraforged");
+   private final ServerLevel level;
+   private final RandomState random;
+   private final WorldLookup lookup;
+   private final GeneratorContext context;
+
+   private FtfHorizon(ServerLevel level, RandomState random, GeneratorContext context) {
+      this.level = level;
+      this.random = random;
+      this.context = context;
+      this.lookup = context.lookup;
+   }
+
+   /** Null: not a FreeTerraForged world. */
+   public static FtfHorizon of(ServerLevel level) {
+      return FTF ? Inner.make(level) : null;
+   }
+
+   /** Its FreeTerraForged classes are only touched with the mod installed. */
+   private static final class Inner {
+      static FtfHorizon make(ServerLevel level) {
+         RandomState random = level.getChunkSource().randomState();
+         if (!((Object)random instanceof FTFRandomState ftf) || !ftf.isTerraForged()) {
+            return null;
+         }
+
+         GeneratorContext context = ftf.generatorContext();
+         return context == null || context.lookup == null ? null : new FtfHorizon(level, random, context);
+      }
+   }
+
+   /** Column (x, z)'s cell without its rivers: working those out builds the river network of every continent touched. */
+   private Cell cell(int x, int z) {
+      Kept kept = this.kept.get();
+      int at = (x * 0x9E3779B1 ^ z * 0x85EBCA77) >>> 21;
+      Cell cell = kept.cells[at];
+      if (cell != null && kept.x[at] == x && kept.z[at] == z) {
+         return cell;
+      }
+
+      cell = this.make(x, z);
+      kept.cells[at] = cell;
+      kept.x[at] = x;
+      kept.z[at] = z;
+      return cell;
+   }
+
+   /** A thread's last cells: a chunk's surface asks for the same few columns at every height. */
+   private static final class Kept {
+      final Cell[] cells = new Cell[2048];
+      final int[] x = new int[2048];
+      final int[] z = new int[2048];
+   }
+
+   private final ThreadLocal<Kept> kept = ThreadLocal.withInitial(Kept::new);
+
+   private Cell make(int x, int z) {
+      Cell cell = new Cell();
+      etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap heightmap = this.lookup.getHeightmap();
+      heightmap.applyTerrain(cell, x, z);
+      heightmap.applyClimate(cell, x, z, true);
+      return cell;
+   }
+
+   /** The ground's top block at column (x, z). */
+   public int ground(int x, int z) {
+      return this.context.levels.scale(this.cell(x, z).height);
+   }
+
+   // CellSampler.pushLookupOverride (not in the FreeTerraForged the build compiles against): this thread's cells for biomes.
+   private static final java.lang.reflect.Method PUSH;
+   private static final Class<?> OVERRIDE;
+   /** WorldgenThreadCaches.clearCurrentThread, null when this FreeTerraForged has none. */
+   private static final java.lang.reflect.Method FORGET;
+
+   static {
+      java.lang.reflect.Method push = null;
+      Class<?> override = null;
+      if (FTF) {
+         try {
+            ClassLoader loader = FtfHorizon.class.getClassLoader();
+            String sampler = "etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler";
+            override = Class.forName(sampler + "$LookupOverride", false, loader);
+            for (java.lang.reflect.Method method : Class.forName(sampler, false, loader).getMethods()) {
+               push = method.getName().equals("pushLookupOverride") ? method : push;
+            }
+         } catch (ReflectiveOperationException | LinkageError older) {
+            push = null;
+         }
+      }
+
+      java.lang.reflect.Method forget = null;
+      if (push != null) {
+         try {
+            forget = Class.forName("etcodehome.freeterraforged.world.worldgen.WorldgenThreadCaches", false, FtfHorizon.class.getClassLoader()).getMethod("clearCurrentThread");
+         } catch (ReflectiveOperationException | LinkageError older) {
+            // Its caches are elsewhere.
+         }
+      }
+
+      FORGET = forget;
+      PUSH = push;
+      OVERRIDE = override;
+   }
+
+   /** The land whose river-free cells this thread uses now ({@link #with}). */
+   private static final ThreadLocal<FtfHorizon> ACTIVE = new ThreadLocal<>();
+   private static final java.util.concurrent.atomic.AtomicInteger USERS = new java.util.concurrent.atomic.AtomicInteger();
+
+   /** Inside {@link #with}: a stand-in chunk's cell made without rivers too ({@link FtfLodCells}); false: not inside. */
+   static boolean fill(Cell cell, int x, int z) {
+      FtfHorizon active = ACTIVE.get();
+      if (active == null) {
+         return false;
+      }
+
+      cell.copyFrom(active.cell(x, z));
+      return true;
+   }
+
+   /** Runs with this thread's FreeTerraForged cells (what the biomes read) made without rivers, where that is possible. */
+   public void with(Runnable work) {
+      USERS.incrementAndGet();
+      forget();
+      ACTIVE.set(this);
+      try {
+         this.withLookup(work);
+      } finally {
+         ACTIVE.remove();
+         forget();
+         USERS.decrementAndGet();
+      }
+   }
+
+   /** What FreeTerraForged keeps per thread (heights without rivers must not meet those with). */
+   private static void forget() {
+      if (FORGET != null) {
+         try {
+            FORGET.invoke(null);
+         } catch (ReflectiveOperationException failure) {
+            throw new IllegalStateException("FreeTerraForged's thread caches", failure);
+         }
+      }
+   }
+
+   /** Inside {@link #with} on this thread. */
+   public static boolean active() {
+      return USERS.get() != 0 && ACTIVE.get() != null;
+   }
+
+   /** FreeTerraForged's heightmap asked for a column inside {@link #with}: made without its rivers. False: not inside. */
+   public static boolean dry(etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap heightmap, Cell cell, float x, float z, boolean climate) {
+      if (!active()) {
+         return false;
+      }
+
+      heightmap.applyTerrain(cell, x, z);
+      heightmap.applyClimate(cell, x, z, climate);
+      return true;
+   }
+
+   private void withLookup(Runnable work) {
+      if (PUSH == null) {
+         work.run();
+         return;
+      }
+
+      Object lookup = java.lang.reflect.Proxy.newProxyInstance(OVERRIDE.getClassLoader(), new Class<?>[]{OVERRIDE}, (proxy, method, args) -> {
+         if (args == null || args.length != 3) {
+            return method.getReturnType() == int.class ? (Object)System.identityHashCode(proxy) : method.getReturnType() == boolean.class ? (Object)(proxy == args[0]) : "WGA horizon";
+         }
+
+         return this.cell((Integer)args[0], (Integer)args[1]);
+      });
+      try (AutoCloseable scope = (AutoCloseable)PUSH.invoke(null, this.lookup, lookup)) {
+         work.run();
+      } catch (RuntimeException failure) {
+         throw failure;
+      } catch (Exception failure) {
+         throw new IllegalStateException("FreeTerraForged's cells", failure);
+      }
+   }
+
+   public int waterLevel() {
+      return this.context.levels.waterLevel;
+   }
+
+   public Holder<Biome> biome(int x, int y, int z) {
+      return this.level.getChunkSource().getGenerator().getBiomeSource()
+         .getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(y), QuartPos.fromBlock(z), this.random.sampler());
+   }
+}

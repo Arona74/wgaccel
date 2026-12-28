@@ -79,6 +79,12 @@ public final class WgaCommands {
                      .executes(context -> lodBench(context, com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "radius"),
                         com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "threads"),
                         com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "stride")))))))
+            .then(Commands.literal("horizon").then(Commands.argument("radius", com.mojang.brigadier.arguments.IntegerArgumentType.integer(16, 4096))
+               .then(Commands.argument("threads", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 16))
+                  .executes(context -> lodHorizon(context, com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "radius"),
+                     com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "threads"), false))
+                  .then(Commands.literal("fine").executes(context -> lodHorizon(context, com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "radius"),
+                     com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "threads"), true))))))
             .then(Commands.literal("dh")
                .executes(context -> lodDh(context, 4, 16, 4))
                .then(Commands.argument("detail", com.mojang.brigadier.arguments.IntegerArgumentType.integer(0, 12))
@@ -190,6 +196,16 @@ public final class WgaCommands {
       }
 
       out.accept(com.wgaccel.gen.VoxyAuto.viewRadius() > 0 ? "WGA LOD view: on" : "WGA LOD view: on (the generator has no rings yet)");
+      return 1;
+   }
+
+   /** {@code /wgaccel lod horizon <radius> <threads> [fine]}: voxyHorizon's land timed, without Voxy, and drawn to a picture. */
+   private static int lodHorizon(CommandContext<CommandSourceStack> context, int radius, int threads, boolean fine) {
+      java.util.function.Consumer<String> report = reporter(context);
+      net.minecraft.server.level.ServerLevel level = context.getSource().getLevel();
+      Thread bench = new Thread(() -> com.wgaccel.gen.VoxyHorizon.bench(level, radius, threads, fine, report), "WGA horizon bench");
+      bench.setDaemon(true);
+      bench.start();
       return 1;
    }
 

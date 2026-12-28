@@ -53,6 +53,10 @@ public record VoxyProgress(String source, State state, String why, List<Ring> ri
             return "1 column / " + this.stride + " blocks";
          }
 
+         if (this.stride == VoxyHorizon.FINE_STRIDE) {
+            return "blocks of 8";
+         }
+
          int step = this.stride / 16;
          return "1 column / " + step + "x" + step + " chunks";
       }

@@ -135,18 +135,67 @@ public final class VoxyAuto {
    private Boolean vwgHeld;
    private int vwgTasks = -1;
    /** Each detail's rate (chunks/s, by stride; an average over about 5 s of the time its ring was being made). */
-   private final Map<Integer, Double> strideRates = new ConcurrentHashMap<>();
+   private final Map<Integer, Rate> strideRates = new ConcurrentHashMap<>();
+
+   /** An average over about 20 s that starts right: a ring's first steps (no tile finished yet) do not hold it down. */
+   private record Rate(double sum, double weight) {
+      Rate add(double instant, double w) {
+         return new Rate(this.sum + (instant - this.sum) * w, this.weight + (1.0 - this.weight) * w);
+      }
+
+      double value() {
+         return this.sum / this.weight;
+      }
+   }
    /** The plan and its rings' counts at the last scheduler step (for the rates). */
    private Plan ratePlan;
    private long[] rateDone;
    private long rateTime;
 
-   /** The tiles to make, in order, and the rings' counts. */
-   private record Plan(List<Job> jobs, AtomicInteger next, int[] radii, int[] strides, long[] totals, LongAdder[] done, List<int[]> centres, String rings) {
+   /** Rings together ({@link #waves}): how much of a ring is done when the next one starts. */
+   private static final double NEXT_RING_AT = 0.66;
+
+   /** The tiles to make, in order, and the rings' counts; with waves, the turn ({@link Job}) each ring starts at. */
+   private record Plan(List<Job> jobs, AtomicInteger next, int[] radii, int[] strides, long[] totals, LongAdder[] done, List<int[]> centres, String rings,
+      Far far, boolean waves, double[] starts) {
+      /** The outermost of voxyRings' (voxyHorizonFine's comes after it). */
+      int last() {
+         int last = this.radii.length - 1;
+         return last >= 0 && this.strides[last] == VoxyHorizon.FINE_STRIDE ? last - 1 : last;
+      }
    }
 
-   /** One tile of a ring: its chunks in the ring counted for the progress. */
-   private record Job(int ring, int stride, int tx, int tz, long distance, int chunks) {
+   /**
+    * voxyHorizon's tiles, nearest first ({@link VoxyHorizon}): the first {@code inner} of them, where the rings go, before
+    * the rings; the others beside them, on half the threads.
+    */
+   private record Far(int radius, List<Job> jobs, int inner, AtomicInteger next, int total, LongAdder done) {
+      boolean finished() {
+         return this.done.sum() >= this.total;
+      }
+   }
+
+   /** The horizon's tiles among the done ones: as strides no ring has. */
+   private static final int HORIZON = VoxyHorizon.STRIDE;
+
+   /** Chunks per side of a tile at a stride, the horizon's too. */
+   private static int unit(int stride) {
+      return stride > 256 ? VoxyHorizon.UNIT : VoxyWriter.unit(stride);
+   }
+
+   private volatile VoxyHorizon horizon;
+   private boolean horizonAsked;
+   /** Its columns would come from the CPU: not made this session. */
+   private volatile boolean horizonOff;
+   private long horizonSince;
+   /** Once a session: later ones are the strips a moving player uncovers. */
+   private boolean horizonLogged;
+
+   /**
+    * One tile of a ring: its chunks in the ring counted for the progress. turn, with waves: where its ring starts plus the
+    * share of the ring made before it in this plan.
+    */
+   private record Job(int ring, int stride, int tx, int tz, long distance, int chunks, double turn) {
    }
 
    private VoxyAuto(MinecraftServer server) {
@@ -355,6 +404,7 @@ public final class VoxyAuto {
          double seconds = (now - times[oldest]) / 1.0e9;
          double rate = seconds > 0.4 ? Math.max(0L, counts[(sample - 1) % counts.length] - counts[oldest]) / seconds : 0.0;
          this.measureRings(now);
+         this.logHorizon(this.plan);
          VoxyProgress progress = this.progress(this.state == VoxyProgress.State.RUNNING ? rate : 0.0);
          if (progress != null && !VoxyLodGenerator.running()) {
             VoxyProgress.publish(progress);
@@ -455,7 +505,8 @@ public final class VoxyAuto {
       }
 
       this.readVwg();
-      String rings = String.join(",", Config.VOXY_RINGS.get()) + "|vwg " + this.vwgRadius;
+      String rings = String.join(",", Config.VOXY_RINGS.get()) + "|vwg " + this.vwgRadius + "|" + this.waves() + "|" + Config.VOXY_HORIZON_FINE.get() + "|"
+         + this.horizonRadius();
       Plan plan = this.plan;
       if (plan == null || !plan.rings.equals(rings) || moved(plan.centres, centres)) {
          this.plan = this.plan(centres, rings);
@@ -779,22 +830,156 @@ public final class VoxyAuto {
       return rings;
    }
 
+   /** voxyHorizon's radius now, in chunks: 0 when off or not possible here, at most what Voxy draws. */
+   private int horizonRadius() {
+      int radius = Config.VOXY_COARSE_FAR.get() && !this.horizonOff ? Config.VOXY_HORIZON.get() : 0;
+      if (radius <= 0) {
+         return 0;
+      }
+
+      if (!this.horizonAsked) {
+         this.horizonAsked = true;
+         this.horizon = CoarseSections.use() ? VoxyHorizon.of(this.writer) : null;
+         if (this.horizon == null) {
+            WorldgenAccelerator.LOG.info(LevelLogger.ALWAYS, "WGA Voxy LOD generator: no horizon (voxyHorizon): it needs a FreeTerraForged world");
+         }
+      }
+
+      return this.horizon == null ? 0 : Math.min(radius, VoxyHorizon.drawn());
+   }
+
+   /**
+    * voxyCoarseFar: a ring starts once the one inside it is at {@link #NEXT_RING_AT}, then both go on together. Not where something counts on the near ones being done first:
+    * DYNAMIC's speeds, Voxy World Gen V2 held until then.
+    */
+   private boolean waves() {
+      if (!Config.VOXY_COARSE_FAR.get() || Config.VOXY_PERFORMANCE.get() == Config.VoxyPerformance.DYNAMIC || this.writer.target.coarse() == null) {
+         return false;
+      }
+
+      VwgControl.Own own = this.vwg.own();
+      return own == null || !own.enabled() || Config.VOXY_WITH_VWG.get() != Config.VoxyWithVwg.AFTER;
+   }
+
+   private Far far(List<int[]> centres, int radius, int rings) {
+      int unit = VoxyHorizon.UNIT;
+      List<Job> jobs = new ArrayList<>();
+      it.unimi.dsi.fastutil.longs.LongOpenHashSet seen = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+      long reach = (long)(radius + unit) * (radius + unit);
+      int total = 0;
+      for (int[] centre : radius > 0 ? centres : List.<int[]>of()) {
+         for (int tx = Math.floorDiv(centre[0] - radius, unit); tx <= Math.floorDiv(centre[0] + radius, unit); tx++) {
+            for (int tz = Math.floorDiv(centre[1] - radius, unit); tz <= Math.floorDiv(centre[1] + radius, unit); tz++) {
+               long nearest = Long.MAX_VALUE;
+               for (int[] c : centres) {
+                  long dx = tx * unit + unit / 2 - c[0];
+                  long dz = tz * unit + unit / 2 - c[1];
+                  nearest = Math.min(nearest, dx * dx + dz * dz);
+               }
+
+               // Voxy draws a circle.
+               if (nearest > reach || !seen.add(key(HORIZON, tx, tz))) {
+                  continue;
+               }
+
+               total++;
+               if (!this.done.contains(key(HORIZON, tx, tz))) {
+                  jobs.add(new Job(-1, HORIZON, tx, tz, nearest, unit * unit, 0.0));
+               }
+            }
+         }
+      }
+
+      jobs.sort((a, b) -> Long.compare(a.distance, b.distance));
+      // The rings are squares: to their corners.
+      long corner = 2L * (rings + unit) * (rings + unit);
+      int inner = 0;
+      while (inner < jobs.size() && jobs.get(inner).distance <= corner) {
+         inner++;
+      }
+
+      LongAdder done = new LongAdder();
+      done.add(total - jobs.size());
+      return new Far(radius, jobs, inner, new AtomicInteger(), total, done);
+   }
+
+   /** The horizon tile this thread makes next, or null: a ring's. */
+   private Job farJob(Plan plan, int slot) {
+      Far far = plan.far;
+      int next = far.next.get();
+      if (next >= far.jobs.size() || next >= far.inner && (slot & 1) == 0 && plan.next.get() < plan.jobs.size()) {
+         return null;
+      }
+
+      next = far.next.getAndIncrement();
+      return next < far.jobs.size() ? far.jobs.get(next) : null;
+   }
+
+   private void farTile(LodBuilder.Worker worker, Plan plan, Job job) {
+      long key = key(HORIZON, job.tx, job.tz);
+      // In blocks of 8 already: nothing rougher over it.
+      if (!this.done.contains(key) && !this.done.contains(key(VoxyHorizon.FINE_STRIDE, job.tx, job.tz))) {
+         this.horizon.tile(worker, job.tx, job.tz,
+            (x, z) -> !this.received(com.wgaccel.platform.Mc.key(x, z)) && !this.finerDone(HORIZON, x, z));
+         this.done.add(key);
+         this.dirty = true;
+      }
+
+      plan.far.done.increment();
+   }
+
+   private void fineTile(LodBuilder.Worker worker, Job job) {
+      this.horizon.fineTile(worker, job.tx, job.tz,
+         (x, z) -> !this.received(com.wgaccel.platform.Mc.key(x, z)) && !this.finerDone(VoxyHorizon.FINE_STRIDE, x, z));
+   }
+
+   /** The horizon's log line, once it is done. */
+   private void logHorizon(Plan plan) {
+      Far far = plan == null ? null : plan.far;
+      if (far == null || far.total == 0 || this.horizonLogged) {
+         return;
+      }
+
+      if (far.finished()) {
+         if (this.horizonSince != 0L) {
+            WorldgenAccelerator.LOG.info(LevelLogger.ALWAYS, "WGA Voxy LOD generator: horizon to {} chunks done in {} s ({})", far.radius,
+               String.format(Locale.ROOT, "%.1f", (System.nanoTime() - this.horizonSince) / 1.0e9), this.horizon.report());
+         }
+
+         this.horizonLogged = true;
+      } else if (this.horizonSince == 0L && far.done.sum() > 0) {
+         this.horizonSince = System.nanoTime();
+      }
+   }
+
    private Plan plan(List<int[]> centres, String text) {
       List<int[]> rings = rings(text.substring(0, text.indexOf("|vwg")));
+      String[] settings = text.split("\\|");
+      int horizonTo = Integer.parseInt(settings[settings.length - 1]);
+      int fineTo = Math.min(horizonTo, Integer.parseInt(settings[settings.length - 2]));
+      boolean waves = Boolean.parseBoolean(settings[settings.length - 3]);
+      int ringsTo = rings.isEmpty() ? 0 : rings.get(rings.size() - 1)[0];
+      if (fineTo > ringsTo) {
+         rings.add(new int[]{fineTo, VoxyHorizon.FINE_STRIDE});
+      }
+
       int vwg = this.vwgRadius;
       int[] radii = new int[rings.size()];
       int[] strides = new int[rings.size()];
       long[] totals = new long[rings.size()];
       LongAdder[] doneByRing = new LongAdder[rings.size()];
       List<Job> jobs = new ArrayList<>();
+      double[] starts = new double[rings.size()];
+      double start = 0.0;
       int inner = 0;
       for (int r = 0; r < rings.size(); r++) {
+         List<Job> ring = new ArrayList<>();
          int radius = rings.get(r)[0];
          int stride = rings.get(r)[1];
          radii[r] = radius;
          strides[r] = stride;
          doneByRing[r] = new LongAdder();
-         int unit = VoxyWriter.unit(stride);
+         int unit = unit(stride);
          Map<Long, Boolean> seen = new HashMap<>();
          for (int[] centre : centres) {
             for (int tx = Math.floorDiv(centre[0] - radius, unit); tx <= Math.floorDiv(centre[0] + radius, unit); tx++) {
@@ -806,7 +991,12 @@ public final class VoxyAuto {
                   // The tile's chunks in this ring (between the inner ring and this one, from the nearest player).
                   int chunks = 0;
                   long nearest = Long.MAX_VALUE;
-                  for (int x = tx * unit; x < (tx + 1) * unit; x++) {
+                  boolean one = centres.size() == 1 && vwg <= 0;
+                  if (one) {
+                     chunks = within(centre, radius, tx, tz, unit) - (r == 0 ? 0 : within(centre, inner, tx, tz, unit));
+                  }
+
+                  for (int x = one ? (tx + 1) * unit : tx * unit; x < (tx + 1) * unit; x++) {
                      for (int z = tz * unit; z < (tz + 1) * unit; z++) {
                         int d = distance(centres, x, z);
                         if (d <= radius && (r == 0 || d > inner) && !inVwg(centres, vwg, x, z)) {
@@ -831,17 +1021,36 @@ public final class VoxyAuto {
                   if (this.isDone(stride, tx, tz)) {
                      doneByRing[r].add(chunks);
                   } else {
-                     jobs.add(new Job(r, stride, tx, tz, nearest, chunks));
+                     ring.add(new Job(r, stride, tx, tz, nearest, chunks, 0.0));
                   }
                }
             }
          }
 
          inner = radius;
+         ring.sort((a, b) -> Long.compare(a.distance, b.distance));
+         starts[r] = start;
+         long before = 0L;
+         for (Job job : ring) {
+            jobs.add(new Job(r, stride, job.tx, job.tz, job.distance, job.chunks, start + (double)before / totals[r]));
+            before += job.chunks;
+         }
+
+         // What an earlier plan made counts: a moving player's new strip goes first, beside the rings already started.
+         if (totals[r] > 0L) {
+            start += Math.max(0.0, NEXT_RING_AT - doneByRing[r].sum() / (double)totals[r]);
+         }
       }
 
-      jobs.sort((a, b) -> a.ring != b.ring ? Integer.compare(a.ring, b.ring) : Long.compare(a.distance, b.distance));
-      return new Plan(jobs, new AtomicInteger(), radii, strides, totals, doneByRing, centres, text);
+      jobs.sort(waves ? (a, b) -> Double.compare(a.turn, b.turn) : (a, b) -> a.ring != b.ring ? Integer.compare(a.ring, b.ring) : Long.compare(a.distance, b.distance));
+      return new Plan(jobs, new AtomicInteger(), radii, strides, totals, doneByRing, centres, text, this.far(centres, horizonTo, ringsTo), waves, starts);
+   }
+
+   /** How many of a tile's chunks are in the square of a radius around a player. */
+   private static int within(int[] centre, int radius, int tx, int tz, int unit) {
+      int x = Math.min((tx + 1) * unit - 1, centre[0] + radius) - Math.max(tx * unit, centre[0] - radius) + 1;
+      int z = Math.min((tz + 1) * unit - 1, centre[1] + radius) - Math.max(tz * unit, centre[1] - radius) + 1;
+      return Math.max(0, x) * Math.max(0, z);
    }
 
    /** The chunk's distance (in x or z, the larger) from the nearest player. */
@@ -867,6 +1076,11 @@ public final class VoxyAuto {
          return;
       }
 
+      if (plan.waves) {
+         this.measureWaves(plan, now);
+         return;
+      }
+
       long written = counting.written.sum();
       int ring = -1;
       for (int r = 0; r < plan.done.length; r++) {
@@ -880,7 +1094,7 @@ public final class VoxyAuto {
          double seconds = (now - this.rateTime) / 1.0e9;
          double instant = Math.max(0L, written - this.rateDone[0]) / seconds;
          double weight = 1.0 - Math.exp(-seconds / 20.0);
-         this.strideRates.merge(plan.strides[ring], instant, (old, add) -> old + (add - old) * weight);
+         this.addRate(plan.strides[ring], instant, weight);
       }
 
       this.ratePlan = plan;
@@ -889,19 +1103,55 @@ public final class VoxyAuto {
    }
 
    /**
+    * The rings made at once: each one's chunks since the last step, times the rings sharing the threads (the time left adds
+    * the rings' up). A ring not started yet has no rate of its own.
+    */
+   private void measureWaves(Plan plan, long now) {
+      long[] done = new long[plan.done.length];
+      boolean[] going = new boolean[done.length];
+      int next = plan.next.get();
+      double turn = next < plan.jobs.size() ? plan.jobs.get(next).turn : Double.MAX_VALUE;
+      int busy = 0;
+      for (int r = 0; r < done.length; r++) {
+         done[r] = plan.done[r].sum();
+         going[r] = done[r] < plan.totals[r] && plan.starts[r] <= turn;
+         busy += going[r] ? 1 : 0;
+      }
+
+      if (plan == this.ratePlan && this.rateDone != null && this.rateDone.length == done.length && now > this.rateTime) {
+         double seconds = (now - this.rateTime) / 1.0e9;
+         double weight = 1.0 - Math.exp(-seconds / 20.0);
+         for (int r = 0; r < done.length; r++) {
+            if (going[r]) {
+               double instant = (done[r] - this.rateDone[r]) / seconds * busy;
+               this.addRate(plan.strides[r], instant, weight);
+            }
+         }
+      }
+
+      this.ratePlan = plan;
+      this.rateDone = done;
+      this.rateTime = now;
+   }
+
+   private void addRate(int stride, double instant, double weight) {
+      this.strideRates.put(stride, this.strideRates.getOrDefault(stride, new Rate(0.0, 0.0)).add(instant, weight));
+   }
+
+   /**
     * A ring's rate: measured at its stride, else estimated from a measured one (the cost is per chunk worked out: one
     * column per s x s chunks makes s^2 times fewer of them; measured 9,300 against 890 at 4 x 4), 0 when none is.
     */
    private double ringRate(int stride) {
-      Double measured = this.strideRates.get(stride);
+      Rate measured = this.strideRates.get(stride);
       if (measured != null) {
-         return measured;
+         return measured.value();
       }
 
-      for (Map.Entry<Integer, Double> known : this.strideRates.entrySet()) {
+      for (Map.Entry<Integer, Rate> known : this.strideRates.entrySet()) {
          double from = Math.max(1, known.getKey() / 16);
          double to = Math.max(1, stride / 16);
-         return known.getValue() * (to * to) / (from * from);
+         return known.getValue().value() * (to * to) / (from * from);
       }
 
       return 0.0;
@@ -923,6 +1173,7 @@ public final class VoxyAuto {
          all &= ringDone >= plan.totals[r];
       }
 
+      all &= plan.far.finished();
       VoxyProgress.State state = all ? VoxyProgress.State.DONE : this.state;
       if (state == VoxyProgress.State.DONE) {
          rate = 0.0;
@@ -931,6 +1182,11 @@ public final class VoxyAuto {
       String real = this.realLine;
       if (!real.isEmpty()) {
          real = real + String.format(Locale.ROOT, " (%,d to Voxy)", this.realIngested.sum());
+      }
+
+      if (!plan.far.finished()) {
+         String line = String.format(Locale.ROOT, "Horizon to %,d chunks: %.0f%%", plan.far.radius, 100.0 * plan.far.done.sum() / plan.far.total);
+         real = real.isEmpty() ? line : line + "; " + real;
       }
 
       String vwgLine = this.vwgLine;
@@ -972,6 +1228,27 @@ public final class VoxyAuto {
             }
 
             Plan plan = this.plan;
+            if (plan.far.next.get() < plan.far.jobs.size()) {
+               if (!VoxyHorizon.possible(worker)) {
+                  this.horizonOff = true;
+                  WorldgenAccelerator.LOG.info(LevelLogger.ALWAYS, "WGA Voxy LOD generator: no horizon (voxyHorizon): it needs the GPU surface");
+                  this.plan = null;
+                  continue;
+               } else if (VoxyHorizon.early()) {
+                  this.waitFor("the GPU surface is on its way");
+                  Thread.sleep(100L);
+                  continue;
+               }
+
+               Job far = this.farJob(plan, slot);
+               if (far != null) {
+                  this.state = VoxyProgress.State.RUNNING;
+                  this.why = "";
+                  this.farTile(worker, plan, far);
+                  continue;
+               }
+            }
+
             int index = plan.next.getAndIncrement();
             if (index >= plan.jobs.size()) {
                Thread.sleep(500L);
@@ -1012,6 +1289,11 @@ public final class VoxyAuto {
    }
 
    private void run(LodBuilder.Worker worker, Job job) {
+      if (job.stride == VoxyHorizon.FINE_STRIDE) {
+         this.fineTile(worker, job);
+         return;
+      }
+
       RegionHeaders regions = new RegionHeaders(this.regionDir);
       this.writeAgain(job, regions);
       boolean far = job.stride > 16;
@@ -1040,7 +1322,7 @@ public final class VoxyAuto {
       Plan plan = this.plan;
       int vwg = this.vwgRadius;
       Plan current = this.plan;
-      boolean lastRing = current != null && job.ring == current.radii.length - 1;
+      boolean lastRing = current != null && job.ring == current.last();
       it.unimi.dsi.fastutil.longs.LongOpenHashSet real = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
       if (!reads.isEmpty()) {
          // Finished and never sent to a player (a pregenerated map; legacy worlds too: Voxy never saw these): written as
@@ -1169,11 +1451,11 @@ public final class VoxyAuto {
    public static int viewRadius() {
       VoxyAuto auto = instance;
       Plan plan = auto == null ? null : auto.plan;
-      if (plan == null || plan.radii.length == 0) {
+      if (plan == null || plan.last() < 0) {
          return 0;
       }
 
-      return Math.max(plan.radii[plan.radii.length - 1], auto.vwgRadius);
+      return Math.max(plan.radii[plan.last()], auto.vwgRadius);
    }
 
    /**
@@ -1320,7 +1602,7 @@ public final class VoxyAuto {
     */
    private boolean finerDone(int stride, int x, int z) {
       for (int finer = 1; finer < stride; finer *= 2) {
-         int unit = VoxyWriter.unit(finer);
+         int unit = unit(finer);
          long key = key(finer, Math.floorDiv(x, unit), Math.floorDiv(z, unit));
          if (this.running.contains(key) || this.done.contains(key)) {
             return true;

@@ -53,6 +53,8 @@ public final class Config {
    public static final Setting<VoxyDither> VOXY_HEIGHT_DITHER;
    public static final Setting<Boolean> VOXY_STEP_SIDES;
    public static final Setting<Boolean> VOXY_COARSE_FAR;
+   public static final Setting<Integer> VOXY_HORIZON;
+   public static final Setting<Integer> VOXY_HORIZON_FINE;
    public static final Setting<VoxyFeature> VOXY_TREES;
    public static final Setting<VoxyFeature> VOXY_LITHOS;
    public static final Setting<Boolean> VOXY_LITHOS_STRATA;
@@ -986,10 +988,22 @@ public final class Config {
          .defineListAllowEmpty("voxyRings", java.util.List.of("64:1", "192:32", "512:64"), () -> "512:64", value -> value instanceof String));
       VOXY_COARSE_FAR = Setting.custom(builder
          .comment("PROTOTYPE, off by default: the far rings (stride 32 and up) written straight at Voxy's coarse levels, a voxel of",
-            "stride / 16 blocks (32: 2 blocks, 64: 4), instead of block by block: much less to write, save and load. Chunks",
+            "stride / 16 blocks (32: 2 blocks, 64: 4), instead of block by block: much less to write, save and load. Each",
+            "ring then starts when the one inside it is 66% done, instead of waiting for all of it (not with",
+            "voxyPerformance DYNAMIC, nor while Voxy World Gen V2 waits for the near rings). Chunks",
             "generated or made in full there later replace them as before. Singleplayer. Try it on a new world, or delete the",
             "world's Voxy folder and run /wgaccel lod voxy reset. Once used, Voxy worlds made with it need this mod.")
          .define("voxyCoarseFar", false));
+      VOXY_HORIZON = Setting.custom(builder
+         .comment("With voxyCoarseFar, in a FreeTerraForged world: a very rough land (blocks of 16, heights every 64 blocks, no rivers)",
+            "made out to this many chunks before the rings, which then replace it from the player outwards. Never further than",
+            "Voxy draws (its render distance; its slider goes to 4096 chunks instead of 2048 when the game starts with this and",
+            "voxyCoarseFar on). Needs the GPU surface. 0: off.")
+         .defineInRange("voxyHorizon", 4096, 0, 4096));
+      VOXY_HORIZON_FINE = Setting.custom(builder
+         .comment("The horizon in blocks of 8 instead of 16 from the last ring out to this many chunks (no further than voxyHorizon).",
+            "0: off.")
+         .defineInRange("voxyHorizonFine", 1024, 0, 4096));
       VOXY_PERFORMANCE = Setting.custom(builder
          .comment("How much of the CPU the generator takes (changes apply at once):",
             "LOW: an eighth of the CPU's threads (1-2), low priority, one writing into Voxy at a time;",

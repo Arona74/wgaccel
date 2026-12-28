@@ -71,7 +71,10 @@ public final class FtfLodCells {
                Cell source = made[nx * 17 + nz];
                if (source == null) {
                   source = new Cell();
-                  lookup.applyCell(source, minX + nx, minZ + nz, false, true);
+                  if (!FtfHorizon.fill(source, minX + nx, minZ + nz)) {
+                     lookup.applyCell(source, minX + nx, minZ + nz, false, true);
+                  }
+
                   made[nx * 17 + nz] = source;
                   COLUMNS.increment();
                }

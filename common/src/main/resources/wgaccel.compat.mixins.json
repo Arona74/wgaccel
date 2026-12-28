@@ -24,6 +24,8 @@
   "client": [
     "LssHostHandshakeMixin",
     "VoxyCoarseNodesMixin",
+    "VoxyFarPlaneMixin",
+    "VoxyDistanceSliderMixin",
     "VoxyShaderLoaderMixin",
     "VoxySectionRendererMixin"
   ],

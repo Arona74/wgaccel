@@ -200,17 +200,16 @@ public final class CoarseSections {
    }
 
    /**
-    * The highest chunk section from..to of chunk (cx, cz) Voxy may have blocks in (to its 32-block sections at level 0, which
-    * four chunks share), from - 1 when none.
+    * The highest chunk section from..to of chunk (cx, cz) Voxy has blocks in, from - 1 when none.
     */
    static int highest(Engine engine, int cx, int cz, int from, int to) {
       int sy = to;
       while (sy >= from) {
          int next = Integer.MIN_VALUE;
-         for (int lvl = TOP; lvl >= 1 && next == Integer.MIN_VALUE; lvl--) {
+         for (int lvl = TOP; lvl >= 0 && next == Integer.MIN_VALUE; lvl--) {
             Object section = engine.acquire(lvl, cx >> lvl + 1, sy >> lvl + 1, cz >> lvl + 1);
             try {
-               int mask = engine.children(section);
+               int mask = lvl == 0 ? 0 : engine.children(section);
                if (mask == 0) {
                   int base = sy >> lvl + 1 << 5;
                   int top = top(engine.data(section), lvl, cx, cz);
@@ -227,14 +226,26 @@ public final class CoarseSections {
             }
          }
 
-         if (next == Integer.MIN_VALUE) {
-            return sy;
-         }
-
          sy = next;
       }
 
       return from - 1;
+   }
+
+   /** The level chunk section (cx, sy, cz) is drawn from at the closest: the first one down without children. */
+   static int leaf(Engine engine, int cx, int sy, int cz) {
+      for (int lvl = TOP; lvl > 0; lvl--) {
+         Object section = engine.acquire(lvl, cx >> lvl + 1, sy >> lvl + 1, cz >> lvl + 1);
+         try {
+            if (engine.children(section) == 0) {
+               return lvl;
+            }
+         } finally {
+            engine.release(section);
+         }
+      }
+
+      return 0;
    }
 
    /** The highest voxel with a block over chunk (cx, cz) in a section of level lvl, -1 none. */
@@ -328,6 +339,152 @@ public final class CoarseSections {
       return false;
    }
 
+   /**
+    * The chunk section of the lowest of chunk (cx, cz)'s column tops, given their highest one ({@link #highest}): what is
+    * written over them reaches down to there. Columns ending in the section under the highest's are looked for there.
+    */
+   static int lowestTop(Engine engine, int cx, int cz, int from, int highest) {
+      int lowest = highest;
+      int at = highest;
+      for (int round = 0; round < 2 && at >= from; round++) {
+         for (int lvl = TOP; lvl >= 0; lvl--) {
+            Object section = engine.acquire(lvl, cx >> lvl + 1, at >> lvl + 1, cz >> lvl + 1);
+            try {
+               if (lvl > 0 && engine.children(section) != 0) {
+                  continue;
+               }
+
+               long[] data = engine.data(section);
+               int n = 16 >> lvl;
+               int vx = (cx & (2 << lvl) - 1) * n;
+               int vz = (cz & (2 << lvl) - 1) * n;
+               int low = 32;
+               boolean under = false;
+               for (int z = 0; z < n; z++) {
+                  for (int x = 0; x < n; x++) {
+                     int y = 31;
+                     while (y >= 0 && (data[y << 10 | vz + z << 5 | vx + x] & BLOCK_BITS) == 0) {
+                        y--;
+                     }
+
+                     under |= y < 0;
+                     low = y < 0 ? low : Math.min(low, y);
+                  }
+               }
+
+               int base = at >> lvl + 1 << 5;
+               if (low < 32) {
+                  lowest = Math.min(lowest, base + low << lvl >> 4);
+               }
+
+               at = under ? (base << lvl >> 4) - 1 : from - 1;
+               break;
+            } finally {
+               engine.release(section);
+            }
+         }
+      }
+
+      return Math.max(from, lowest);
+   }
+
+   private static boolean any(long[] data) {
+      long any = 0;
+      for (long id : data) {
+         any |= id;
+      }
+
+      return (any & BLOCK_BITS) != 0;
+   }
+
+   /** A level-4 section's 32 x 32 columns for the horizon, index z << 5 | x: a voxel of 16 blocks each. */
+   public static final class Horizon {
+      public static final int SIDE = 32;
+      public final int[] ground = new int[SIDE * SIDE];
+      public final int[] surface = new int[SIDE * SIDE];
+      public final int[] biome = new int[SIDE * SIDE];
+      /** The block at the ground's top (snow when snowed on), what lies a voxel under it, the fluid over it (0 none). */
+      public final int[] top = new int[SIDE * SIDE];
+      public final int[] under = new int[SIDE * SIDE];
+      public final int[] fluid = new int[SIDE * SIDE];
+      /** Blocks to reach down to. */
+      public int bottom;
+      public int minY;
+      public int maxY;
+   }
+
+   /**
+    * The world's level-4 section column (sx, sz), 32 x 32 chunks, made whole at level 4 only. Returns the sections written,
+    * -1 (nothing written) when finer data is in it.
+    */
+   public static int horizon(Engine engine, int sx, int sz, Horizon h) {
+      int low = h.minY >> TOP + 5;
+      int high = h.maxY - 1 >> TOP + 5;
+      Object[] sections = new Object[high - low + 1];
+      ReentrantLock lock = lock(sx << 5, sz << 5);
+      lock.lock();
+      try {
+         for (int i = 0; i < sections.length; i++) {
+            sections[i] = engine.acquire(TOP, sx, low + i, sz);
+            if (engine.children(sections[i]) != 0) {
+               return -1;
+            }
+         }
+
+         int written = 0;
+         int floor = Math.max(h.minY, h.bottom) >> TOP;
+         int highest = Integer.MIN_VALUE;
+         for (int surface : h.surface) {
+            highest = Math.max(highest, surface >> TOP);
+         }
+
+         for (int s = 0; s < sections.length; s++) {
+            long[] data = engine.data(sections[s]);
+            boolean changed = false;
+            int base = low + s << 5;
+            if ((base > highest || base + 31 < floor) && !any(data)) {
+               continue;
+            }
+
+            for (int col = 0; col < Horizon.SIDE * Horizon.SIDE; col++) {
+               int ground = h.ground[col];
+               int surface = h.surface[col];
+               boolean wet = surface > ground;
+               int top = surface >> TOP;
+               int groundTop = wet ? Math.min(ground >> TOP, top - 1) : top;
+               int light = Math.max(0, 15 - (surface - ground));
+               for (int i = 0; i < 32; i++) {
+                  int y = base + i;
+                  long id = AIR;
+                  if (y <= top && y >= floor) {
+                     id = y > groundTop ? VoxyAccess.id(Math.max(0, 15 - Math.max(0, surface - ((y + 1 << TOP) - 1))), h.fluid[col], h.biome[col])
+                        : VoxyAccess.id(light, y == groundTop ? h.top[col] : h.under[col], h.biome[col]);
+                  }
+
+                  int at = i << 10 | col;
+                  changed |= data[at] != id;
+                  data[at] = id;
+               }
+            }
+
+            if (changed) {
+               engine.changed(sections[s], true, false);
+               written++;
+            }
+         }
+
+         return written;
+      } finally {
+         for (Object section : sections) {
+            if (section != null) {
+               engine.release(section);
+            }
+         }
+
+         lock.unlock();
+      }
+   }
+
    private static int bit(int x, int y, int z) {
       return 1 << (x & 1 | (z & 1) << 1 | (y & 1) << 2);
    }
@@ -384,18 +541,20 @@ public final class CoarseSections {
          ReentrantLock lock = lock(cx, cz);
          lock.lock();
          try {
+            // What a rougher ring (the horizon) made here before: cleared over this terrain; under it, filled up to it, or
+            // the ring's edge would float over the rougher ground beside it.
+            int old = CoarseSections.highest(this.engine, cx, cz, c.minY >> 4, c.maxY - 1 >> 4);
+            int clear = old < c.minY >> 4 ? Integer.MIN_VALUE : Math.min(c.maxY - 1, old << 4 | 15);
+            if (clear != Integer.MIN_VALUE) {
+               c.bottom = Math.min(c.bottom, lowestTop(this.engine, cx, cz, c.minY >> 4, old) << 4);
+            }
+
             int low = section(Math.max(c.minY, c.bottom), first);
-            int high = section(this.top(first, c), first);
+            int high = Math.max(section(this.top(first, c), first), section(Math.max(c.minY, clear), first));
             for (int sy = low; sy <= high; sy++) {
                if (this.engine.children(this.held(first, cx >> first + 1, sy, cz >> first + 1).section) != 0) {
                   return false;
                }
-            }
-
-            // Taller terrain there before: block by block, which clears it.
-            int over = high + 1 << first + 1;
-            if (CoarseSections.highest(this.engine, cx, cz, over, c.maxY - 1 >> 4) >= over) {
-               return false;
             }
 
             // Over a coarser ring's leaves (the player has moved): split, so that all of their eighths get children, not ours only.
@@ -404,9 +563,9 @@ public final class CoarseSections {
             }
 
             for (int lvl = first; lvl <= TOP; lvl++) {
-               this.level(cx, cz, lvl, low << first + 5, c);
+               this.level(cx, cz, lvl, low << first + 5, clear, c);
                if (lvl > first) {
-                  this.link(cx, cz, lvl, c);
+                  this.link(cx, cz, lvl, clear, c);
                }
             }
 
@@ -462,14 +621,17 @@ public final class CoarseSections {
          return y >> lvl + 5;
       }
 
-      /** bottom: where the first level's lowest section starts, no level goes under it (its sections there would lack children). */
-      private void level(int cx, int cz, int lvl, int bottom, Columns c) {
+      /**
+       * bottom: where the first level's lowest section starts, no level goes under it (its sections there would lack
+       * children); clear: air up to there at least.
+       */
+      private void level(int cx, int cz, int lvl, int bottom, int clear, Columns c) {
          int n = 16 >> lvl;
          int[] picks = this.picks[lvl];
          int topY = this.top(lvl, c);
          int low = section(Math.max(c.minY, c.bottom), lvl);
          // The voxel over the highest too: faces take their light from it.
-         int high = section(Math.min(c.maxY - 1, topY + (1 << lvl)), lvl);
+         int high = section(Math.min(c.maxY - 1, Math.max(clear, topY + (1 << lvl))), lvl);
          int floor = Math.max(c.minY, bottom) >> lvl;
          int from = Math.max(low << 5, floor);
          int height = (high + 1 << 5) - from;
@@ -563,17 +725,25 @@ public final class CoarseSections {
       }
 
       /** The level's sections told of the chunk's sections one level finer. */
-      private void link(int cx, int cz, int lvl, Columns c) {
-         if (this.highest(lvl, c) < c.minY) {
+      private void link(int cx, int cz, int lvl, int clear, Columns c) {
+         if (this.highest(lvl, c) < c.minY && clear == Integer.MIN_VALUE) {
             return;
          }
 
          int low = section(Math.max(c.minY, c.bottom), lvl - 1);
-         int high = section(this.top(lvl - 1, c), lvl - 1);
-         for (int sy = low; sy <= high; sy++) {
+         int high = this.highest(lvl, c) < c.minY ? low - 1 : section(this.top(lvl - 1, c), lvl - 1);
+         int cleared = section(Math.max(c.minY, clear), lvl - 1);
+         for (int sy = low; sy <= Math.max(high, cleared); sy++) {
             Held held = this.held(lvl, cx >> lvl + 1, sy >> 1, cz >> lvl + 1);
             int mask = this.engine.children(held.section);
-            int with = mask | bit(cx >> lvl, sy, cz >> lvl);
+            int bit = bit(cx >> lvl, sy, cz >> lvl);
+            int with = mask | bit;
+            if (sy > high) {
+               // Cleared: its section may hold nothing any more.
+               Object child = this.held(lvl - 1, cx >> lvl, sy, cz >> lvl).section;
+               with = this.engine.children(child) != 0 || any(this.engine.data(child)) ? mask | bit : mask & ~bit;
+            }
+
             if (with != mask) {
                this.engine.children(held.section, with);
                held.mask = true;

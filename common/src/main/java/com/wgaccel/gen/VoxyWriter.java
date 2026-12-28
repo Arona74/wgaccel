@@ -61,8 +61,8 @@ public final class VoxyWriter {
    private final LodLayers layers;
    /** voxyStructures: the structure starts from the seed ({@link LodStructures}). */
    private final LodStructures structures;
-   private final int minY;
-   private final int height;
+   final int minY;
+   final int height;
    private final ThreadLocal<Work> works = new ThreadLocal<>();
    public final LongAdder chunks = new LongAdder();
    /**
@@ -306,7 +306,7 @@ public final class VoxyWriter {
       }
    }
 
-   private void enter() {
+   void enter() {
       synchronized (this.gate) {
          while (this.writing >= this.maxWriters || this.closed) {
             if (this.closed) {
@@ -327,7 +327,7 @@ public final class VoxyWriter {
       this.writingSince.put(Thread.currentThread(), System.nanoTime());
    }
 
-   private void leave() {
+   void leave() {
       this.writingSince.remove(Thread.currentThread());
       synchronized (this.gate) {
          this.writing--;
@@ -1119,10 +1119,16 @@ public final class VoxyWriter {
       long[] data = this.target.data(work.section);
       this.enter();
       try {
-         // Taller terrain written here before (another ring's, with other samples) would be left floating over this one.
+         // Taller terrain written here before (another ring's, with other samples) would be left floating over this one; and
+         // this one, at its ring's edge, over lower terrain.
          CoarseSections.Engine engine = this.target.coarse();
          if (engine != null) {
-            to = Math.max(to, CoarseSections.highest(engine, cx, cz, to + 1, topSection));
+            int lowest4 = this.minY >> 4;
+            int old = CoarseSections.highest(engine, cx, cz, lowest4, topSection);
+            if (old >= lowest4) {
+               to = Math.max(to, old);
+               from = Math.min(from, CoarseSections.lowestTop(engine, cx, cz, lowest4, old));
+            }
          }
 
          for (int sy = from; sy <= to; sy++) {
@@ -1189,6 +1195,9 @@ public final class VoxyWriter {
             long[] data = this.target.data(work.section);
             this.enter();
             try {
+               // Rougher land written here before (voxyHorizon, a far ring) may be taller.
+               CoarseSections.Engine engine = this.target.coarse();
+               to = engine == null ? to : Math.max(to, CoarseSections.highest(engine, chunk.x, chunk.z, bottom, topSection));
                for (int sy = from; sy <= to; sy++) {
                   this.pin(work, chunk.x, sy, chunk.z);
                   int nonAir = this.fillReal(chunk, sy, data, blockIds, biomeIds);
@@ -2144,7 +2153,7 @@ public final class VoxyWriter {
    }
 
    /** A number in [0, 1) from the block column (the same each run). */
-   private static double random(int x, int z) {
+   static double random(int x, int z) {
       long h = x * 0x9E3779B97F4A7C15L ^ z * 0xC2B2AE3D27D4EB4FL;
       h ^= h >>> 31;
       h *= 0xBF58476D1CE4E5B9L;

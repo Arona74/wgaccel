@@ -11,6 +11,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Pseudo
 @Mixin(targets = "etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap")
 public abstract class TileNoiseHeightmapMixin {
+   /** voxyHorizon's columns: no rivers (their network is made per continent touched). */
+   @Inject(method = "apply(Letcodehome/freeterraforged/world/worldgen/cell/Cell;FFZ)V", at = @At("HEAD"), cancellable = true)
+   private void wgaccel$dry(Cell cell, float x, float z, boolean climate, CallbackInfo info) {
+      if (com.wgaccel.ftf.FtfHorizon.dry((etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap)(Object)this, cell, x, z, climate)) {
+         info.cancel();
+      }
+   }
+
    @Inject(method = "applyTerrain(Letcodehome/freeterraforged/world/worldgen/cell/Cell;FF)V", at = @At("HEAD"))
    private void wgaccel$enter(Cell cell, float x, float z, CallbackInfo info) {
       com.wgaccel.gen.TileNoise.enter(x, z);
