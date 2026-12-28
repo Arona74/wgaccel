@@ -459,6 +459,13 @@ final class FeatureSandbox {
                return FeatureSandbox.this.level.enabledFeatures();
             case "dimensionType":
                return FeatureSandbox.this.level.dimensionType();
+            case "environmentAttributes":
+               // 26.1 and up: the dimension's settings, only read (lava's speed, when a ruined portal is placed). By
+               // reflection: 1.21.1 has no such method.
+               if (n == 0) {
+                  return method.invoke(FeatureSandbox.this.level);
+               }
+               break;
             case "getSeaLevel":
                return FeatureSandbox.this.level.getSeaLevel();
             case "isClientSide":

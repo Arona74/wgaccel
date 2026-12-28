@@ -146,6 +146,11 @@ public final class VoxyAuto {
       double value() {
          return this.sum / this.weight;
       }
+
+      /** Measured for about 5 s: a ring's first tile or two say little. */
+      boolean settled() {
+         return this.weight > 0.2;
+      }
    }
    /** The plan and its rings' counts at the last scheduler step (for the rates). */
    private Plan ratePlan;
@@ -1139,22 +1144,31 @@ public final class VoxyAuto {
    }
 
    /**
-    * A ring's rate: measured at its stride, else estimated from a measured one (the cost is per chunk worked out: one
+    * A ring's rate: measured at its stride (for about 5 s at least), else estimated from the nearest measured one (the cost is per chunk worked out: one
     * column per s x s chunks makes s^2 times fewer of them; measured 9,300 against 890 at 4 x 4), 0 when none is.
     */
    private double ringRate(int stride) {
       Rate measured = this.strideRates.get(stride);
-      if (measured != null) {
+      if (measured != null && measured.settled()) {
          return measured.value();
       }
 
+      int nearest = 0;
       for (Map.Entry<Integer, Rate> known : this.strideRates.entrySet()) {
-         double from = Math.max(1, known.getKey() / 16);
-         double to = Math.max(1, stride / 16);
-         return known.getValue().value() * (to * to) / (from * from);
+         if (known.getValue().settled() && (nearest == 0
+            || Math.abs(Integer.numberOfTrailingZeros(known.getKey()) - Integer.numberOfTrailingZeros(stride))
+               < Math.abs(Integer.numberOfTrailingZeros(nearest) - Integer.numberOfTrailingZeros(stride)))) {
+            nearest = known.getKey();
+         }
       }
 
-      return 0.0;
+      if (nearest == 0) {
+         return measured != null ? measured.value() : 0.0;
+      }
+
+      double from = Math.max(1, nearest / 16);
+      double to = Math.max(1, stride / 16);
+      return this.strideRates.get(nearest).value() * (to * to) / (from * from);
    }
 
    private VoxyProgress progress(double rate) {
