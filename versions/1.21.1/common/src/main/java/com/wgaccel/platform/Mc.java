@@ -151,6 +151,11 @@ public final class Mc {
       return random.getOrCreateRandomFactory((ResourceLocation)id);
    }
 
+   /** The blocks, for the game's block state parser. */
+   public static net.minecraft.core.HolderLookup<Block> blocks() {
+      return net.minecraft.core.registries.BuiltInRegistries.BLOCK.asLookup();
+   }
+
    /** The game's version, as its title screen shows it. */
    public static String version() {
       return SharedConstants.getCurrentVersion().getName();

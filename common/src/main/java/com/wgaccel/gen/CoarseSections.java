@@ -417,6 +417,9 @@ public final class CoarseSections {
       public final int[] top = new int[SIDE * SIDE];
       public final int[] under = new int[SIDE * SIDE];
       public final int[] fluid = new int[SIDE * SIDE];
+      /** Leaves over the ground (0 none) and the y they reach. */
+      public final int[] leaves = new int[SIDE * SIDE];
+      public final int[] leafTop = new int[SIDE * SIDE];
       /** Blocks to reach down to. */
       public int bottom;
       public int minY;
@@ -444,8 +447,8 @@ public final class CoarseSections {
          int written = 0;
          int floor = Math.max(h.minY, h.bottom) >> TOP;
          int highest = Integer.MIN_VALUE;
-         for (int surface : h.surface) {
-            highest = Math.max(highest, surface >> TOP);
+         for (int col = 0; col < Horizon.SIDE * Horizon.SIDE; col++) {
+            highest = Math.max(highest, (h.leaves[col] != 0 ? Math.max(h.surface[col], h.leafTop[col]) : h.surface[col]) >> TOP);
          }
 
          for (int s = 0; s < sections.length; s++) {
@@ -464,12 +467,15 @@ public final class CoarseSections {
                int top = surface >> TOP;
                int groundTop = wet ? Math.min(ground >> TOP, top - 1) : top;
                int light = Math.max(0, 15 - (surface - ground));
+               int leaves = h.leaves[col] != 0 ? h.leafTop[col] >> TOP : Integer.MIN_VALUE;
                for (int i = 0; i < 32; i++) {
                   int y = base + i;
                   long id = AIR;
                   if (y <= top && y >= floor) {
                      id = y > groundTop ? VoxyAccess.id(Math.max(0, 15 - Math.max(0, surface - ((y + 1 << TOP) - 1))), h.fluid[col], h.biome[col])
                         : VoxyAccess.id(light, y == groundTop ? h.top[col] : h.under[col], h.biome[col]);
+                  } else if (y > top && y <= leaves) {
+                     id = VoxyAccess.id(15, h.leaves[col], h.biome[col]);
                   }
 
                   int at = i << 10 | col;

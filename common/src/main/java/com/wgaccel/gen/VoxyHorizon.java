@@ -54,10 +54,37 @@ public final class VoxyHorizon {
 
    /** A kind of place's blocks. */
    private static final class Look {
+      final Holder<Biome> biome;
+      /** The rest of the kind: height band << 4 | slope << 1 | under water. */
+      final int rest;
       final AtomicInteger asked = new AtomicInteger();
       final CountDownLatch known = new CountDownLatch(1);
       final Map<Blocks3, Integer> votes = new HashMap<>();
       volatile Blocks3 blocks;
+      /** Its trees, the average of the places asked. */
+      volatile VoxyWriter.Forest forest = VoxyWriter.Forest.NONE;
+      private int forests;
+
+      Look(Holder<Biome> biome, int rest) {
+         this.biome = biome;
+         this.rest = rest;
+      }
+
+      synchronized void vote(VoxyWriter.Forest found) {
+         VoxyWriter.Forest old = this.forest;
+         float n = ++this.forests;
+         if (old.leaves() == null && found.leaves() == null) {
+            return;
+         }
+
+         // The shares over the places, the heights over their trees.
+         float was8 = old.share8() * (n - 1);
+         float was16 = old.share16() * (n - 1);
+         this.forest = new VoxyWriter.Forest((was8 + found.share8()) / n, (was16 + found.share16()) / n,
+            (old.height8() * was8 + found.height8() * found.share8()) / (was8 + found.share8()),
+            (old.height16() * was16 + found.height16() * found.share16()) / (was16 + found.share16()),
+            found.share8() > was8 || old.leaves() == null ? found.leaves() : old.leaves());
+      }
 
       synchronized void vote(Blocks3 found, int weight) {
          int count = this.votes.merge(found, weight, Integer::sum);
@@ -73,6 +100,13 @@ public final class VoxyHorizon {
    private final Blocks3 plain;
    private final int water;
    private final Map<Long, Look> looks = new ConcurrentHashMap<>();
+   /** The state of each block id in a look. */
+   private final Map<Integer, BlockState> states = new ConcurrentHashMap<>();
+   /** The looks' file ({@link HorizonLooks}), null: none; read before the first tile. */
+   private java.nio.file.Path file;
+   private volatile boolean read;
+   private int kept;
+   private volatile boolean unsaved;
    private final Map<Holder<Biome>, Integer> biomeNumbers = new ConcurrentHashMap<>();
    private final AtomicInteger nextBiome = new AtomicInteger();
    private final ThreadLocal<Buffers> buffers = ThreadLocal.withInitial(() -> new Buffers(ROUGH));
@@ -81,6 +115,8 @@ public final class VoxyHorizon {
    final LongAdder fineTiles = new LongAdder();
    final LongAdder landNanos = new LongAdder();
    final LongAdder lookNanos = new LongAdder();
+   /** Of the looks' time, the trees'. */
+   final LongAdder forestNanos = new LongAdder();
    final LongAdder writeNanos = new LongAdder();
    final LongAdder asked = new LongAdder();
    /** Our heights against the ground the GPU fill gives at the same column: the sum of the differences. */
@@ -92,7 +128,8 @@ public final class VoxyHorizon {
       this.writer = writer;
       this.land = land;
       this.sea = writer.level.getChunkSource().getGenerator().getSeaLevel() - 1;
-      this.water = writer.target.block(Blocks.WATER.defaultBlockState());
+      this.water = this.block(Blocks.WATER.defaultBlockState());
+      writer.horizon = this;
       this.plain = new Blocks3(writer.target.block(Blocks.STONE.defaultBlockState()), writer.target.block(Blocks.STONE.defaultBlockState()), this.water);
    }
 
@@ -104,6 +141,126 @@ public final class VoxyHorizon {
       }
 
       return land == null ? null : new VoxyHorizon(writer, land);
+   }
+
+   private int block(BlockState state) {
+      int id = this.writer.target.block(state);
+      this.states.putIfAbsent(id, state);
+      return id;
+   }
+
+   private long kind(Holder<Biome> biome, int rest) {
+      return (long)this.biomeNumbers.computeIfAbsent(biome, key -> this.nextBiome.getAndIncrement()) << 16 | rest;
+   }
+
+   private int band(int ground) {
+      return (ground - this.writer.minY >> 5 & 0xFFF) << 4;
+   }
+
+   /** The trees on dry ground of this biome at this height: those of the gentlest slope known. */
+   VoxyWriter.Forest forest(Holder<Biome> biome, int ground) {
+      if (this.biomeNumbers.containsKey(biome)) {
+         for (int slope = 0; slope < 3; slope++) {
+            Look look = this.looks.get(this.kind(biome, this.band(ground) | slope << 1));
+            if (look != null && look.known.getCount() == 0L) {
+               return look.forest;
+            }
+         }
+      }
+
+      return VoxyWriter.Forest.NONE;
+   }
+
+   /** The looks other worlds with the same mods, settings and packs worked out. */
+   private synchronized void read() {
+      if (this.read) {
+         return;
+      }
+
+      try {
+         this.file = HorizonLooks.file(this.writer.level);
+         if (this.file != null) {
+            Map<String, Holder<Biome>> biomes = new HashMap<>();
+            for (Holder<Biome> biome : this.writer.level.getChunkSource().getGenerator().getBiomeSource().possibleBiomes()) {
+               biomes.put(biome.getRegisteredName(), biome);
+            }
+
+            for (String line : HorizonLooks.read(this.file)) {
+               try {
+                  String[] part = line.split("\\|", -1);
+                  Holder<Biome> biome = biomes.get(part[0]);
+                  if (biome == null) {
+                     continue;
+                  }
+
+                  int rest = Integer.parseInt(part[1]);
+                  Look look = new Look(biome, rest);
+                  look.asked.set(Integer.parseInt(part[2]));
+                  look.blocks = new Blocks3(this.block(state(part[3])), this.block(state(part[4])), this.block(state(part[5])));
+                  look.votes.put(look.blocks, Integer.parseInt(part[6]));
+                  look.forests = look.asked.get();
+                  if (!part[11].isEmpty()) {
+                     look.forest = new VoxyWriter.Forest(Float.parseFloat(part[7]), Float.parseFloat(part[8]), Float.parseFloat(part[9]), Float.parseFloat(part[10]),
+                        state(part[11]));
+                  }
+
+                  look.known.countDown();
+                  if (this.looks.putIfAbsent(this.kind(biome, rest), look) == null) {
+                     this.kept++;
+                  }
+               } catch (RuntimeException | com.mojang.brigadier.exceptions.CommandSyntaxException odd) {
+                  // A block gone, a line cut short: worked out again.
+               }
+            }
+         }
+      } catch (RuntimeException | LinkageError failure) {
+         com.wgaccel.WorldgenAccelerator.LOG.warn("WGA Voxy LOD generator: the horizon's looks on disk could not be read, made again", failure);
+      } finally {
+         this.read = true;
+      }
+   }
+
+   private static BlockState state(String text) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+      return net.minecraft.commands.arguments.blocks.BlockStateParser.parseForBlock(Mc.blocks(), text, false).blockState();
+   }
+
+   private String text(int id) {
+      return net.minecraft.commands.arguments.blocks.BlockStateParser.serialize(this.states.getOrDefault(id, Blocks.AIR.defaultBlockState()));
+   }
+
+   /** The looks worked out so far put on disk with those read from it. */
+   synchronized void save() {
+      if (this.file == null || !this.unsaved) {
+         return;
+      }
+
+      this.unsaved = false;
+      List<String> lines = new java.util.ArrayList<>();
+      for (Look look : this.looks.values()) {
+         synchronized (look) {
+            Blocks3 blocks = look.blocks;
+            VoxyWriter.Forest forest = look.forest;
+            if (blocks != null && look.known.getCount() == 0L) {
+               lines.add(String.join("|", look.biome.getRegisteredName(), String.valueOf(look.rest), String.valueOf(Math.min(look.asked.get(), this.land.asked())),
+                  this.text(blocks.top), this.text(blocks.under), this.text(blocks.fluid), String.valueOf(look.votes.get(blocks)), String.valueOf(forest.share8()),
+                  String.valueOf(forest.share16()), String.valueOf(forest.height8()), String.valueOf(forest.height16()),
+                  forest.leaves() == null ? "" : net.minecraft.commands.arguments.blocks.BlockStateParser.serialize(forest.leaves())));
+            }
+         }
+      }
+
+      lines.sort(null);
+      HorizonLooks.write(this.file, lines);
+   }
+
+   /** Everything known forgotten, on disk too: worked out again. */
+   synchronized void forget() {
+      this.looks.clear();
+      this.kept = 0;
+      this.unsaved = false;
+      if (this.file != null) {
+         HorizonLooks.delete(this.file);
+      }
    }
 
    /** How far this world's horizon goes at most, in chunks. */
@@ -211,6 +368,9 @@ public final class VoxyHorizon {
       final CoarseSections.Horizon voxels = new CoarseSections.Horizon();
       final Map<Long, Integer> asking = new HashMap<>();
       CoarseSections.Columns columns;
+      /** A chunk's leaves (by section y) for {@link CoarseSections.Tile}, and spare sections. */
+      final Map<Integer, int[]> leaves = new HashMap<>();
+      final java.util.ArrayDeque<int[]> spare = new java.util.ArrayDeque<>();
       Object section;
 
       @SuppressWarnings("unchecked")
@@ -231,19 +391,26 @@ public final class VoxyHorizon {
             return;
          }
 
-         LodTarget target = VoxyHorizon.this.writer.target;
          BlockState top = c.layers == null ? c.groundTop : c.layers[0];
          BlockState under = c.layers == null ? c.below : c.layers[Math.min(16, c.layers.length - 1)];
          boolean wet = c.surface > c.ground;
          BlockState shown = c.snow > 0 ? LodBuilder.snow() : top;
-         int fluid = !wet ? VoxyHorizon.this.water : c.ice ? target.block(Blocks.ICE.defaultBlockState()) : target.block(c.top);
-         int topId = target.block(shown);
+         int fluid = !wet ? VoxyHorizon.this.water : c.ice ? VoxyHorizon.this.block(Blocks.ICE.defaultBlockState()) : VoxyHorizon.this.block(c.top);
+         int topId = VoxyHorizon.this.block(shown);
          // A river through a dry place (or a rock out of the sea) only counts where there is nothing else.
-         this.looks[at].vote(new Blocks3(topId, Config.VOXY_STEP_SIDES.get() ? topId : target.block(under), fluid), wet == this.wet[at] ? 1000 : 1);
+         this.looks[at].vote(new Blocks3(topId, Config.VOXY_STEP_SIDES.get() ? topId : VoxyHorizon.this.block(under), fluid), wet == this.wet[at] ? 1000 : 1);
          if (i != 0 || j != 0) {
             return;
          }
 
+         if (!wet && !this.wet[at]) {
+            long start = System.nanoTime();
+            // As many chunks for a kind of place whether three of it are asked or one.
+            this.looks[at].vote(VoxyHorizon.this.writer.forest(pos, c, this.biomes[at], VoxyHorizon.this.land.asked() == 1 ? 6 : 2));
+            VoxyHorizon.this.forestNanos.add(System.nanoTime() - start);
+         }
+
+         VoxyHorizon.this.unsaved = true;
          VoxyHorizon.this.asked.increment();
          VoxyHorizon.this.offBy.add(Math.abs(c.ground - this.heights[at / this.places * 2 * this.side + at % this.places * 2]));
       }
@@ -293,6 +460,10 @@ public final class VoxyHorizon {
 
    /** The tile's heights, biomes and looks. */
    private void sample(LodBuilder.Worker worker, Buffers b, int x0, int z0) {
+      if (!this.read) {
+         this.read();
+      }
+
       long start = System.nanoTime();
       for (int j = 0; j < b.side; j++) {
          for (int i = 0; i < b.side; i++) {
@@ -319,9 +490,9 @@ public final class VoxyHorizon {
             slope = Math.max(slope, Math.abs(b.heights[j * b.side + i] - ground));
          }
 
-         long kind = (long)this.biomeNumbers.computeIfAbsent(b.biomes[at], key -> this.nextBiome.getAndIncrement()) << 16
-            | (ground - this.writer.minY >> 5 & 0xFFF) << 4 | (slope < 16 ? 0 : slope < 48 ? 1 : 2) << 1 | (b.wet[at] ? 1 : 0);
-         b.looks[at] = this.looks.computeIfAbsent(kind, key -> new Look());
+         int rest = this.band(ground) | (slope < 16 ? 0 : slope < 48 ? 1 : 2) << 1 | (b.wet[at] ? 1 : 0);
+         Holder<Biome> biome = b.biomes[at];
+         b.looks[at] = this.looks.computeIfAbsent(this.kind(biome, rest), key -> new Look(biome, rest));
          if (worker.batch.size() < LodBuilder.BATCH && b.looks[at].asked.get() < this.land.asked() && b.looks[at].asked.getAndIncrement() < this.land.asked()) {
             long chunk = Mc.key(x >> 4, z >> 4);
             b.asking.put(chunk, at);
@@ -432,6 +603,9 @@ public final class VoxyHorizon {
             h.under[col] = blocks.under;
             h.fluid[col] = wet ? blocks.fluid : 0;
             h.biome[col] = this.writer.target.biome(b.biomes[at]);
+            int over = wet ? 0 : b.looks[at].forest.over(false, x0 + x, z0 + z);
+            h.leaves[col] = over == 0 ? 0 : this.writer.target.block(b.looks[at].forest.leaves());
+            h.leafTop[col] = Math.min(h.maxY - 1, ground + over);
          }
       }
    }
@@ -457,7 +631,7 @@ public final class VoxyHorizon {
          c.depth = 16;
          c.layers = new int[256 * c.depth];
          c.below = new int[256];
-         c.above = Map.of();
+         c.above = b.leaves;
       }
 
       c.minY = this.writer.minY;
@@ -486,6 +660,7 @@ public final class VoxyHorizon {
             }
 
             boolean done = false;
+            this.leaves(b, c, cx & 31, cz & 31, cx, cz);
             for (int lvl = 3; lvl > 0 && !done; lvl--) {
                this.columns(b, c, cx & 31, cz & 31, cx, cz, 1 << lvl);
                done = tile.write(cx, cz, lvl, c);
@@ -513,6 +688,43 @@ public final class VoxyHorizon {
       this.writer.sections.add(tile.sections);
       this.chunks.add(written);
       return written;
+   }
+
+   /** A chunk's trees: in each square of 8 blocks, leaves over all of it or none. */
+   private void leaves(Buffers b, CoarseSections.Columns c, int inX, int inZ, int cx, int cz) {
+      for (int[] section : b.leaves.values()) {
+         Arrays.fill(section, 0);
+         b.spare.add(section);
+      }
+
+      b.leaves.clear();
+      c.aboveTop = Integer.MIN_VALUE;
+      for (int q = 0; q < 4; q++) {
+         int x = (q & 1) * 8;
+         int z = (q >> 1) * 8;
+         int ground = Math.clamp(height(b, inX * 16 + x + 4, inZ * 16 + z + 4), c.minY, c.maxY - 1);
+         if (ground < this.sea) {
+            continue;
+         }
+
+         int at = place(b, inX * 16 + x + 4, inZ * 16 + z + 4, false, VoxyWriter.random(cx * 16 + x + 4, cz * 16 + z + 4));
+         VoxyWriter.Forest forest = b.looks[at].forest;
+         int over = forest.over(true, cx * 16 + x, cz * 16 + z);
+         if (over == 0) {
+            continue;
+         }
+
+         int id = this.writer.target.block(forest.leaves());
+         int top = Math.min(c.maxY - 1, ground + over);
+         for (int y = ground + 1; y <= top; y++) {
+            int[] section = b.leaves.computeIfAbsent(y >> 4, key -> b.spare.isEmpty() ? new int[4096] : b.spare.poll());
+            for (int i = 0; i < 64; i++) {
+               section[(y & 15) << 8 | z + (i >> 3) << 4 | x + (i & 7)] = id;
+            }
+         }
+
+         c.aboveTop = Math.max(c.aboveTop, top);
+      }
    }
 
    /** A chunk's columns, the middle one of each voxel of this many blocks (as CoarseSections.Tile reads them); its highest top. */
@@ -567,8 +779,9 @@ public final class VoxyHorizon {
    String report() {
       long tiles = Math.max(1L, this.tiles.sum() + this.fineTiles.sum());
       return String.format(java.util.Locale.ROOT,
-         "%,d tiles of 32x32 chunks in blocks of 16, %,d in blocks of 8; per tile (ms of thread time): land %.2f, looks %.2f, writing %.2f; %,d kinds of places, %,d worked out (ground off by %.1f blocks on average); %,d chunks one by one",
-         this.tiles.sum(), this.fineTiles.sum(), this.landNanos.sum() / 1e6 / tiles, this.lookNanos.sum() / 1e6 / tiles, this.writeNanos.sum() / 1e6 / tiles, this.looks.size(),
+         "%,d tiles of 32x32 chunks in blocks of 16, %,d in blocks of 8; per tile (ms of thread time): land %.2f, looks %.2f (trees %.2f), writing %.2f; %,d kinds of places, %,d of them from disk, %,d worked out (ground off by %.1f blocks on average); %,d chunks one by one",
+         this.tiles.sum(), this.fineTiles.sum(), this.landNanos.sum() / 1e6 / tiles, this.lookNanos.sum() / 1e6 / tiles, this.forestNanos.sum() / 1e6 / tiles, this.writeNanos.sum() / 1e6 / tiles,
+         this.looks.size(), this.kept,
          this.asked.sum(), this.offBy.sum() / (double)Math.max(1L, this.asked.sum()), this.chunks.sum());
    }
 
@@ -630,6 +843,7 @@ public final class VoxyHorizon {
             thread.join();
          }
 
+         horizon.save();
          report.accept(String.format(java.util.Locale.ROOT, "WGA horizon bench: radius %d, %d threads: %.1f s; %s", radius, threads,
             (System.nanoTime() - first[0]) / 1e9, horizon.report()));
          java.io.File file = new java.io.File("wgaccel-horizon.png");

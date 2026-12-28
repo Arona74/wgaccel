@@ -54,6 +54,8 @@ public final class VoxyWriter {
 
    final ServerLevel level;
    final LodBuilder builder;
+   /** From this stride on one chunk's trees stand for 2 x 2 chunks. */
+   private static final int SHARED_FROM = 64;
    final LodTarget target;
    /** voxyTrees: the stand-in trees ({@link LodTrees}). */
    private final LodTrees trees;
@@ -633,6 +635,7 @@ public final class VoxyWriter {
 
    /** A far tile's chunks the test takes interpolated from its samples (work.columns) and written; returns how many. */
    private int expandFar(Work work, int tx, int tz, int stride, ChunkTest test) {
+      work.tileStride = stride;
       int step = stride / 16;
       int unit = CELLS * step;
       int sample0X = tx * CELLS;
@@ -672,7 +675,8 @@ public final class VoxyWriter {
             int cellZ = originZ + b * span;
             if (voxel > 1) {
                interpolate(out, cx, cz, cellX, cellZ, span, voxel, c00, c10, c01, c11);
-               work.treeTop = Integer.MIN_VALUE;
+               clearTrees(work);
+               this.learntForests(work, out, voxel);
                long coarse = this.writeCoarse(work, out, lowest);
                if (coarse >= 0) {
                   insertNanos += coarse;
@@ -882,6 +886,8 @@ public final class VoxyWriter {
       int count;
       /** The launch's column spacing (a column fills stride x stride block columns). */
       int stride;
+      /** The far tile's own stride (stride is 16 in all of these). */
+      int tileStride;
       /** The tile is in the outermost ring (the features at FAR leave it out). */
       boolean lastRing;
       /** Far tiles: the chunks between two sample columns (the ring's stride / 16). */
@@ -894,6 +900,8 @@ public final class VoxyWriter {
       final CoarseSections.Columns coarseColumns = new CoarseSections.Columns();
       /** {@link #farFromSamples}: the terrain only (no features, no level), with the sender's overlays laid on. */
       boolean bare;
+      /** {@link #forest}: the trees alone. */
+      boolean treesOnly;
       final Map<Long, Overlay> overlays = new HashMap<>();
       /** {@link #farSamples} with features: each chunk's overlay kept here, nothing written. */
       Samples capture;
@@ -1084,6 +1092,10 @@ public final class VoxyWriter {
       if (work.bare) {
          lay(work, chunk, work.overlays.get(Mc.key(cx, cz)));
       } else {
+         if (chunk == work.out && work.coarse != null && !Config.VOXY_TREES.get().on(true, work.lastRing)) {
+            this.learntForests(work, chunk, 1);
+         }
+
          this.rockSnow(work, chunk);
          if (work.treeTop != Integer.MIN_VALUE) {
             this.coverPlants(work, chunk);
@@ -1376,7 +1388,7 @@ public final class VoxyWriter {
          }
       }
 
-      int[] record = LodTreeStats.chunk(Mc.key(cx, cz));
+      int[] record = work.treesOnly ? null : LodTreeStats.chunk(Mc.key(cx, cz));
       if (record != null) {
          for (int col = 0; col < 256; col++) {
             if (chunk.surface[col] == chunk.ground[col]) {
@@ -1600,6 +1612,13 @@ public final class VoxyWriter {
       Config.VoxyFeature layerMode = Config.VOXY_ARONA_LAYERS.get();
       boolean layers = layerMode.on(far, work.lastRing) && LodLayers.available();
       boolean terrain = Config.VOXY_TERRAIN_FEATURES.get().on(far, work.lastRing);
+      if (work.treesOnly) {
+         lithos = false;
+         plants = false;
+         layers = false;
+         terrain = false;
+      }
+
       if (!trees && !lithos && !plants && !layers && !terrain) {
          return;
       }
@@ -1637,11 +1656,25 @@ public final class VoxyWriter {
          return;
       }
 
-      if (trees || terrain) {
-         // Trees and terrain features (ice spikes, boulders: each its own, not a sample's) on the chunk's own run.
-         this.runsOf(work, chunk, trees, false, false, terrain);
+      if (terrain) {
+         // Terrain features (ice spikes, boulders: each its own, not a sample's) on the chunk's own run.
+         this.runsOf(work, chunk, false, false, false, true);
          if (!work.runs.isEmpty()) {
             this.lay(work, chunk, x0, z0, this.trees.ran(List.copyOf(work.runs), cx, cz, Mc.key(cx, cz), LodTrees.PARTIAL, work.around));
+         }
+      }
+
+      if (trees) {
+         this.runsOf(work, chunk, true, false, false, false);
+         if (!work.runs.isEmpty() && work.treesOnly) {
+            this.lay(work, chunk, x0, z0, this.trees.ran(List.copyOf(work.runs), cx, cz, Mc.key(cx, cz), LodTrees.FLAT, work.around));
+         } else if (!work.runs.isEmpty() && work.tileStride < SHARED_FROM) {
+            this.lay(work, chunk, x0, z0, this.trees.ran(List.copyOf(work.runs), cx, cz, Mc.key(cx, cz), LodTrees.PARTIAL, work.around));
+         } else if (!work.runs.isEmpty()) {
+            // A forest run (Arborea's) costs milliseconds a chunk: one stands for 2 x 2, mirrored in the odd ones, so that a
+            // crown cut at a chunk's edge goes on over it. A wood's edge turns square with it: only where that is small.
+            this.mirrored(work, chunk, this.trees.ran(List.copyOf(work.runs), cx, cz, Mc.key(cx >> 1, cz >> 1), LodTrees.SHARED, work.around), (cx & 1) != 0,
+               (cz & 1) != 0);
          }
       }
 
@@ -1755,6 +1788,212 @@ public final class VoxyWriter {
             chunk.layers[col * LodBuilder.GROUND_DEPTH - dy] = blocks[i + 3];
          }
       }
+   }
+
+   /** Another chunk's trees ({@link #lay}) on this one's dry columns, mirrored. */
+   private void mirrored(Work work, ChunkColumns chunk, int[] blocks, boolean alongX, boolean alongZ) {
+      int x0 = Mc.x(chunk.pos) * 16;
+      int z0 = Mc.z(chunk.pos) * 16;
+      for (int i = 0; i < blocks.length; i += 5) {
+         int bx = blocks[i];
+         int bz = blocks[i + 2];
+         if ((bx | bz) >> 4 != 0) {
+            continue;
+         }
+
+         int lx = alongX ? 15 - bx : bx;
+         int lz = alongZ ? 15 - bz : bz;
+         int col = lz << 4 | lx;
+         int dy = blocks[i + 1];
+         if (dy > 0 && chunk.surface[col] == chunk.ground[col]) {
+            put(work, chunk, x0, z0, x0 + lx, chunk.ground[col] + dy, z0 + lz, blocks[i + 3], blocks[i + 4] != 0);
+         }
+      }
+   }
+
+   /**
+    * How a kind of place's trees show from afar, learnt from some of its chunks ({@link #forest}): the share of 8 and of 16
+    * block squares with leaves over them, how high over the ground these reach (blocks, on average), and the commonest leaves.
+    */
+   record Forest(float share8, float share16, float height8, float height16, BlockState leaves) {
+      static final Forest NONE = new Forest(0, 0, 0, 0, null);
+
+      /** The leaves' top over the ground in the square of 8 or 16 blocks at (x, z), 0: none there. */
+      int over(boolean eight, int x, int z) {
+         if (this.leaves == null) {
+            return 0;
+         }
+
+         boolean here;
+         if (this.share16 < 0.95F && this.share8 > this.share16 * 0.6F) {
+            // Its chunks are full of trees or without any (Arborea's woods): woods, not trees all over.
+            here = Woods.at(x, z) < this.share16 && (!eight || random(x + 0x3C6EF372, z) * this.share16 < this.share8);
+         } else {
+            here = random(x + 0x3C6EF372, z) < (eight ? this.share8 : this.share16);
+         }
+
+         return here ? Math.max(1, Math.round(eight ? this.height8 : this.height16)) : 0;
+      }
+   }
+
+   /** Where the woods are in land partly wooded: a smooth noise (patches of some 10 chunks) with every value from 0 to 1 as likely. */
+   private static final class Woods {
+      private static final float[] SORTED = new float[4096];
+
+      static {
+         for (int i = 0; i < SORTED.length; i++) {
+            SORTED[i] = noise((i & 63) * 377, (i >> 6) * 377);
+         }
+
+         Arrays.sort(SORTED);
+      }
+
+      static float at(int x, int z) {
+         int i = Arrays.binarySearch(SORTED, noise(x, z));
+         return (i < 0 ? -i - 1 : i) / (float)SORTED.length;
+      }
+
+      private static float noise(int x, int z) {
+         return lattice(x, z, 192) + 0.35F * lattice(x + 0x5A3C1, z, 48);
+      }
+
+      private static float lattice(int x, int z, int cell) {
+         int i = Math.floorDiv(x, cell);
+         int j = Math.floorDiv(z, cell);
+         float fx = Math.floorMod(x, cell) / (float)cell;
+         float fz = Math.floorMod(z, cell) / (float)cell;
+         fx = fx * fx * (3 - 2 * fx);
+         fz = fz * fz * (3 - 2 * fz);
+         float north = (float)(random(i, j) * (1 - fx) + random(i + 1, j) * fx);
+         float south = (float)(random(i, j + 1) * (1 - fx) + random(i + 1, j + 1) * fx);
+         return north + (south - north) * fz;
+      }
+   }
+
+   /**
+    * The trees of a place: those of `chunks` chunks from chunk pos on, all of them flat ground like column c, of this biome.
+    * NONE: no trees there, under water, or no trees that far (voxyTrees).
+    */
+   Forest forest(ChunkPos pos, LodBuilder.Column c, Holder<Biome> biome, int chunks) {
+      if (!HorizonLooks.forests() || c.surface > c.ground || this.trees == null) {
+         return Forest.NONE;
+      }
+
+      Work work = this.work();
+      ChunkColumns out = work.out;
+      ChunkColumns current = work.current;
+      int stride = work.stride;
+      boolean lastRing = work.lastRing;
+      int eights = 0;
+      int sixteens = 0;
+      long high8 = 0;
+      long high16 = 0;
+      Map<Integer, Integer> kinds = new HashMap<>();
+      try {
+         work.stride = 16;
+         work.current = out;
+         work.lastRing = false;
+         work.treesOnly = true;
+         for (int n = 0; n < chunks; n++) {
+            work.column(pos, 0, 0, c);
+            Arrays.fill(out.biomes, biome);
+            // Not next to each other: a wood is seldom one chunk wide.
+            out.pos = Mc.chunk(Mc.key(Mc.x(pos) + n * 5, Mc.z(pos) + n * 3));
+            this.plant(work, out);
+            this.snowOnTrees(work, out);
+            int all = Integer.MIN_VALUE;
+            for (int q = 0; q < 4; q++) {
+               int top = Integer.MIN_VALUE;
+               for (int i = 0; i < 64; i++) {
+                  int col = ((q >> 1) * 8 + (i >> 3)) << 4 | (q & 1) * 8 + (i & 7);
+                  int leaf = work.leafTop[col];
+                  if (leaf != Integer.MIN_VALUE) {
+                     top = Math.max(top, leaf);
+                     int[] section = work.trees.get(leaf >> 4);
+                     kinds.merge(section[(leaf & 15) << 8 | col], 1, Integer::sum);
+                  }
+               }
+
+               if (top != Integer.MIN_VALUE) {
+                  eights++;
+                  high8 += top - out.ground[0];
+                  all = Math.max(all, top);
+               }
+            }
+
+            if (all != Integer.MIN_VALUE) {
+               sixteens++;
+               high16 += all - out.ground[0];
+            }
+         }
+      } finally {
+         work.stride = stride;
+         work.current = current;
+         work.lastRing = lastRing;
+         work.treesOnly = false;
+         // Spots judged on this flat ground: not a ring's.
+         work.bases.clear();
+         work.around.forget();
+      }
+
+      if (sixteens == 0) {
+         return Forest.NONE;
+      }
+
+      int commonest = kinds.entrySet().stream().max(Map.Entry.comparingByValue()).get().getKey();
+      return new Forest(eights / (4.0F * chunks), sixteens / (float)chunks, high8 / (float)eights, high16 / (float)sixteens,
+         commonest == work.snowId ? LodBuilder.snow() : this.trees.state(commonest));
+   }
+
+   /** The horizon's learnt forests for the outermost ring (voxyTrees FAR leaves its trees out), or null. */
+   volatile VoxyHorizon horizon;
+
+   /** The learnt forests' leaves over the chunk's columns that are read (one per voxel of `every` blocks), into work.trees. */
+   private void learntForests(Work work, ChunkColumns chunk, int every) {
+      VoxyHorizon horizon = this.horizon;
+      if (horizon == null || !HorizonLooks.forests()) {
+         return;
+      }
+
+      int cx = Mc.x(chunk.pos);
+      int cz = Mc.z(chunk.pos);
+      for (int q = 0; q < 4; q++) {
+         int x = (q & 1) * 8;
+         int z = (q >> 1) * 8;
+         // One of the columns read: a voxel's middle (at most 8 blocks).
+         int col = z + every / 2 << 4 | x + every / 2;
+         if (chunk.surface[col] > chunk.ground[col] || chunk.biomes[col] == null) {
+            continue;
+         }
+
+         Forest forest = horizon.forest(chunk.biomes[col], chunk.ground[col]);
+         int over = forest.over(true, cx * 16 + x, cz * 16 + z);
+         if (over == 0) {
+            continue;
+         }
+
+         int leaves = this.target.block(forest.leaves());
+         for (int i = every / 2; i < 8; i += every) {
+            for (int j = every / 2; j < 8; j += every) {
+               int at = z + i << 4 | x + j;
+               if (chunk.surface[at] == chunk.ground[at]) {
+                  for (int y = chunk.ground[at] + 1; y <= chunk.ground[at] + over; y++) {
+                     put(work, chunk, cx * 16, cz * 16, cx * 16 + x + j, y, cz * 16 + z + i, leaves, false);
+                  }
+               }
+            }
+         }
+      }
+   }
+
+   private static void clearTrees(Work work) {
+      for (int[] section : work.trees.values()) {
+         Arrays.fill(section, 0);
+         work.spare.add(section);
+      }
+
+      work.trees.clear();
+      work.treeTop = Integer.MIN_VALUE;
    }
 
    /**

@@ -312,7 +312,7 @@ public final class WgaScreen extends CanvasScreen {
          "The far rings written straight at Voxy's coarse levels (2-block voxels at stride 32, 4 at 64) instead of block by block: much less to"
             + " write and save. New LODs only: use a new world, or delete the world's Voxy folder first.", y);
       y += this.setting(widgets, Config.VOXY_HORIZON, "Horizon (chunks)",
-         "With coarse far rings, in FreeTerraForged and Conquest worlds: a very rough land out to here first (blocks of 16, no trees), then the rings over it."
+         "With coarse far rings, in FreeTerraForged and Conquest worlds: a very rough land out to here first (blocks of 16, forests as blocks of leaves), then the rings over it."
             + " Conquest: 1,024 at most, in blocks of 8."
             + " As far as Voxy's render distance at most; its slider goes to 4,096 chunks once the game is restarted with both on. 0: off.", y);
       y += this.setting(widgets, Config.VOXY_HORIZON_FINE, "Finer horizon (chunks)",
@@ -356,7 +356,7 @@ public final class WgaScreen extends CanvasScreen {
       y += 6;
       y += this.text(Component.literal("Features").withStyle(ChatFormatting.BOLD), left, y, this.width - left - 8, WHITE) + 4;
       y += this.setting(widgets, Config.VOXY_TREES, "Trees",
-         "Each biome's own trees and huge mushrooms, shaped as the game grows them, about as many as it makes. ALL: every ring; FAR: all but the outermost ring; NEAR: the full-detail rings; OFF."
+         "Each biome's own trees and huge mushrooms, shaped as the game grows them, about as many as it makes. ALL: every ring; FAR: all but the outermost ring (blocks of leaves there when there is a horizon); NEAR: the full-detail rings; OFF."
             + " New LODs only (/wgaccel lod voxy reset).", y);
       y += this.setting(widgets, Config.VOXY_PLANTS, "Plants",
          "Each biome's own plants (flowers, grass, bushes, Conquest's ground cover), run as the game places them, into the empty cells over the"

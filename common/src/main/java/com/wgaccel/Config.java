@@ -998,10 +998,11 @@ public final class Config {
          .define("voxyCoarseFar", false));
       VOXY_HORIZON = Setting.custom(builder
          .comment("With voxyCoarseFar, in a FreeTerraForged or Conquest ReTerraForged world: a very rough land (blocks of 16, heights",
-            "every 64 blocks, no trees) made out to this many chunks before the rings, which then replace it from the player outwards. Never further than",
+            "every 64 blocks, forests as blocks of leaves) made out to this many chunks before the rings, which then replace it from the player outwards. Never further than",
             "Voxy draws (its render distance; its slider goes to 4096 chunks instead of 2048 when the game starts with this and",
             "voxyCoarseFar on), nor than 1024 in Conquest's worlds (its far continents take it seconds each), in blocks of",
-            "8 there. Needs the GPU surface. 0: off.")
+            "8 there. Needs the GPU surface. What it learns of each kind of place is kept in wgaccel-gpu-cache (horizon-*.txt) for",
+            "the next worlds with the same mods, settings and packs. 0: off.")
          .defineInRange("voxyHorizon", 4096, 0, 4096));
       VOXY_HORIZON_FINE = Setting.custom(builder
          .comment("The horizon in blocks of 8 instead of 16 from the last ring out to this many chunks (no further than voxyHorizon).",
@@ -1057,8 +1058,9 @@ public final class Config {
          .comment("Trees: each biome's own trees and huge mushrooms, grown by the game's own trunk and leaf placers",
             "(FreeTerraForged: its tree templates), about as many as the game makes and in its pattern, not its exact spots.",
             "Real chunks replace them. Conquest of Arborea's forests: its own feature, run as it is (its real trees; it costs",
-            "what it costs the game, a lot slower far rings: FAR, the default, leaves the outermost ring without trees, NEAR all far",
-            "rings). Other mods' own tree features are left out.",
+            "what it costs the game, a lot slower far rings: FAR, the default, leaves the outermost ring without them, NEAR all far",
+            "rings). FAR and ALL: the horizon shows forests as blocks of leaves, with FAR the outermost ring too when there is a",
+            "horizon. Other mods' own tree features are left out.",
             "About 6% slower in the far rings.")
          .defineEnum("voxyTrees", VoxyFeature.FAR));
       VOXY_LITHOS = Setting.custom(builder

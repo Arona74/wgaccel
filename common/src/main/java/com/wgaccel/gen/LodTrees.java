@@ -351,6 +351,9 @@ final class LodTrees {
    static final int COMPLETE = 0;
    static final int PARTIAL = 1;
    static final int SAMPLED = 2;
+   /** One far chunk's trees for 2 x 2 chunks; a flat stand-in's ({@link VoxyWriter#forest}). */
+   static final int SHARED = 3;
+   static final int FLAT = 4;
 
    private record RunKey(long chunk, List<Run> runs, int context) {
    }
@@ -1380,6 +1383,17 @@ final class LodTrees {
       }
 
       return free >= height || size.minClippedHeight().isPresent() && free >= size.minClippedHeight().getAsInt();
+   }
+
+   /** The block state of an id these trees gave, or null. */
+   BlockState state(int id) {
+      for (Map.Entry<BlockState, Integer> entry : this.stateIds.entrySet()) {
+         if (entry.getValue() == id) {
+            return entry.getKey();
+         }
+      }
+
+      return null;
    }
 
    private int id(BlockState state) {

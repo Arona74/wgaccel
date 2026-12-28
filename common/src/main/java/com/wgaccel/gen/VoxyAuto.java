@@ -320,6 +320,11 @@ public final class VoxyAuto {
       }
 
       auto.save();
+      VoxyHorizon looks = auto.horizon;
+      if (looks != null) {
+         looks.save();
+      }
+
       if (writer != null) {
          if (writer.longestWriteNanos() > 0) {
             // Giving Voxy's world back would wait on the same held lock: the game could not close.
@@ -357,6 +362,11 @@ public final class VoxyAuto {
       auto.legacy = false;
       auto.dirty = true;
       auto.plan = null;
+      VoxyHorizon looks = auto.horizon;
+      if (looks != null) {
+         looks.forget();
+      }
+
       auto.save();
       return count;
    }
@@ -1118,6 +1128,7 @@ public final class VoxyAuto {
          }
 
          this.horizonLogged = true;
+         this.horizon.save();
       } else if (this.horizonSince == 0L && far.done.sum() > 0) {
          this.horizonSince = System.nanoTime();
       }

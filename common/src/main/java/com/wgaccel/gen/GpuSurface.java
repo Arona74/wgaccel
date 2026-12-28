@@ -80,6 +80,21 @@ public final class GpuSurface {
          BiolithBuilders builders) {
    }
 
+   /** The surface program's source (the world's rules, its mods' too, not its seed) as a digest; null before one is made. */
+   private static volatile String sourceDigest;
+
+   static String sourceDigest() {
+      return sourceDigest;
+   }
+
+   private static String digest(String source) {
+      try {
+         return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(source.getBytes(StandardCharsets.UTF_8)));
+      } catch (java.security.NoSuchAlgorithmException none) {
+         return null;
+      }
+   }
+
    /** The chunk in this thread's buildSurface, from its start to its end. */
    private static final class Current {
       final SurfaceGpu.Job job = new SurfaceGpu.Job();
@@ -374,6 +389,8 @@ public final class GpuSurface {
       } catch (Exception ignored) {
       }
 
+      // Not the strata program: its layers are the seed's, and the preset that says them is in the horizon looks' key anyway.
+      sourceDigest = digest(source);
       int states = codegen.stateCount();
       if (states >= Short.MAX_VALUE) {
          throw new IllegalStateException(states + " block states, more than a short holds");
