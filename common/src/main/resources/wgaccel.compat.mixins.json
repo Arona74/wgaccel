@@ -25,6 +25,7 @@
     "LssHostHandshakeMixin",
     "VoxyCoarseNodesMixin",
     "VoxyFarPlaneMixin",
+    "VoxyRingTrackerMixin",
     "VoxyDistanceSliderMixin",
     "VoxyShaderLoaderMixin",
     "VoxySectionRendererMixin"

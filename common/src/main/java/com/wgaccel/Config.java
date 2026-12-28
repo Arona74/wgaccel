@@ -55,6 +55,7 @@ public final class Config {
    public static final Setting<Boolean> VOXY_COARSE_FAR;
    public static final Setting<Integer> VOXY_HORIZON;
    public static final Setting<Integer> VOXY_HORIZON_FINE;
+   public static final Setting<Boolean> VOXY_SPYGLASS;
    public static final Setting<VoxyFeature> VOXY_TREES;
    public static final Setting<VoxyFeature> VOXY_LITHOS;
    public static final Setting<Boolean> VOXY_LITHOS_STRATA;
@@ -1005,6 +1006,10 @@ public final class Config {
          .comment("The horizon in blocks of 8 instead of 16 from the last ring out to this many chunks (no further than voxyHorizon).",
             "0: off. Conquest's worlds: all of it is, whatever this says.")
          .defineInRange("voxyHorizonFine", 1024, 0, 4096));
+      VOXY_SPYGLASS = Setting.custom(builder
+         .comment("Looking through a spyglass: the distant land in its view is made next, in full detail out to 12,000 blocks (as the",
+            "first ring's), in blocks of 2 further out with voxyCoarseFar. It stays that way. Singleplayer.")
+         .define("voxySpyglass", true));
       VOXY_PERFORMANCE = Setting.custom(builder
          .comment("How much of the CPU the generator takes (changes apply at once):",
             "LOW: an eighth of the CPU's threads (1-2), low priority, one writing into Voxy at a time;",

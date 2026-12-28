@@ -47,8 +47,15 @@ The risk is low, but it is the one part that cannot be "rewritten differently": 
   identical. MIT, the same as FTF: 0.9.78 ships C2ME's MIT notice (`META-INF/licenses/C2ME.txt`).
 - The rest only calls into C2ME or reads its classes (no code from it).
 
-## 5. Looked at for ideas only (nothing taken)
+## 5. Code that follows Farland (MIT; SireRoxas)
 
+- `gen/ViewOrder.java` `distance`: how much farther land behind the player counts (`VoxySession.computePriority`).
+- `mixin/compat/VoxyRingTrackerMixin.java`: Farland's `VoxyRingMixin`. The jar ships its MIT notice
+  (`META-INF/licenses/Farland.txt`).
+
+## 6. Looked at for ideas only (nothing taken)
+
+- Farland's zoomed-in land: the idea of `voxySpyglass` (`gen/Spyglass.java`, written from scratch).
 - C2ME's OpenCL add-on (All Rights Reserved): read for ideas when planning; none of its code or kernels is used.
 - ByePregen (LGPL-3.0): read and tested in 2026-10 (no gain, removed); nothing from it is in the mod.
 

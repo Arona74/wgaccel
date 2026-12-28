@@ -586,13 +586,18 @@ final class FeatureSandbox {
             return InvocationHandler.invokeDefault(proxy, method, args);
          }
 
+         Class<?> type = method.getReturnType();
+         if (type == java.util.List.class) {
+            // The entities, the players: none (an ocean ruin's drowned looks for chickens to ride). Its own list, as the game's.
+            return new java.util.ArrayList<>();
+         }
+
          if (SAID.add(name + Arrays.toString(method.getParameterTypes()))) {
             // Its answer: nothing (the feature may fail on it).
             WorldgenAccelerator.LOG.info("WGA Voxy LOD trees: a feature run outside the world asked for {}({}), which the stand-in level"
                + " leaves empty (said once)", name, Arrays.stream(method.getParameterTypes()).map(Class::getSimpleName).toList());
          }
 
-         Class<?> type = method.getReturnType();
          if (type == boolean.class) {
             return false;
          } else if (type == int.class) {

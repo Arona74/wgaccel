@@ -109,6 +109,10 @@ public final class VoxyAuto {
    private final List<Thread> workers = new ArrayList<>();
    private volatile boolean stopped;
    private volatile Plan plan;
+   private static final java.util.concurrent.atomic.AtomicReferenceFieldUpdater<VoxyAuto, Plan> PLAN =
+      java.util.concurrent.atomic.AtomicReferenceFieldUpdater.newUpdater(VoxyAuto.class, Plan.class, "plan");
+   /** Where each of the plan's players looked when its tiles were put in order (the scheduler's; {@link ViewOrder}). */
+   private List<double[]> looks = List.of();
    private volatile VoxyWriter writer;
    private volatile VoxyProgress.State state = VoxyProgress.State.WAITING;
    private volatile String why = "starting";
@@ -116,6 +120,7 @@ public final class VoxyAuto {
    private volatile boolean dirty;
    /** Stopped for this session: a write into Voxy never came back. */
    private volatile boolean broken;
+   private volatile boolean linkageLogged;
    /** The mean of the last 20 ticks (ms), worked out by the scheduler. */
    private volatile double recentMspt;
    private Config.VoxyPerformance lastPerformance;
@@ -174,7 +179,7 @@ public final class VoxyAuto {
    }
 
    /**
-    * voxyHorizon's tiles, nearest first ({@link VoxyHorizon}): the first {@code inner} of them, where the rings go, before
+    * voxyHorizon's tiles, the nearest in view first ({@link VoxyHorizon}): the first {@code inner} of them, where the rings go, before
     * the rings (but the nearest tiles, on most threads: {@link Plan}); the others beside them, on half the threads.
     */
    private record Far(int radius, List<Job> jobs, int inner, AtomicInteger next, int total, LongAdder done) {
@@ -371,9 +376,16 @@ public final class VoxyAuto {
       boolean wasOn = false;
       while (!this.stopping()) {
          try {
-            Thread.sleep(500L);
+            // The spyglass looked after more often: what it shows is waited for.
+            for (int i = 0; i < 5 && !this.stopping(); i++) {
+               Thread.sleep(100L);
+               this.spyglass();
+            }
          } catch (InterruptedException interrupted) {
             return;
+         } catch (RuntimeException failure) {
+            this.spied = NO_TILES;
+            WorldgenAccelerator.LOG.warn("WGA Voxy LOD generator: the spyglass's land could not be worked out", failure);
          }
 
          boolean on = on();
@@ -500,9 +512,11 @@ public final class VoxyAuto {
       }
 
       List<int[]> centres = new ArrayList<>();
+      List<double[]> looks = new ArrayList<>();
       for (ServerPlayer player : this.server.getPlayerList().getPlayers()) {
          if (player.level() == this.level) {
             centres.add(new int[]{Mth.floor(player.getX()) >> 4, Mth.floor(player.getZ()) >> 4});
+            looks.add(ViewOrder.look(player.getYRot()));
          }
       }
 
@@ -517,7 +531,11 @@ public final class VoxyAuto {
          + this.horizonRadius();
       Plan plan = this.plan;
       if (plan == null || !plan.rings.equals(rings) || moved(plan.centres, centres)) {
+         this.looks = looks;
          this.plan = this.plan(centres, rings);
+      } else if (ViewOrder.turned(this.looks, looks)) {
+         this.looks = looks;
+         this.turn(plan);
       }
 
       this.realChunks(centres);
@@ -923,9 +941,11 @@ public final class VoxyAuto {
          long x = 0L;
          long z = 0L;
          long best = Long.MAX_VALUE;
-         for (int[] c : centres) {
-            long dx = job.tx * VoxyHorizon.UNIT + VoxyHorizon.UNIT / 2 - c[0];
-            long dz = job.tz * VoxyHorizon.UNIT + VoxyHorizon.UNIT / 2 - c[1];
+         double seen = Double.MAX_VALUE;
+         for (int i = 0; i < centres.size(); i++) {
+            long dx = job.tx * VoxyHorizon.UNIT + VoxyHorizon.UNIT / 2 - centres.get(i)[0];
+            long dz = job.tz * VoxyHorizon.UNIT + VoxyHorizon.UNIT / 2 - centres.get(i)[1];
+            seen = Math.min(seen, ViewOrder.distance(dx, dz, this.looks.get(i)));
             if (dx * dx + dz * dz < best) {
                best = dx * dx + dz * dz;
                x = dx;
@@ -933,8 +953,87 @@ public final class VoxyAuto {
             }
          }
 
-         return this.horizon.order(x, z);
+         return this.horizon.order(x, z, seen);
       });
+   }
+
+   /** A ring's tiles: the nearest in view first ({@link ViewOrder}), but of the first ring all within {@link #NEAR} before the others. */
+   private java.util.Comparator<Job> ringOrder(List<int[]> centres) {
+      return java.util.Comparator.<Job>comparingInt(job -> near(job) ? 0 : 1).thenComparingDouble(job -> {
+         int unit = unit(job.stride);
+         double seen = Double.MAX_VALUE;
+         for (int i = 0; i < centres.size(); i++) {
+            seen = Math.min(seen, ViewOrder.distance(job.tx * unit + unit / 2 - centres.get(i)[0], job.tz * unit + unit / 2 - centres.get(i)[1],
+               this.looks.get(i)));
+         }
+
+         return seen;
+      });
+   }
+
+   private static boolean near(Job job) {
+      return job.ring == 0 && job.distance <= (long)NEAR * NEAR;
+   }
+
+   /** How many of the first tiles are near ones. */
+   private static int near(List<Job> jobs) {
+      int near = 0;
+      while (near < jobs.size() && near(jobs.get(near))) {
+         near++;
+      }
+
+      return near;
+   }
+
+   /**
+    * A player turned: the tiles nobody took yet in the new view's order, the counts and the rings' turns as they are. Not a
+    * new plan: that would make the tiles being made a second time.
+    */
+   private void turn(Plan old) {
+      java.util.Comparator<Job> ringOrder = this.ringOrder(old.centres);
+      java.util.Comparator<Job> horizonOrder = old.far.jobs.isEmpty() ? ringOrder : this.horizonOrder(old.centres);
+      int size = old.jobs.size();
+      int farSize = old.far.jobs.size();
+      int seen = Math.min(old.next.get(), size);
+      int farSeen = Math.min(old.far.next.get(), farSize);
+      if (seen >= size && farSeen >= farSize) {
+         return;
+      }
+
+      // Sorted first (the threads go on meanwhile), then the old plan closed and what they took since left out.
+      List<List<Job>> rings = new ArrayList<>();
+      for (List<Job> ring : ViewOrder.sorted(old.jobs.subList(seen, size), old.radii.length, Job::ring, ringOrder)) {
+         if (!ring.isEmpty() && ring.get(0).stride == VoxyHorizon.FINE_STRIDE) {
+            ring.sort(this.horizonOrder(old.centres));
+         }
+
+         rings.add(ring);
+      }
+
+      List<Job> inner = new ArrayList<>(old.far.jobs.subList(Math.min(farSeen, old.far.inner), old.far.inner));
+      List<Job> outer = new ArrayList<>(old.far.jobs.subList(Math.max(farSeen, old.far.inner), farSize));
+      inner.sort(horizonOrder);
+      outer.sort(horizonOrder);
+      int farFrom = Math.min(old.far.next.getAndSet(farSize), farSize);
+      int from = Math.min(old.next.getAndSet(size), size);
+      List<Job> places = old.jobs.subList(from, size);
+      List<Job> filled = ViewOrder.refill(places, rings, old.jobs.subList(seen, from), Job::ring);
+      List<Job> jobs = new ArrayList<>(filled.size());
+      for (int i = 0; i < filled.size(); i++) {
+         Job job = filled.get(i);
+         jobs.add(new Job(job.ring, job.stride, job.tx, job.tz, job.distance, job.chunks, places.get(i).turn));
+      }
+
+      java.util.Set<Job> taken = new java.util.HashSet<>(old.far.jobs.subList(farSeen, farFrom));
+      inner.removeIf(taken::contains);
+      outer.removeIf(taken::contains);
+      int within = inner.size();
+      inner.addAll(outer);
+      Far far = new Far(old.far.radius, inner, within, new AtomicInteger(), old.far.total, old.far.done);
+      Plan turned = new Plan(jobs, new AtomicInteger(), old.radii, old.strides, old.totals, old.done, old.centres, old.rings, far, old.waves, old.starts,
+         near(jobs));
+      // Not over a plan forgotten meanwhile (reset, no horizon): the next step makes a new one.
+      PLAN.compareAndSet(this, old, turned);
    }
 
    /** Whether a thread makes the nearest full detail before the horizon: three of four, half of 2 or 3, not a lone one. */
@@ -965,9 +1064,14 @@ public final class VoxyAuto {
    private void farTile(LodBuilder.Worker worker, Plan plan, Job job) {
       if (job.stride == VoxyHorizon.FINE_STRIDE) {
          long fine = key(job.stride, job.tx, job.tz);
-         if (!this.done.contains(fine)) {
-            this.fineTile(worker, job);
-            this.done.add(fine);
+         if (!this.done.contains(fine) && this.running.add(fine)) {
+            try {
+               this.fineTile(worker, job);
+               this.done.add(fine);
+            } finally {
+               this.running.remove(fine);
+            }
+
             this.dirty = true;
          }
 
@@ -977,10 +1081,15 @@ public final class VoxyAuto {
 
       long key = key(HORIZON, job.tx, job.tz);
       // In blocks of 8 already: nothing rougher over it.
-      if (!this.done.contains(key) && !this.done.contains(key(VoxyHorizon.FINE_STRIDE, job.tx, job.tz))) {
-         this.horizon.tile(worker, job.tx, job.tz,
-            (x, z) -> !this.received(com.wgaccel.platform.Mc.key(x, z)) && !this.finerDone(HORIZON, x, z));
-         this.done.add(key);
+      if (!this.done.contains(key) && !this.done.contains(key(VoxyHorizon.FINE_STRIDE, job.tx, job.tz)) && this.running.add(key)) {
+         try {
+            this.horizon.tile(worker, job.tx, job.tz,
+               (x, z) -> !this.received(com.wgaccel.platform.Mc.key(x, z)) && !this.finerDone(HORIZON, x, z));
+            this.done.add(key);
+         } finally {
+            this.running.remove(key);
+         }
+
          this.dirty = true;
       }
 
@@ -1087,7 +1196,7 @@ public final class VoxyAuto {
          }
 
          inner = radius;
-         ring.sort(stride == VoxyHorizon.FINE_STRIDE ? this.horizonOrder(centres) : (a, b) -> Long.compare(a.distance, b.distance));
+         ring.sort(stride == VoxyHorizon.FINE_STRIDE ? this.horizonOrder(centres) : this.ringOrder(centres));
          starts[r] = start;
          long before = 0L;
          for (Job job : ring) {
@@ -1101,13 +1210,12 @@ public final class VoxyAuto {
          }
       }
 
-      jobs.sort(waves ? (a, b) -> Double.compare(a.turn, b.turn) : (a, b) -> a.ring != b.ring ? Integer.compare(a.ring, b.ring) : Long.compare(a.distance, b.distance));
-      int near = 0;
-      while (near < jobs.size() && jobs.get(near).ring == 0 && jobs.get(near).distance <= (long)NEAR * NEAR) {
-         near++;
+      // Without waves ring after ring, as they are.
+      if (waves) {
+         jobs.sort((a, b) -> Double.compare(a.turn, b.turn));
       }
 
-      return new Plan(jobs, new AtomicInteger(), radii, strides, totals, doneByRing, centres, text, this.far(centres, horizonTo, ringsTo), waves, starts, near);
+      return new Plan(jobs, new AtomicInteger(), radii, strides, totals, doneByRing, centres, text, this.far(centres, horizonTo, ringsTo), waves, starts, near(jobs));
    }
 
    /** How many of a tile's chunks are in the square of a radius around a player. */
@@ -1135,7 +1243,8 @@ public final class VoxyAuto {
    private void measureRings(long now) {
       Plan plan = this.plan;
       VoxyWriter counting = this.writer;
-      if (plan == null || counting == null || this.state != VoxyProgress.State.RUNNING) {
+      // Nor while a spyglass has the threads: the rings stand still, and a ring just begun would seem to take days.
+      if (plan == null || counting == null || this.state != VoxyProgress.State.RUNNING || this.spiedFrom != null) {
          this.ratePlan = null;
          return;
       }
@@ -1154,7 +1263,7 @@ public final class VoxyAuto {
          }
       }
 
-      if (plan == this.ratePlan && this.rateDone != null && now > this.rateTime && ring >= 0 && ring == (int)this.rateDone[1]) {
+      if (this.ratePlan != null && plan.done == this.ratePlan.done && this.rateDone != null && now > this.rateTime && ring >= 0 && ring == (int)this.rateDone[1]) {
          double seconds = (now - this.rateTime) / 1.0e9;
          double instant = Math.max(0L, written - this.rateDone[0]) / seconds;
          double weight = 1.0 - Math.exp(-seconds / 20.0);
@@ -1182,7 +1291,7 @@ public final class VoxyAuto {
          busy += going[r] ? 1 : 0;
       }
 
-      if (plan == this.ratePlan && this.rateDone != null && this.rateDone.length == done.length && now > this.rateTime) {
+      if (this.ratePlan != null && plan.done == this.ratePlan.done && this.rateDone != null && this.rateDone.length == done.length && now > this.rateTime) {
          double seconds = (now - this.rateTime) / 1.0e9;
          double weight = 1.0 - Math.exp(-seconds / 20.0);
          for (int r = 0; r < done.length; r++) {
@@ -1300,7 +1409,15 @@ public final class VoxyAuto {
                }
             }
 
+            if (this.spiedTile(worker)) {
+               continue;
+            }
+
             Plan plan = this.plan;
+            if (plan == null) {
+               continue;
+            }
+
             if (plan.far.next.get() < plan.far.jobs.size()) {
                if (!VoxyHorizon.possible(worker)) {
                   this.horizonOff = true;
@@ -1317,23 +1434,36 @@ public final class VoxyAuto {
                if (far != null) {
                   this.state = VoxyProgress.State.RUNNING;
                   this.why = "";
-                  this.farTile(worker, plan, far);
+                  try {
+                     this.farTile(worker, plan, far);
+                  } catch (LinkageError broken) {
+                     // The rings go on without it.
+                     this.horizonOff = true;
+                     this.plan = null;
+                     throw broken;
+                  }
+
                   continue;
                }
             }
 
             int index = plan.next.getAndIncrement();
             if (index >= plan.jobs.size()) {
-               Thread.sleep(500L);
+               // Not the whole while when the plan is only being put in another order (turn).
+               for (int i = 0; i < 10 && this.plan == plan && !this.spied.waiting(); i++) {
+                  Thread.sleep(50L);
+               }
+
                continue;
             }
 
             this.state = VoxyProgress.State.RUNNING;
             this.why = "";
             Job job = plan.jobs.get(index);
-            if (!this.isDone(job.stride, job.tx, job.tz)) {
-               long key = key(job.stride, job.tx, job.tz);
-               this.running.add(key);
+            long key = key(job.stride, job.tx, job.tz);
+            // Nor one being made now, for the spyglass or by a thread still on the plan before.
+            boolean finer = job.stride > 1 && job.stride <= 16 && this.finerDone(job.stride, job.tx * VoxyWriter.TILE, job.tz * VoxyWriter.TILE);
+            if (!finer && !this.isDone(job.stride, job.tx, job.tz) && this.running.add(key)) {
                try {
                   this.run(worker, job);
                   this.done.add(key);
@@ -1350,8 +1480,13 @@ public final class VoxyAuto {
             return;
          } catch (java.util.concurrent.CancellationException closing) {
             return;
-         } catch (RuntimeException failure) {
-            WorldgenAccelerator.LOG.warn("WGA Voxy LOD generator: a tile failed", failure);
+         } catch (RuntimeException | LinkageError failure) {
+            // A LinkageError (a mod's class missing or changed) too: uncaught it ended the thread, one after the other all of them.
+            if (failure instanceof RuntimeException || !this.linkageLogged) {
+               this.linkageLogged |= failure instanceof LinkageError;
+               WorldgenAccelerator.LOG.warn("WGA Voxy LOD generator: a tile failed", failure);
+            }
+
             try {
                Thread.sleep(1_000L);
             } catch (InterruptedException interrupted) {
@@ -1359,6 +1494,167 @@ public final class VoxyAuto {
             }
          }
       }
+   }
+
+   // ---- the spyglass ----
+
+   /** The tiles in the spyglass's view not made yet, its middle first. */
+   private record Spied(List<Job> jobs, AtomicInteger next) {
+      boolean waiting() {
+         return this.next.get() < this.jobs.size();
+      }
+   }
+
+   private static final Spied NO_TILES = new Spied(List.of(), new AtomicInteger());
+   /** Blocks out to which the spyglass's land is made in full detail: further a block is smaller than a pixel even in it. */
+   private static final double SPIED_FULL = 12_000.0;
+   /** The stride of what is further: voxels of 2 blocks (voxyCoarseFar). */
+   private static final int SPIED_FAR = 32;
+   /** At most this many tiles at a time: the view is looked over again every second. */
+   private static final int SPIED_MOST = 400;
+   /** Looked over again when turned by more than a third of a degree (its cosine). */
+   private static final double SPIED_TURN = Math.cos(Math.toRadians(0.33));
+   /** No ring's. */
+   private static final int SPIED_RING = -2;
+   private volatile Spied spied = NO_TILES;
+   /** The eye and direction last looked from, null when no spyglass is up (the scheduler's, as the next three). */
+   private double[] spiedFrom;
+   private long spiedAt;
+   private long spiedSince;
+   private double spiedDistance;
+   private final LongAdder spiedMade = new LongAdder();
+   private volatile long spiedFirst;
+
+   /** voxySpyglass: what the player with a spyglass up sees put before everything else. */
+   private void spyglass() {
+      VoxyWriter writer = this.writer;
+      ServerPlayer player = null;
+      if (on() && Config.VOXY_SPYGLASS.get() && writer != null && this.plan != null && !this.broken) {
+         for (ServerPlayer one : this.server.getPlayerList().getPlayers()) {
+            if (one.level() == this.level && one.isScoping()) {
+               player = one;
+               break;
+            }
+         }
+      }
+
+      CoarseSections.Engine engine = player == null ? null : writer.target.coarse();
+      if (engine == null) {
+         this.spyglassDown();
+         return;
+      }
+
+      net.minecraft.world.phys.Vec3 look = player.getLookAngle();
+      double[] from = {player.getX(), player.getEyeY(), player.getZ(), look.x, look.y, look.z};
+      long now = System.nanoTime();
+      double[] before = this.spiedFrom;
+      if (before == null) {
+         this.spiedSince = now;
+         this.spiedFirst = 0L;
+         this.spiedMade.reset();
+         this.spiedDistance = 0.0;
+      } else {
+         double dx = from[0] - before[0];
+         double dy = from[1] - before[1];
+         double dz = from[2] - before[2];
+         boolean same = dx * dx + dy * dy + dz * dz < 256.0 && from[3] * before[3] + from[4] * before[4] + from[5] * before[5] > SPIED_TURN;
+         if (same && now - this.spiedAt < 1_000_000_000L) {
+            return;
+         }
+      }
+
+      this.spiedFrom = from;
+      List<Spyglass.Hit> hits = Spyglass.look(engine, from[0], from[1], from[2], from[3], from[4], from[5], writer.minY, writer.minY + writer.height,
+         VoxyHorizon.sections() * 512.0);
+      this.spiedAt = System.nanoTime();
+      List<Job> jobs = new ArrayList<>();
+      Set<Long> seen = new java.util.HashSet<>();
+      for (Spyglass.Hit hit : hits) {
+         int stride = hit.distance() <= SPIED_FULL ? 1 : SPIED_FAR;
+         int unit = unit(stride);
+         int tx = Math.floorDiv(hit.x() >> 4, unit);
+         int tz = Math.floorDiv(hit.z() >> 4, unit);
+         if (jobs.size() < SPIED_MOST && seen.add(key(stride, tx, tz)) && !this.isDone(stride, tx, tz)) {
+            jobs.add(new Job(SPIED_RING, stride, tx, tz, 0L, unit * unit, 0.0));
+         }
+      }
+
+      if (this.spiedDistance == 0.0 && !hits.isEmpty()) {
+         this.spiedDistance = hits.get(0).distance();
+      }
+
+      this.spied = jobs.isEmpty() ? NO_TILES : new Spied(jobs, new AtomicInteger());
+   }
+
+   private void spyglassDown() {
+      if (this.spiedFrom == null) {
+         return;
+      }
+
+      this.spiedFrom = null;
+      this.spied = NO_TILES;
+      long made = this.spiedMade.sum();
+      if (made > 0L) {
+         WorldgenAccelerator.LOG.info(LevelLogger.ALWAYS, "WGA Voxy LOD generator: spyglass: {} tiles made in {} s, the first after {} s; looked {} blocks far at first", made,
+            String.format(Locale.ROOT, "%.1f", (System.nanoTime() - this.spiedSince) / 1.0e9),
+            String.format(Locale.ROOT, "%.1f", (this.spiedFirst - this.spiedSince) / 1.0e9), Math.round(this.spiedDistance));
+      }
+   }
+
+   /** Makes the next tile the spyglass waits for: false when there is none. */
+   private boolean spiedTile(LodBuilder.Worker worker) {
+      Spied spied = this.spied;
+      while (spied.waiting() && !VoxyHorizon.early()) {
+         int index = spied.next.getAndIncrement();
+         if (index >= spied.jobs.size()) {
+            return false;
+         }
+
+         Job job = spied.jobs.get(index);
+         long key = key(job.stride, job.tx, job.tz);
+         if (this.isDone(job.stride, job.tx, job.tz) || !this.running.add(key)) {
+            continue;
+         }
+
+         try {
+            // A coarser tile being made there would write over it: at the next look, a second later.
+            if (this.coarserRunning(job)) {
+               continue;
+            }
+
+            this.run(worker, job);
+            this.done.add(key);
+            this.dirty = true;
+         } finally {
+            this.running.remove(key);
+         }
+
+         this.spiedMade.increment();
+         if (this.spiedFirst == 0L) {
+            this.spiedFirst = System.nanoTime();
+         }
+
+         return true;
+      }
+
+      return false;
+   }
+
+   /** Whether a tile of a coarser stride (the horizon's too) that has some of this one's chunks is being made. */
+   private boolean coarserRunning(Job job) {
+      int unit = unit(job.stride);
+      for (int stride = job.stride * 2; stride <= HORIZON; stride *= 2) {
+         int other = unit(stride);
+         for (int tx = Math.floorDiv(job.tx * unit, other); tx <= Math.floorDiv((job.tx + 1) * unit - 1, other); tx++) {
+            for (int tz = Math.floorDiv(job.tz * unit, other); tz <= Math.floorDiv((job.tz + 1) * unit - 1, other); tz++) {
+               if (this.running.contains(key(stride, tx, tz))) {
+                  return true;
+               }
+            }
+         }
+      }
+
+      return false;
    }
 
    private void run(LodBuilder.Worker worker, Job job) {

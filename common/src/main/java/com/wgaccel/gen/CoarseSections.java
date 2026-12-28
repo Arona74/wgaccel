@@ -248,6 +248,11 @@ public final class CoarseSections {
       return 0;
    }
 
+   /** Whether a voxel of a section's has a block (not air). */
+   static boolean block(long voxel) {
+      return (voxel & BLOCK_BITS) != 0;
+   }
+
    /** The highest voxel with a block over chunk (cx, cz) in a section of level lvl, -1 none. */
    private static int top(long[] data, int lvl, int cx, int cz) {
       int n = 16 >> lvl;

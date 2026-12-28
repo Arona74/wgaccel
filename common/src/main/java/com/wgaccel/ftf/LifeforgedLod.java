@@ -188,6 +188,12 @@ public final class LifeforgedLod {
     * other, had whole regions eroded: 128 ms per horizon tile (28 Dec 2026).
     */
    public static void withoutErosion(Runnable work) {
+      if (WITHOUT_EROSION == null && EROSION_PASS == null) {
+         // No Lifeforged: nothing asks for heights. FreeTerraForged may be missing too (Conquest's worlds), Heights needs it.
+         work.run();
+         return;
+      }
+
       boolean outer = FAST.get() != null;
       if (!outer) {
          FAST.set(new Heights());

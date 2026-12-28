@@ -116,16 +116,21 @@ public final class VoxyHorizon {
       return this.land.fine() ? FINE_STRIDE : STRIDE;
    }
 
-   /** Chunks around the player always made nearest first. */
+   /** Chunks around the player always made nearest in view first. */
    private static final int NEAR = 256;
 
-   /**
-    * The order of a tile whose middle is (dx, dz) chunks from the player, among those as important (smallest first): its
-    * distance, or with a {@link HorizonLand#sweep} its direction past the nearest ones.
-    */
+   /** {@link #order(long, long, double)} with no direction looked in. */
    double order(long dx, long dz) {
+      return this.order(dx, dz, Math.sqrt(dx * dx + dz * dz));
+   }
+
+   /**
+    * The order of a tile whose middle is (dx, dz) chunks from the player, among those as important (smallest first): the
+    * distance it counts as ({@link ViewOrder}), or with a {@link HorizonLand#sweep} its direction past the nearest ones.
+    */
+   double order(long dx, long dz, double seen) {
       double distance = Math.sqrt(dx * dx + dz * dz);
-      return !this.land.sweep() || distance <= NEAR ? distance : 1.0e6 + Math.atan2(dz, dx);
+      return !this.land.sweep() || distance <= NEAR ? seen : 1.0e6 + Math.atan2(dz, dx);
    }
 
    private static volatile java.lang.reflect.Field drawnField;
