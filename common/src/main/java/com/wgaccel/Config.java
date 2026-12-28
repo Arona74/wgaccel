@@ -995,14 +995,15 @@ public final class Config {
             "world's Voxy folder and run /wgaccel lod voxy reset. Once used, Voxy worlds made with it need this mod.")
          .define("voxyCoarseFar", false));
       VOXY_HORIZON = Setting.custom(builder
-         .comment("With voxyCoarseFar, in a FreeTerraForged world: a very rough land (blocks of 16, heights every 64 blocks, no rivers)",
-            "made out to this many chunks before the rings, which then replace it from the player outwards. Never further than",
+         .comment("With voxyCoarseFar, in a FreeTerraForged or Conquest ReTerraForged world: a very rough land (blocks of 16, heights",
+            "every 64 blocks, no trees) made out to this many chunks before the rings, which then replace it from the player outwards. Never further than",
             "Voxy draws (its render distance; its slider goes to 4096 chunks instead of 2048 when the game starts with this and",
-            "voxyCoarseFar on). Needs the GPU surface. 0: off.")
+            "voxyCoarseFar on), nor than 1024 in Conquest's worlds (its far continents take it seconds each), in blocks of",
+            "8 there. Needs the GPU surface. 0: off.")
          .defineInRange("voxyHorizon", 4096, 0, 4096));
       VOXY_HORIZON_FINE = Setting.custom(builder
          .comment("The horizon in blocks of 8 instead of 16 from the last ring out to this many chunks (no further than voxyHorizon).",
-            "0: off.")
+            "0: off. Conquest's worlds: all of it is, whatever this says.")
          .defineInRange("voxyHorizonFine", 1024, 0, 4096));
       VOXY_PERFORMANCE = Setting.custom(builder
          .comment("How much of the CPU the generator takes (changes apply at once):",

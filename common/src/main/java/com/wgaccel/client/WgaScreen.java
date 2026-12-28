@@ -312,7 +312,8 @@ public final class WgaScreen extends CanvasScreen {
          "The far rings written straight at Voxy's coarse levels (2-block voxels at stride 32, 4 at 64) instead of block by block: much less to"
             + " write and save. New LODs only: use a new world, or delete the world's Voxy folder first.", y);
       y += this.setting(widgets, Config.VOXY_HORIZON, "Horizon (chunks)",
-         "With coarse far rings, in FreeTerraForged worlds: a very rough land out to here first (blocks of 16, no rivers), then the rings over it."
+         "With coarse far rings, in FreeTerraForged and Conquest worlds: a very rough land out to here first (blocks of 16, no trees), then the rings over it."
+            + " Conquest: 1,024 at most, in blocks of 8."
             + " As far as Voxy's render distance at most; its slider goes to 4,096 chunks once the game is restarted with both on. 0: off.", y);
       y += this.setting(widgets, Config.VOXY_HORIZON_FINE, "Finer horizon (chunks)",
          "The horizon in blocks of 8 from the last ring out to here, so the step down from the rings shows less. 0: off.", y);

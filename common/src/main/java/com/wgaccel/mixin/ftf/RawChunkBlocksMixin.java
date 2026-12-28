@@ -22,6 +22,15 @@ public abstract class RawChunkBlocksMixin {
    @WrapMethod(method = "getRawChunk(II)[Letcodehome/freeterraforged/world/worldgen/cell/Cell;")
    private Cell[] wgaccel$blocks(int chunkX, int chunkZ, Operation<Cell[]> original) {
       long key = etcodehome.freeterraforged.world.worldgen.util.PosUtil.pack(chunkX, chunkZ);
+      if (com.wgaccel.ftf.FtfHorizon.active()) {
+         return com.wgaccel.ftf.FtfHorizon.shared(() -> this.wgaccel$make(key, chunkX, chunkZ, original));
+      }
+
+      return this.wgaccel$make(key, chunkX, chunkZ, original);
+   }
+
+   @Unique
+   private Cell[] wgaccel$make(long key, int chunkX, int chunkZ, Operation<Cell[]> original) {
       if (!Config.FTF_COALESCE_RAW_CHUNKS.get() || this.cache.containsKey(key)) {
          return com.wgaccel.ftf.FtfRawBlocks.get(this, chunkX, chunkZ, () -> original.call(chunkX, chunkZ));
       }

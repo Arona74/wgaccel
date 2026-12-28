@@ -6,6 +6,7 @@
   "compatibilityLevel": "${mixin_java}",
   "mixins": [
     "TileGeneratorMixin",
+    "LifeforgedSnowFieldMixin",
     "FeatureTemplateAccessor",
     "WorldFiltersMixin",
     "TileCacheMixin",

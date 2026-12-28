@@ -26,13 +26,14 @@ import net.minecraft.world.level.block.state.BlockState;
  *
  * <ul>
  *   <li>FreeTerraForged's heights every 64 blocks and biomes every 128, without rivers ({@link FtfHorizon}: a river network
- *   per continent costs far more than the rest), the heights between interpolated;
+ *   per continent costs far more than the rest), the heights between interpolated; Conquest ReTerraForged's with its rivers,
+ *   and not as far ({@link ConquestLand});
  *   <li>the blocks from <em>looks</em>: each kind of place (biome, height band, slope, under water or not) has its surface
- *   worked out by the GPU for the first {@link #ASKED} places met, and the commonest is used for all of them.
+ *   worked out by the GPU for the first places met ({@link HorizonLand#asked}), and the commonest is used for all of them.
  * </ul>
  *
  * A second quality, voxyHorizonFine: the same twice as dense, each chunk at level 3 (a voxel of 8 blocks), just past the
- * rings.
+ * rings (the only one where the land is slow: {@link HorizonLand#fine}).
  *
  * <p>The rings, and the real chunks, replace it later as they do each other ({@link CoarseSections}).
  */
@@ -45,8 +46,6 @@ public final class VoxyHorizon {
    /** Blocks between the heights (the biomes: twice that). */
    private static final int ROUGH = 64;
    private static final int FINE = 32;
-   /** Places of a kind whose surface is worked out. */
-   private static final int ASKED = 3;
    /** Blocks kept under a tile's lowest ground: the land beside it may be lower. */
    private static final int UNDER = 48;
 
@@ -60,18 +59,16 @@ public final class VoxyHorizon {
       final Map<Blocks3, Integer> votes = new HashMap<>();
       volatile Blocks3 blocks;
 
-      synchronized void vote(Blocks3 found) {
-         int count = this.votes.merge(found, 1, Integer::sum);
+      synchronized void vote(Blocks3 found, int weight) {
+         int count = this.votes.merge(found, weight, Integer::sum);
          if (this.blocks == null || count > this.votes.get(this.blocks)) {
             this.blocks = found;
          }
-
-         this.known.countDown();
       }
    }
 
    private final VoxyWriter writer;
-   private final FtfHorizon land;
+   private final HorizonLand land;
    private final int sea;
    private final Blocks3 plain;
    private final int water;
@@ -91,7 +88,7 @@ public final class VoxyHorizon {
    /** Chunks written one by one: finer land was in their tile. */
    final LongAdder chunks = new LongAdder();
 
-   private VoxyHorizon(VoxyWriter writer, FtfHorizon land) {
+   private VoxyHorizon(VoxyWriter writer, HorizonLand land) {
       this.writer = writer;
       this.land = land;
       this.sea = writer.level.getChunkSource().getGenerator().getSeaLevel() - 1;
@@ -99,10 +96,36 @@ public final class VoxyHorizon {
       this.plain = new Blocks3(writer.target.block(Blocks.STONE.defaultBlockState()), writer.target.block(Blocks.STONE.defaultBlockState()), this.water);
    }
 
-   /** Null: not a FreeTerraForged world, or Voxy's sections cannot be written directly. */
+   /** Null: not a FreeTerraForged or Conquest ReTerraForged world, or Voxy's sections cannot be written directly. */
    static VoxyHorizon of(VoxyWriter writer) {
-      FtfHorizon land = writer.target.coarse() == null ? null : FtfHorizon.of(writer.level);
+      HorizonLand land = writer.target.coarse() == null ? null : FtfHorizon.of(writer.level);
+      if (land == null && writer.target.coarse() != null) {
+         land = ConquestLand.of(writer.level);
+      }
+
       return land == null ? null : new VoxyHorizon(writer, land);
+   }
+
+   /** How far this world's horizon goes at most, in chunks. */
+   int reach() {
+      return this.land.reach();
+   }
+
+   /** The quality of the whole horizon: {@link #STRIDE}, or {@link #FINE_STRIDE} ({@link HorizonLand#fine}). */
+   int stride() {
+      return this.land.fine() ? FINE_STRIDE : STRIDE;
+   }
+
+   /** Chunks around the player always made nearest first. */
+   private static final int NEAR = 256;
+
+   /**
+    * The order of a tile whose middle is (dx, dz) chunks from the player, among those as important (smallest first): its
+    * distance, or with a {@link HorizonLand#sweep} its direction past the nearest ones.
+    */
+   double order(long dx, long dz) {
+      double distance = Math.sqrt(dx * dx + dz * dz);
+      return !this.land.sweep() || distance <= NEAR ? distance : 1.0e6 + Math.atan2(dz, dx);
    }
 
    private static volatile java.lang.reflect.Field drawnField;
@@ -155,6 +178,21 @@ public final class VoxyHorizon {
       return GpuSurface.compilingForLods();
    }
 
+   /** Tiles ahead that {@link #scout} asks. */
+   static final int AHEAD = 256;
+   private final java.util.concurrent.locks.ReentrantLock scouting = new java.util.concurrent.locks.ReentrantLock();
+
+   /** A column of a tile further on asked by one thread at a time: what its land works out first is ready when all get there. */
+   void scout(int sx, int sz) {
+      if (this.land.sweep() && this.scouting.tryLock()) {
+         try {
+            this.land.ground(sx * UNIT * 16 + UNIT * 8, sz * UNIT * 16 + UNIT * 8);
+         } finally {
+            this.scouting.unlock();
+         }
+      }
+   }
+
    /** One thread's tile. */
    private final class Buffers implements LodBuilder.Sink {
       /** Blocks between the heights; heights and biomes a side, the tile's far edge included. */
@@ -183,7 +221,7 @@ public final class VoxyHorizon {
 
       @Override
       public void column(ChunkPos pos, int i, int j, LodBuilder.Column c) {
-         Integer at = i != 0 || j != 0 ? null : this.asking.get(Mc.key(pos));
+         Integer at = this.asking.get(Mc.key(pos));
          if (at == null) {
             return;
          }
@@ -195,7 +233,12 @@ public final class VoxyHorizon {
          BlockState shown = c.snow > 0 ? LodBuilder.snow() : top;
          int fluid = !wet ? VoxyHorizon.this.water : c.ice ? target.block(Blocks.ICE.defaultBlockState()) : target.block(c.top);
          int topId = target.block(shown);
-         this.looks[at].vote(new Blocks3(topId, Config.VOXY_STEP_SIDES.get() ? topId : target.block(under), fluid));
+         // A river through a dry place (or a rock out of the sea) only counts where there is nothing else.
+         this.looks[at].vote(new Blocks3(topId, Config.VOXY_STEP_SIDES.get() ? topId : target.block(under), fluid), wet == this.wet[at] ? 1000 : 1);
+         if (i != 0 || j != 0) {
+            return;
+         }
+
          VoxyHorizon.this.asked.increment();
          VoxyHorizon.this.offBy.add(Math.abs(c.ground - this.heights[at / this.places * 2 * this.side + at % this.places * 2]));
       }
@@ -274,7 +317,7 @@ public final class VoxyHorizon {
          long kind = (long)this.biomeNumbers.computeIfAbsent(b.biomes[at], key -> this.nextBiome.getAndIncrement()) << 16
             | (ground - this.writer.minY >> 5 & 0xFFF) << 4 | (slope < 16 ? 0 : slope < 48 ? 1 : 2) << 1 | (b.wet[at] ? 1 : 0);
          b.looks[at] = this.looks.computeIfAbsent(kind, key -> new Look());
-         if (worker.batch.size() < LodBuilder.BATCH && b.looks[at].asked.get() < ASKED && b.looks[at].asked.getAndIncrement() < ASKED) {
+         if (worker.batch.size() < LodBuilder.BATCH && b.looks[at].asked.get() < this.land.asked() && b.looks[at].asked.getAndIncrement() < this.land.asked()) {
             long chunk = Mc.key(x >> 4, z >> 4);
             b.asking.put(chunk, at);
             worker.batch.add(Mc.chunk(chunk));
@@ -285,13 +328,15 @@ public final class VoxyHorizon {
       this.landNanos.add(sampled - start);
       if (!worker.batch.isEmpty()) {
          try {
-            this.writer.builder.launch(worker, 16, 16, true, b);
+            this.writer.builder.launch(worker, this.land.spacing(), 16, true, b);
          } finally {
             // One that failed: whoever waits for it goes on with plain stone, another place is asked next time.
             for (int at : b.asking.values()) {
                if (b.looks[at].blocks == null) {
                   b.looks[at].asked.decrementAndGet();
                }
+
+               b.looks[at].known.countDown();
             }
          }
 
@@ -301,9 +346,9 @@ public final class VoxyHorizon {
 
    /** A look's blocks (another thread may be working them out). */
    private Blocks3 blocks(Look look) {
-      if (look.blocks == null) {
+      if (look.known.getCount() != 0L) {
          try {
-            look.known.await(5L, TimeUnit.SECONDS);
+            look.known.await(20L, TimeUnit.SECONDS);
          } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
          }
@@ -415,6 +460,11 @@ public final class VoxyHorizon {
       int low = c.minY >> 4;
       int high = c.maxY - 1 >> 4;
       int written = 0;
+      // Waited for here, not with Voxy's writing held and between a chunk's test and its write.
+      for (Look look : b.looks) {
+         this.blocks(look);
+      }
+
       this.writer.enter();
       try {
          for (int chunk = 0; chunk < UNIT * UNIT; chunk++) {
@@ -437,6 +487,11 @@ public final class VoxyHorizon {
             }
 
             if (!done) {
+               // Finer land there: perhaps a ring's tile begun since the test.
+               if (!test.write(cx, cz)) {
+                  continue;
+               }
+
                this.blockByBlock(b, cx, cz, c, this.columns(b, c, cx & 31, cz & 31, cx, cz, 1));
             }
 
@@ -520,11 +575,18 @@ public final class VoxyHorizon {
       VoxyWriter writer = new VoxyWriter(level, picture, "horizon bench");
       VoxyHorizon horizon = of(writer);
       if (horizon == null) {
-         report.accept("WGA horizon bench: not a FreeTerraForged world");
+         report.accept("WGA horizon bench: not a FreeTerraForged or Conquest ReTerraForged world");
          return;
       }
 
       int side = picture.side;
+      // As the generator orders them.
+      List<Integer> order = new java.util.ArrayList<>();
+      for (int n = 0; n < side * side; n++) {
+         order.add(n);
+      }
+
+      order.sort(java.util.Comparator.comparingDouble(n -> horizon.order((n % side - side / 2) * UNIT + UNIT / 2, (n / side - side / 2) * UNIT + UNIT / 2)));
       AtomicInteger next = new AtomicInteger();
       Thread[] all = new Thread[threads];
       long[] first = {Long.MAX_VALUE};
@@ -544,7 +606,10 @@ public final class VoxyHorizon {
                first[0] = Math.min(first[0], System.nanoTime());
             }
 
-            for (int n; (n = next.getAndIncrement()) < side * side;) {
+            for (int i; (i = next.getAndIncrement()) < side * side;) {
+               int n = order.get(i);
+               int ahead = order.get(Math.min(i + AHEAD, side * side - 1));
+               horizon.scout(ahead % side - side / 2, ahead / side - side / 2);
                if (fine) {
                   horizon.fineTile(worker, n % side - side / 2, n / side - side / 2, (x, z) -> true);
                } else {

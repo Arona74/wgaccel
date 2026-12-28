@@ -160,9 +160,12 @@ public final class VoxyAuto {
    /** Rings together ({@link #waves}): how much of a ring is done when the next one starts. */
    private static final double NEXT_RING_AT = 0.66;
 
-   /** The tiles to make, in order, and the rings' counts; with waves, the turn ({@link Job}) each ring starts at. */
+   /** Chunks around the player whose full detail is made beside the horizon, on three threads of four ({@link #nearSlot}). */
+   private static final int NEAR = 32;
+
+   /** The tiles to make, in order (the first {@code near} of them within {@link #NEAR}), and the rings' counts; with waves, the turn ({@link Job}) each ring starts at. */
    private record Plan(List<Job> jobs, AtomicInteger next, int[] radii, int[] strides, long[] totals, LongAdder[] done, List<int[]> centres, String rings,
-      Far far, boolean waves, double[] starts) {
+      Far far, boolean waves, double[] starts, int near) {
       /** The outermost of voxyRings' (voxyHorizonFine's comes after it). */
       int last() {
          int last = this.radii.length - 1;
@@ -172,7 +175,7 @@ public final class VoxyAuto {
 
    /**
     * voxyHorizon's tiles, nearest first ({@link VoxyHorizon}): the first {@code inner} of them, where the rings go, before
-    * the rings; the others beside them, on half the threads.
+    * the rings (but the nearest tiles, on most threads: {@link Plan}); the others beside them, on half the threads.
     */
    private record Far(int radius, List<Job> jobs, int inner, AtomicInteger next, int total, LongAdder done) {
       boolean finished() {
@@ -846,11 +849,11 @@ public final class VoxyAuto {
          this.horizonAsked = true;
          this.horizon = CoarseSections.use() ? VoxyHorizon.of(this.writer) : null;
          if (this.horizon == null) {
-            WorldgenAccelerator.LOG.info(LevelLogger.ALWAYS, "WGA Voxy LOD generator: no horizon (voxyHorizon): it needs a FreeTerraForged world");
+            WorldgenAccelerator.LOG.info(LevelLogger.ALWAYS, "WGA Voxy LOD generator: no horizon (voxyHorizon): it needs a FreeTerraForged or Conquest ReTerraForged world");
          }
       }
 
-      return this.horizon == null ? 0 : Math.min(radius, VoxyHorizon.drawn());
+      return this.horizon == null ? 0 : Math.min(Math.min(radius, this.horizon.reach()), VoxyHorizon.drawn());
    }
 
    /**
@@ -868,6 +871,7 @@ public final class VoxyAuto {
 
    private Far far(List<int[]> centres, int radius, int rings) {
       int unit = VoxyHorizon.UNIT;
+      int stride = this.horizon == null ? HORIZON : this.horizon.stride();
       List<Job> jobs = new ArrayList<>();
       it.unimi.dsi.fastutil.longs.LongOpenHashSet seen = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
       long reach = (long)(radius + unit) * (radius + unit);
@@ -888,8 +892,8 @@ public final class VoxyAuto {
                }
 
                total++;
-               if (!this.done.contains(key(HORIZON, tx, tz))) {
-                  jobs.add(new Job(-1, HORIZON, tx, tz, nearest, unit * unit, 0.0));
+               if (!this.done.contains(key(stride, tx, tz))) {
+                  jobs.add(new Job(-1, stride, tx, tz, nearest, unit * unit, 0.0));
                }
             }
          }
@@ -903,24 +907,74 @@ public final class VoxyAuto {
          inner++;
       }
 
+      if (radius > 0) {
+         jobs.subList(0, inner).sort(this.horizonOrder(centres));
+         jobs.subList(inner, jobs.size()).sort(this.horizonOrder(centres));
+      }
+
       LongAdder done = new LongAdder();
       done.add(total - jobs.size());
       return new Far(radius, jobs, inner, new AtomicInteger(), total, done);
+   }
+
+   /** The horizon's tiles in its land's order ({@link VoxyHorizon#order}), from the player nearest to each. */
+   private java.util.Comparator<Job> horizonOrder(List<int[]> centres) {
+      return java.util.Comparator.comparingDouble(job -> {
+         long x = 0L;
+         long z = 0L;
+         long best = Long.MAX_VALUE;
+         for (int[] c : centres) {
+            long dx = job.tx * VoxyHorizon.UNIT + VoxyHorizon.UNIT / 2 - c[0];
+            long dz = job.tz * VoxyHorizon.UNIT + VoxyHorizon.UNIT / 2 - c[1];
+            if (dx * dx + dz * dz < best) {
+               best = dx * dx + dz * dz;
+               x = dx;
+               z = dz;
+            }
+         }
+
+         return this.horizon.order(x, z);
+      });
+   }
+
+   /** Whether a thread makes the nearest full detail before the horizon: three of four, half of 2 or 3, not a lone one. */
+   private static boolean nearSlot(int slot, int threads) {
+      return threads >= 4 ? (slot & 3) != 3 : threads > 1 && (slot & 1) == 0;
    }
 
    /** The horizon tile this thread makes next, or null: a ring's. */
    private Job farJob(Plan plan, int slot) {
       Far far = plan.far;
       int next = far.next.get();
-      if (next >= far.jobs.size() || next >= far.inner && (slot & 1) == 0 && plan.next.get() < plan.jobs.size()) {
+      int rings = plan.next.get();
+      boolean half = (slot & 1) == 0;
+      if (next >= far.jobs.size() || half && next >= far.inner && rings < plan.jobs.size() || rings < plan.near && nearSlot(slot, this.threads)) {
          return null;
       }
 
       next = far.next.getAndIncrement();
-      return next < far.jobs.size() ? far.jobs.get(next) : null;
+      if (next >= far.jobs.size()) {
+         return null;
+      }
+
+      Job ahead = far.jobs.get(Math.min(next + VoxyHorizon.AHEAD, far.jobs.size() - 1));
+      this.horizon.scout(ahead.tx, ahead.tz);
+      return far.jobs.get(next);
    }
 
    private void farTile(LodBuilder.Worker worker, Plan plan, Job job) {
+      if (job.stride == VoxyHorizon.FINE_STRIDE) {
+         long fine = key(job.stride, job.tx, job.tz);
+         if (!this.done.contains(fine)) {
+            this.fineTile(worker, job);
+            this.done.add(fine);
+            this.dirty = true;
+         }
+
+         plan.far.done.increment();
+         return;
+      }
+
       long key = key(HORIZON, job.tx, job.tz);
       // In blocks of 8 already: nothing rougher over it.
       if (!this.done.contains(key) && !this.done.contains(key(VoxyHorizon.FINE_STRIDE, job.tx, job.tz))) {
@@ -964,7 +1018,7 @@ public final class VoxyAuto {
       int fineTo = Math.min(horizonTo, Integer.parseInt(settings[settings.length - 2]));
       boolean waves = Boolean.parseBoolean(settings[settings.length - 3]);
       int ringsTo = rings.isEmpty() ? 0 : rings.get(rings.size() - 1)[0];
-      if (fineTo > ringsTo) {
+      if (fineTo > ringsTo && this.horizon != null && this.horizon.stride() != VoxyHorizon.FINE_STRIDE) {
          rings.add(new int[]{fineTo, VoxyHorizon.FINE_STRIDE});
       }
 
@@ -1033,7 +1087,7 @@ public final class VoxyAuto {
          }
 
          inner = radius;
-         ring.sort((a, b) -> Long.compare(a.distance, b.distance));
+         ring.sort(stride == VoxyHorizon.FINE_STRIDE ? this.horizonOrder(centres) : (a, b) -> Long.compare(a.distance, b.distance));
          starts[r] = start;
          long before = 0L;
          for (Job job : ring) {
@@ -1048,7 +1102,12 @@ public final class VoxyAuto {
       }
 
       jobs.sort(waves ? (a, b) -> Double.compare(a.turn, b.turn) : (a, b) -> a.ring != b.ring ? Integer.compare(a.ring, b.ring) : Long.compare(a.distance, b.distance));
-      return new Plan(jobs, new AtomicInteger(), radii, strides, totals, doneByRing, centres, text, this.far(centres, horizonTo, ringsTo), waves, starts);
+      int near = 0;
+      while (near < jobs.size() && jobs.get(near).ring == 0 && jobs.get(near).distance <= (long)NEAR * NEAR) {
+         near++;
+      }
+
+      return new Plan(jobs, new AtomicInteger(), radii, strides, totals, doneByRing, centres, text, this.far(centres, horizonTo, ringsTo), waves, starts, near);
    }
 
    /** How many of a tile's chunks are in the square of a radius around a player. */

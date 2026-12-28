@@ -15,7 +15,7 @@ import net.minecraft.world.level.levelgen.RandomState;
  * height and the biome, for the horizon ring of the Voxy LODs. Not eroded: the region filters are left out, as in {@link
  * FtfLodCells}. A column's block coordinates are multiples of 4 (the biome's cell is then the same column's).
  */
-public final class FtfHorizon {
+public final class FtfHorizon implements com.wgaccel.gen.HorizonLand {
    private static final boolean FTF = com.wgaccel.platform.Platform.get().isModLoaded("freeterraforged");
    private final ServerLevel level;
    private final RandomState random;
@@ -81,6 +81,7 @@ public final class FtfHorizon {
    }
 
    /** The ground's top block at column (x, z). */
+   @Override
    public int ground(int x, int z) {
       return this.context.levels.scale(this.cell(x, z).height);
    }
@@ -137,6 +138,7 @@ public final class FtfHorizon {
    }
 
    /** Runs with this thread's FreeTerraForged cells (what the biomes read) made without rivers, where that is possible. */
+   @Override
    public void with(Runnable work) {
       USERS.incrementAndGet();
       forget();
@@ -158,6 +160,24 @@ public final class FtfHorizon {
          } catch (ReflectiveOperationException failure) {
             throw new IllegalStateException("FreeTerraForged's thread caches", failure);
          }
+      }
+   }
+
+   /**
+    * Cells for a cache every thread reads (RawChunkCache, asked by another mod's ground inside {@link #with}): made with
+    * their rivers, else the game's own chunks there would have none.
+    */
+   public static <T> T shared(java.util.function.Supplier<T> work) {
+      FtfHorizon active = USERS.get() == 0 ? null : ACTIVE.get();
+      if (active == null) {
+         return work.get();
+      }
+
+      ACTIVE.remove();
+      try {
+         return work.get();
+      } finally {
+         ACTIVE.set(active);
       }
    }
 
@@ -203,6 +223,7 @@ public final class FtfHorizon {
       return this.context.levels.waterLevel;
    }
 
+   @Override
    public Holder<Biome> biome(int x, int y, int z) {
       return this.level.getChunkSource().getGenerator().getBiomeSource()
          .getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(y), QuartPos.fromBlock(z), this.random.sampler());

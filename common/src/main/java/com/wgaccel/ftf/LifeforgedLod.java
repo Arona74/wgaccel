@@ -4,6 +4,7 @@ import com.wgaccel.WorldgenAccelerator;
 import com.wgaccel.platform.Platform;
 import etcodehome.freeterraforged.world.worldgen.FTFRandomState;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicLong;
@@ -155,16 +156,18 @@ public final class LifeforgedLod {
    }
 
    /** StillLifeClimateBridge.exactly(Supplier): 6.1.3 and later, else null. */
-   private static final Method EXACTLY = findExactly();
+   private static final Method EXACTLY = findBridge("exactly");
+   /** StillLifeClimateBridge.withoutErosion(Supplier): 6.1.3 and later, else null. */
+   private static final Method WITHOUT_EROSION = findBridge("withoutErosion");
 
-   private static Method findExactly() {
+   private static Method findBridge(String name) {
       if (!Platform.get().isModLoaded("stilllife_ftf_bridge")) {
          return null;
       }
 
       try {
          return Class.forName("stilllife.ftfbridge.StillLifeClimateBridge", false, LifeforgedLod.class.getClassLoader())
-            .getMethod("exactly", java.util.function.Supplier.class);
+            .getMethod(name, java.util.function.Supplier.class);
       } catch (ReflectiveOperationException | LinkageError older) {
          return null;
       }
@@ -176,13 +179,97 @@ public final class LifeforgedLod {
     * it (or without it) the work just runs.
     */
    public static void exactBiomes(Runnable work) {
-      if (EXACTLY == null) {
+      runIn(EXACTLY, work);
+   }
+
+   /**
+    * Runs the work with Lifeforged's terrain heights from the ground before erosion. Its ground cover asks for the heights
+    * around each column (the snow line); with exact ones each chunk of the horizon's looks and the far rings, far from any
+    * other, had whole regions eroded: 128 ms per horizon tile (28 Dec 2026).
+    */
+   public static void withoutErosion(Runnable work) {
+      boolean outer = FAST.get() != null;
+      if (!outer) {
+         FAST.set(new Heights());
+      }
+
+      try {
+         runIn(WITHOUT_EROSION, work);
+      } finally {
+         if (!outer) {
+            FAST.remove();
+         }
+      }
+   }
+
+   /** Set on a thread inside {@link #withoutErosion}. */
+   private static final ThreadLocal<Heights> FAST = new ThreadLocal<>();
+
+   /** A launch's terrain heights before erosion, every {@link #STEP} blocks, and the chunk of cells handed out. */
+   private static final class Heights {
+      static final int STEP = 8;
+      final java.util.HashMap<Long, Float> known = new java.util.HashMap<>();
+      final Cell scratch = new Cell();
+      final Cell[] cells = new Cell[256];
+
+      float at(GeneratorContext context, int x, int z) {
+         return this.known.computeIfAbsent((long)x << 32 | z & 0xFFFFFFFFL, key -> {
+            if (!FtfHorizon.fill(this.scratch.reset(), x, z)) {
+               context.lookup.getHeightmap().apply(this.scratch, x, z, false);
+            }
+
+            return this.scratch.height;
+         });
+      }
+   }
+
+   /**
+    * Inside {@link #withoutErosion}, the chunk's cells for Lifeforged's snow field, which reads only their heights (5 x 5
+    * chunks around each chunk; exact ones are four eroded regions): the heights before erosion, between points 8 blocks
+    * apart. Good until the thread's next call. Null: not inside.
+    */
+   public static Cell[] snowCells(GeneratorContext context, int chunkX, int chunkZ) {
+      Heights heights = FAST.get();
+      if (heights == null || context.lookup == null) {
+         return null;
+      }
+
+      int step = Heights.STEP;
+      for (int j = 0; j < 16; j += step) {
+         for (int i = 0; i < 16; i += step) {
+            int x = (chunkX << 4) + i;
+            int z = (chunkZ << 4) + j;
+            float a = heights.at(context, x, z);
+            float b = heights.at(context, x + step, z);
+            float c = heights.at(context, x, z + step);
+            float d = heights.at(context, x + step, z + step);
+            for (int dz = 0; dz < step; dz++) {
+               for (int dx = 0; dx < step; dx++) {
+                  float north = a + (b - a) * dx / step;
+                  float south = c + (d - c) * dx / step;
+                  int at = (j + dz) * 16 + i + dx;
+                  Cell cell = heights.cells[at];
+                  if (cell == null) {
+                     cell = heights.cells[at] = new Cell();
+                  }
+
+                  cell.height = north + (south - north) * dz / step;
+               }
+            }
+         }
+      }
+
+      return heights.cells;
+   }
+
+   private static void runIn(Method mode, Runnable work) {
+      if (mode == null) {
          work.run();
          return;
       }
 
       try {
-         EXACTLY.invoke(null, (java.util.function.Supplier<Object>)() -> {
+         mode.invoke(null, (java.util.function.Supplier<Object>)() -> {
             work.run();
             return null;
          });

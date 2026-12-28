@@ -250,8 +250,9 @@ public final class LodBuilder {
     */
    public void launch(Worker worker, int fillStride, int fastStride, boolean features, Sink sink) {
       if (fastStride > 0) {
-         // Fast stand-ins: Lifeforged 6.1.3's quick biomes (an exact one there would erode its whole region).
-         this.launchNow(worker, fillStride, fastStride, features, sink);
+         // Fast stand-ins: Lifeforged 6.1.3's quick biomes (an exact one there would erode its whole region),
+         // its ground cover from the heights before erosion for the same reason.
+         com.wgaccel.ftf.LifeforgedLod.withoutErosion(() -> this.launchNow(worker, fillStride, fastStride, features, sink));
       } else {
          com.wgaccel.ftf.LifeforgedLod.exactBiomes(() -> this.launchNow(worker, fillStride, fastStride, features, sink));
       }
