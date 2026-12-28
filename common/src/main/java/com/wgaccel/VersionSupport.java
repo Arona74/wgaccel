@@ -38,7 +38,7 @@ public final class VersionSupport {
    }
 
    private static final List<SupportedMod> SUPPORTED = List.of(
-      new SupportedMod("freeterraforged", "FreeTerraForged", Category.FTF, "1.0.0010", "1.0.0080", "1.0.0010 - 1.0.0080"),
+      new SupportedMod("freeterraforged", "FreeTerraForged", Category.FTF, "1.0.0010", "1.0.0081", "1.0.0010 - 1.0.0081"),
       new SupportedMod("reterraforged", "Conquest ReTerraForged", Category.TERRAIN, "0.1.0", "0.1.99", "0.1.0"),
       new SupportedMod("roadweaver", "RoadWeaver", Category.TERRAIN, "2.3.0", "2.3.99", "2.3.2"),
       new SupportedMod("wwoo", "William Wythers' Overhauled Overworld (WWOO)", Category.BIOME, "2.6.0", "2.6.99", "2.6.7"),
@@ -46,7 +46,7 @@ public final class VersionSupport {
       new SupportedMod("natures_spirit", "Nature's Spirit", Category.BIOME, "2.3.0", "2.4.99", "2.3.1 - 2.4.3"),
       new SupportedMod("biomesoplenty", "Biomes O' Plenty", Category.BIOME, "21.1.0.0", "21.1.0.99", "21.1.0.14"),
       new SupportedMod("regions_unexplored", "Regions Unexplored", Category.BIOME, "0.6.0", "0.6.99", "0.6.2 - 0.6.3"),
-      new SupportedMod("biomeswevegone", "Oh The Biomes We've Gone", Category.BIOME, "2.6.0", "2.6.99", "2.6.3 - 2.6.4"),
+      new SupportedMod("biomeswevegone", "Oh The Biomes We've Gone", Category.BIOME, "2.6.0", "2.7.99", "2.6.3 - 2.6.4, 2.7.0"),
       new SupportedMod("terralith", "Terralith", Category.BIOME, "2.6.0", "2.6.99", "2.6.2"),
       new SupportedMod("mr_still_life", "Still Life (FTF edition)", Category.BIOME, "0.3.0", "0.3.99", "0.3, 0.3-ftf - 0.3.8-ftf"),
       new SupportedMod("still_life", "Still Life", Category.BIOME, "0.3.0", "0.3.99", "0.3 - 0.3.5"),

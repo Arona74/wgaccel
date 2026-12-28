@@ -128,6 +128,15 @@ public final class GpuSurface {
    private static final LongAdder SKIP_SPECIAL = new LongAdder();
    /** Chunks left to the CPU because a rule turns a column's top block into air ({@link #topBecomesAir}). */
    private static final LongAdder SKIP_TOP_AIR = new LongAdder();
+   /** Chunks left to the CPU because Streams Reflowing hides a river biome in their reach from the surface rules ({@link #HIDES_RIVERS}). */
+   private static final LongAdder SKIP_RIVERS = new LongAdder();
+   /**
+    * Whether the surface rules see another biome than the chunk's in river biomes: Streams Reflowing (3.0.0) gives them the
+    * land's around, so stream banks keep its blocks (28 Dec 2026, by comparing the rules' biome with the biome manager's in
+    * 22.5 million rule calls: every river one another, all the others the same; 26 of 512 checked chunks differed). The GPU
+    * works from the chunks' own biomes, so a chunk that reaches a river biome gets its surface on the CPU.
+    */
+   private static final boolean HIDES_RIVERS = com.wgaccel.platform.Platform.get().isModLoaded("streamsreflowing");
    /** Chunks left to the CPU because one of Biolith's surface builders works on a column ({@link BiolithBuilders}). */
    private static final LongAdder SKIP_BUILDERS = new LongAdder();
    /** Checked chunks with Biolith's surface builders run before the GPU. */
@@ -412,7 +421,7 @@ public final class GpuSurface {
     *   badlands check, so the stone above every block below changes (FreeTerraForged's strata came out another stone: 5
     *   of 240 checked chunks, 24 Oct 2026); not when its pillars are made on the GPU (natures);
     * - Oh The Biomes We've Gone 2.6's SurfaceSystemMixin runs vanilla's eroded badlands extension (pillars) in its
-    *   shattered glacier and eroded borealis.
+    *   shattered glacier and eroded borealis (2.7.0: in its eroded borealis only).
     */
    public static String specialBiomes(String source, Registry<Biome> biomes, boolean natures, boolean log) {
       StringBuilder extra = new StringBuilder();
@@ -428,7 +437,7 @@ public final class GpuSurface {
       }
 
       int bwgCount = 0;
-      for (String name : List.of("shattered_glacier", "eroded_borealis")) {
+      for (String name : bwgGlacierPillars() ? List.of("shattered_glacier", "eroded_borealis") : List.of("eroded_borealis")) {
          int id = id(biomes, Mc.key(Registries.BIOME, "biomeswevegone", name));
          if (id >= 0) {
             extra.append(" || columnBiome == ").append(id);
@@ -454,6 +463,32 @@ public final class GpuSurface {
       }
 
       return changed;
+   }
+
+   /** Whether Oh The Biomes We've Gone makes pillars in its shattered glacier: until 2.7.0, which came with the palisade grove. */
+   private static boolean bwgGlacierPillars() {
+      try {
+         Class.forName("net.potionstudios.biomeswevegone.world.level.levelgen.customterrain.PalisadeGroveExtension", false, GpuSurface.class.getClassLoader());
+         return false;
+      } catch (ClassNotFoundException | LinkageError older) {
+         return true;
+      }
+   }
+
+   /** Whether one of these biome ids is a river's. */
+   private static boolean riverIn(int[] ids, int count, Registry<Biome> biomes) {
+      int last = -1;
+      for (int i = 0; i < count; i++) {
+         if (ids[i] != last) {
+            last = ids[i];
+            Biome biome = biomes.byId(last);
+            if (biome != null && biomes.wrapAsHolder(biome).is(net.minecraft.tags.BiomeTags.IS_RIVER)) {
+               return true;
+            }
+         }
+      }
+
+      return false;
    }
 
    private static int id(Registry<Biome> biomes, net.minecraft.resources.ResourceKey<Biome> key) {
@@ -709,6 +744,11 @@ public final class GpuSurface {
       ChunkAccess chunk = current.chunk;
       boolean on = Config.GPU_SURFACE.get() == Config.GpuFilterMode.ON;
       SurfaceAhead.Result ahead = on && SurfaceAhead.enabled() ? SurfaceAhead.take(chunk) : null;
+      if (HIDES_RIVERS) {
+         // Made ahead without the test for rivers in inputs.
+         ahead = null;
+      }
+
       if (p.builders != null) {
          int plan = p.builders.plan(chunk, current.biomeManager, current.pos, current.builders);
          if (plan == BiolithBuilders.ON_CPU) {
@@ -1253,6 +1293,11 @@ public final class GpuSurface {
                }
             }
          }
+      }
+
+      if (HIDES_RIVERS && riverIn(job.quarts, quarts, registry)) {
+         SKIP_RIVERS.increment();
+         return false;
       }
 
       job.zoomSeed = zoomSeed;
@@ -2299,9 +2344,9 @@ public final class GpuSurface {
             + " waking up after %.2f)", batchHost[0], batchHost[1], batchHost[2], batchHost[3], batchHost[4]);
       }
       WorldgenAccelerator.LOG.info(String.format(Locale.ROOT,
-         "WGA GPU surface: %,d chunks (%,d written from the GPU, %,d checked: %s, %,d blocks; %,d blocks set by the rules); on the CPU: %,d with eroded badlands, frozen ocean or unsure strata, %,d where a rule takes a column's top block away, %,d with Biolith's surface builders, %,d other, %,d while the GPU was busy; per chunk: CPU inputs %.2f ms, GPU %.2f ms%s, writing %.2f ms%s",
+         "WGA GPU surface: %,d chunks (%,d written from the GPU, %,d checked: %s, %,d blocks; %,d blocks set by the rules); on the CPU: %,d with eroded badlands, frozen ocean or unsure strata, %,d where a rule takes a column's top block away, %,d with Biolith's surface builders, %,d by a river with Streams Reflowing, %,d other, %,d while the GPU was busy; per chunk: CPU inputs %.2f ms, GPU %.2f ms%s, writing %.2f ms%s",
          done, WRITTEN.sum(), checked, DIFFERENT.sum() == 0 ? "IDENTICAL" : String.format(Locale.ROOT, "%,d DIFFER", DIFFERENT.sum()), CHECKED_BLOCKS.sum(),
-         SET_BLOCKS.sum(), SKIP_SPECIAL.sum(), SKIP_TOP_AIR.sum(), SKIP_BUILDERS.sum(), SKIP_OTHER.sum(), SKIP_BUSY.sum(), PREP_NANOS.sum() / 1.0e6 / gpuChunks, GPU_NANOS.sum() / 1.0e6 / gpuChunks, split,
+         SET_BLOCKS.sum(), SKIP_SPECIAL.sum(), SKIP_TOP_AIR.sum(), SKIP_BUILDERS.sum(), SKIP_RIVERS.sum(), SKIP_OTHER.sum(), SKIP_BUSY.sum(), PREP_NANOS.sum() / 1.0e6 / gpuChunks, GPU_NANOS.sum() / 1.0e6 / gpuChunks, split,
          WRITE_NANOS.sum() / 1.0e6 / Math.max(1, WRITTEN.sum()), checked == 0 ? "" : String.format(Locale.ROOT, ", the whole surface step of checked chunks %.2f ms",
             CPU_NANOS.sum() / 1.0e6 / checked)) + (p != null && p.batcher() != null ? p.batcher().summary() : "") + SurfaceAhead.summary()
             + com.wgaccel.gpu.GpuQueue.summary()

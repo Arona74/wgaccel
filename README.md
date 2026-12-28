@@ -8,7 +8,7 @@ Faster chunk generation for **Minecraft 1.21.1 and 26.1.2 (NeoForge and Fabric)*
 > [!WARNING]
 > **AI-generated mod & authorship:** Worldgen Accelerator was originally created by **`agneht26-dotcom`** with **Claude** (`v0.9.78`–`v0.11.5`), later expanded by **Arona** up through **`0.63.3` / `0.63.4`**, continued by **`agneht26-dotcom`** from **`0.63.4-lab.1`** through **`0.64.1`** using **Claude and Gemini**, and by **Arona** from **`0.64.2`** to the current **`0.74.6`** using **Claude**.
 >
-> **What it is and does:** An OpenCL-default build for **Minecraft 1.21.1 and 26.1.2 (NeoForge and Fabric)**, for **FreeTerraForged** (`1.0.0010`–`1.0.0080`) and **Conquest ReTerraForged** with **C2ME**. It accelerates biome selection, 3D noise fill, surface rules, ores/disks/carvers, and Chunky pregeneration on GPU and CPU while staying block-for-block identical via live self-checks, and builds **Voxy** LODs (and **Voxy Server Side** LODs on dedicated servers) from its GPU columns instead of generated chunks. Always **back up your worlds** before testing, try it on a copy first, and include `logs/latest.log` with any bug reports.
+> **What it is and does:** An OpenCL-default build for **Minecraft 1.21.1 and 26.1.2 (NeoForge and Fabric)**, for **FreeTerraForged** (`1.0.0010`–`1.0.0081`) and **Conquest ReTerraForged** with **C2ME**. It accelerates biome selection, 3D noise fill, surface rules, ores/disks/carvers, and Chunky pregeneration on GPU and CPU while staying block-for-block identical via live self-checks, and builds **Voxy** LODs (and **Voxy Server Side** LODs on dedicated servers) from its GPU columns instead of generated chunks. Always **back up your worlds** before testing, try it on a copy first, and include `logs/latest.log` with any bug reports.
 
 > [!NOTE]
 > **OpenCL is the default GPU backend (`gpuBackend = OPENCL`) and is faster than CUDA.** OpenCL received the latest performance optimizations and works out of the box through your NVIDIA, AMD, or Intel GPU driver with no extra SDK required. CUDA and HIP remain selectable manually in Config. When you join a world, chat logs the active GPU and backend (`gpuTestedWarning = false` hides this).
@@ -58,7 +58,7 @@ Generating a chunk runs through several stages: biomes, 3D noise fill (stone, aq
 - **`0.64.2`:** `0.64.1` merged back into Arona's line: NeoForge and Fabric jars for Minecraft `1.21.1` and `26.1.2` again; crash fixed in worlds without FreeTerraForged.
 - **`0.70.x` distant terrain:** a GPU LOD generator for **Voxy** (automatic rings around the players, on by default), with trees, structures, terrain features, plants and modded ground (Arborea, Lithos, AronaLayers, Lifeforged); **Voxy Server Side** LODs on dedicated servers (`0.70.8`); an experimental **Distant Horizons** generator (off by default). See [Distant terrain (Voxy LODs)](#distant-terrain-voxy-lods).
 - **GPU surface:** Oh The Biomes We've Gone's surface rules and TerraBlender's namespaced rules run on the GPU (`0.70.1`).
-- **Mod support:** FreeTerraForged up to `1.0.0080`, Still Life FTF up to `0.3.8-ftf`, Lifeforged (Still Life x FTF bridge) `5.5.0`, `5.6.0`, `6.0.0`, `6.1.2` and `6.1.3` (the last two with the original Still Life `0.3`), Still Life: Naturalized `1.3.2-ftf`; Conquest ReTerraForged keeps Arborea's forest cells and Lithos's rock types (`0.70.11`).
+- **Mod support:** FreeTerraForged up to `1.0.0081`, Still Life FTF up to `0.3.8-ftf`, Lifeforged (Still Life x FTF bridge) `5.5.0`, `5.6.0`, `6.0.0`, `6.1.2` and `6.1.3` (the last two with the original Still Life `0.3`), Still Life: Naturalized `1.3.2-ftf`; Conquest ReTerraForged keeps Arborea's forest cells and Lithos's rock types (`0.70.11`).
 - **Servers & Linux:** a server-only LWJGL jar turns the GPU on for dedicated servers without editing launch files (`0.70.13`); README steps for AMD GPUs on Linux through ROCm (`0.70.9`).
 - **`0.70.14`:** GPU noise fill and surface with **Exotic Worlds** (normal worlds; looped worlds stay on the CPU, their noises repeat with the loop); on a server with **Voxy Server Side**, the Voxy LOD panel shows VSS's status in the game (receiving, up to date, waiting, columns waiting, answer time and ping).
 - **Server LODs (`0.70.15`, prototype):** a dedicated server sends Voxy LODs to its players over Worldgen Accelerator's own channel, without Voxy Server Side. See [Server LODs](#server-lods-without-voxy-server-side).
@@ -82,7 +82,8 @@ Generating a chunk runs through several stages: biomes, 3D noise fill (stone, aq
 - **`0.74.11`:** Faster with many biome mods (FreeTerraForged `1.0.0062` with ten biome mods, radius 1000: 96 -> 74 s): No Man's Land's ore veins share each column's blocks and noises (its alchemist ruins 70 ms a chunk before), FreeTerraForged's biome regions and Lithostitched rules are worked out once instead of for every 4-block cell, replace-blob and every-layer features skip sections that cannot hold what they look for, and nether fossils check the biome before the terrain. No change without such mods.
 - **`0.74.12`:** FreeTerraForged `1.0.0074`: its erosion filter's new terrain ceiling and lake rim floors are followed exactly on the GPU; Voxy LODs keep its scree and snow erosion (now by slope alone) and show its grove spruces on snow. Use this version or later with FTF `1.0.0065` and above: older ones turn the GPU erosion filter off where the terrain nears its ceiling. With Farland, the fast feature paths (block rules, block predicates, disks, column scans, every-layer placement) see the blocks it holds back while a chunk is decorated.
 - **`0.74.13`:** With Farland installed, the Voxy LOD generator stays off: Farland draws the distant land.
-- **`0.74.14`:** FreeTerraForged `1.0.0079` and `1.0.0080`: its new weirdness noise (in place of the old biome regions) is followed exactly by the GPU erosion filter and climate noises, which also skip the biome warp on the CPU, and Voxy LODs keep its forests. Use this version or later with FTF `1.0.0079` and above: with older ones no chunk generates there.
+- **`0.74.14`:** FreeTerraForged `1.0.0079` to `1.0.0081`: its new weirdness noise (in place of the old biome regions) is followed exactly by the GPU erosion filter and climate noises, which also skip the biome warp on the CPU, and Voxy LODs keep its forests. Use this version or later with FTF `1.0.0079` and above: with older ones no chunk generates there.
+- **`0.74.14`:** Oh The Biomes We've Gone `2.7.0`: its new palisade grove step shares the biome lookups of its crag gardens and basalt barrera, and its shattered glacier gets its surface from the GPU. Streams Reflowing `3.0.0-pre339`: chunks by a river get their surface on the CPU, as the mod shows the surface rules other biomes there; before, a few blocks of stream banks could come out wrong until a check turned the GPU surface off.
 
 ## What runs on the CPU and what on the GPU
 
@@ -121,7 +122,7 @@ WGAccel includes `[version_support]` checks (`warnUnsupportedVersions = true` by
 | Mod | Verified Version(s) | Notes |
 | --- | --- | --- |
 | **Minecraft / loader** | `1.21.1` NeoForge (`21.1.x`) and Fabric; `26.1.2` NeoForge and Fabric | `wgaccel-neoforge-<version>+mc<minecraft>.jar` or `wgaccel-fabric-...` (Fabric needs Fabric API). On `26.1.2` the GPU runs through OpenCL (no CUDA) |
-| **FreeTerraForged** | `1.0.0010` – `1.0.0080` | Full support including tileless chunk cells and `experimentalMountainFades` (`1.0.0027+`) |
+| **FreeTerraForged** | `1.0.0010` – `1.0.0081` | Full support including tileless chunk cells and `experimentalMountainFades` (`1.0.0027+`) |
 | **C2ME** | `0.4.0-alpha.0.122` – `0.124`; on `26.1.2` also `0.4.0-alpha.0.65` and `0.78` (Conquest Reforged EA-5) | Recommended. Its aquifer rewrite runs on the GPU too. Do **not** install `c2me-opts-accel-opencl` |
 | **Lithium / ScalableLux / FerriteCore** | `0.15.4` / `0.3.0-alpha.0.8` / `7.0.3` | Strongly recommended (`ScalableLux` prevents heavy chunk lighting stalls on servers) |
 | **Chunky** | `1.4.23` | Supported; WGAccel tunes `chunky.maxWorkingCount` automatically when `0` |
@@ -130,7 +131,7 @@ WGAccel includes `[version_support]` checks (`warnUnsupportedVersions = true` by
 | **Terralith** | `2.6.2` | Exact parity (`NoiseFill` auto-adjusts for `ClimateDepthFunction`, GPU surface & fast biome search active) |
 | **Biomes O' Plenty + TerraBlender** | `21.1.0.14` / `4.1.0.8` | Exact parity |
 | **Regions Unexplored** | `0.6.2` – `0.6.3` | Exact parity |
-| **Oh The Biomes We've Gone** | `2.6.3`–`2.6.4` | Surface rules on the GPU |
+| **Oh The Biomes We've Gone** | `2.6.3`–`2.6.4`, `2.7.0` | Surface rules on the GPU |
 | **Exotic Worlds** | `1.4.6` | Exact parity in normal worlds; looped worlds fill on the CPU (their noises repeat with the loop) |
 | **CliffTree + Lithostitched** | `3.3` / `1.8.1` | Exact parity; terracotta bands on the GPU |
 | **WWOO (William Wythers')** | `2.6.7` | Exact parity |
@@ -140,7 +141,7 @@ WGAccel includes `[version_support]` checks (`warnUnsupportedVersions = true` by
 | **[Let's Do] Blooming Nature + Biolith** | `1.1.15` / `3.0.14` | Exact parity; its surface builders run on the CPU first, then the GPU applies the surface rules (`gpuSurfaceBuilders`); LODs leave the builders' touches out |
 | **[Let's Do] Meadow / Beachparty** | `1.4.13` / `2.1.7` | Exact parity; Meadow's limestone cliffs are not in the LODs |
 | **RoadWeaver** | `2.3.x` (`2.3.2` tested) | Exact parity (road cut-and-fill chunks fall back cleanly to CPU; shaded LWJGL avoids clashes) |
-| **VanillaBackport / Streams Reflowing / Worldgen Patches** | `1.2.1`–`1.2.2` / `2.15.2` / `1.1.0` | Compatible |
+| **VanillaBackport / Streams Reflowing / Worldgen Patches** | `1.2.1`–`1.2.2` / `2.15.2`, `3.0.0-pre339` / `1.1.0` | Compatible (with Streams Reflowing the noise fill, and the surface of chunks by a river, stay on the CPU) |
 | **Voxy / Voxy Server Side / Distant Horizons** | Voxy, Voxy Server Side (LOD Server Support) `0.23.0-beta.1`, DH API `3.3.3` | LODs from the GPU columns: see [Distant terrain (Voxy LODs)](#distant-terrain-voxy-lods) |
 | **Shaders / Client Performance (Iris, Sodium)** | Works in gameplay | **Disable shaders, Voxy, and Distant Horizons while pregenerating with Chunky** for max CPS |
 

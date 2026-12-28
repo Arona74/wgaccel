@@ -11,6 +11,7 @@
     "StrataStateProviderMixin",
     "InterpolatedNoiseFieldMixin",
     "BwgCragBiomesMixin",
+    "BwgPalisadeBiomesMixin",
     "BwgBasaltBiomesMixin",
     "AllTheLeaksTrackableMixin",
     "AllTheLeaksReportManagerMixin",

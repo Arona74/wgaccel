@@ -379,7 +379,7 @@ public final class Config {
          "    - No Man's Land (nomansland): 1.6.2 (with Biolith 3.0.14)",
          "    - [Let's Do] Blooming Nature (bloomingnature): 1.1.15 (with Biolith 3.0.14), Meadow (meadow): 1.4.13, Beachparty (beachparty): 2.1.7",
          "    - Supporting / Companion Worldgen Mods: TerraBlender 4.1.0.8, Lithostitched 1.8.0 - 1.8.1, Biolith 3.0.14,",
-         "      VanillaBackport 1.2.1 - 1.2.2 (with Platform 1.4.2), Worldgen Patches 1.1.0, Streams Reflowing 2.15.2").push("version_support");
+         "      VanillaBackport 1.2.1 - 1.2.2 (with Platform 1.4.2), Worldgen Patches 1.1.0, Streams Reflowing 2.15.2, 3.0.0-pre339").push("version_support");
       WARN_UNSUPPORTED_VERSIONS = Setting.custom(builder
          .comment("Log a warning at startup and show a yellow chat notice on join if an unsupported FreeTerraForged, terrain,",
             "or biome mod version (or an untested terrain/biome mod) is installed. false: silence version-support warnings.")
