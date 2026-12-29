@@ -1,7 +1,6 @@
 package com.wgaccel.gen;
 
 import com.wgaccel.Config;
-import com.wgaccel.ftf.FtfHorizon;
 import com.wgaccel.platform.Mc;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -25,7 +24,7 @@ import net.minecraft.world.level.block.state.BlockState;
  * is one level-4 section column, 32 x 32 chunks:
  *
  * <ul>
- *   <li>FreeTerraForged's heights every 64 blocks and biomes every 128, without rivers ({@link FtfHorizon}: a river network
+ *   <li>FreeTerraForged's heights every 64 blocks and biomes every 128, without rivers ({@link com.wgaccel.ftf.FtfHorizon}: a river network
  *   per continent costs far more than the rest), the heights between interpolated; Conquest ReTerraForged's with its rivers,
  *   and not as far ({@link ConquestLand});
  *   <li>the blocks from <em>looks</em>: each kind of place (biome, height band, slope, under water or not) has its surface
@@ -135,11 +134,7 @@ public final class VoxyHorizon {
 
    /** Null: not a FreeTerraForged or Conquest ReTerraForged world, or Voxy's sections cannot be written directly. */
    static VoxyHorizon of(VoxyWriter writer) {
-      HorizonLand land = writer.target.coarse() == null ? null : FtfHorizon.of(writer.level);
-      if (land == null && writer.target.coarse() != null) {
-         land = ConquestLand.of(writer.level);
-      }
-
+      HorizonLand land = writer.target.coarse() == null ? null : HorizonLand.of(writer.level);
       return land == null ? null : new VoxyHorizon(writer, land);
    }
 

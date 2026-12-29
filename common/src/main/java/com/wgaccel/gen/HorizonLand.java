@@ -1,10 +1,20 @@
 package com.wgaccel.gen;
 
 import net.minecraft.core.Holder;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.biome.Biome;
 
 /** What {@link VoxyHorizon} asks a world's terrain: single columns far apart, from several threads. */
 public interface HorizonLand {
+   /**
+    * The world's, or null: not a FreeTerraForged or Conquest ReTerraForged one. (FtfHorizon cannot even be loaded without
+    * FreeTerraForged: it is only named here.)
+    */
+   static HorizonLand of(ServerLevel level) {
+      HorizonLand land = com.wgaccel.platform.Platform.get().isModLoaded("freeterraforged") ? com.wgaccel.ftf.FtfHorizon.of(level) : null;
+      return land != null ? land : ConquestLand.of(level);
+   }
+
    /** The ground's top block at column (x, z), multiples of 4. */
    int ground(int x, int z);
 

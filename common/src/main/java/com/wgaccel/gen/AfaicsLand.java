@@ -7,7 +7,6 @@ import com.afaics.api.FarLands;
 import com.afaics.api.GroundKind;
 import com.afaics.api.SurfaceTile;
 import com.wgaccel.WorldgenAccelerator;
-import com.wgaccel.ftf.FtfHorizon;
 import com.wgaccel.Config;
 import com.wgaccel.platform.Mc;
 import com.wgaccel.platform.Platform;
@@ -140,11 +139,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
    /** At the mod's start, with AFAICS installed. */
    public static void hook() {
       FarLands.register(level -> {
-         HorizonLand land = FtfHorizon.of(level);
-         if (land == null) {
-            land = ConquestLand.of(level);
-         }
-
+         HorizonLand land = HorizonLand.of(level);
          if (land == null) {
             return null;
          }
@@ -181,6 +176,29 @@ public final class AfaicsLand implements FarLand, BlockLand {
    }
 
    @Override
+   public boolean sweep() {
+      return this.land.sweep();
+   }
+
+   private final java.util.concurrent.locks.ReentrantLock scouting = new java.util.concurrent.locks.ReentrantLock();
+
+   /** One thread at a time: what the land works out first is ready when all get there. */
+   @Override
+   public void ahead(int x, int z) {
+      if (this.scouting.tryLock()) {
+         this.working.readLock().lock();
+         try {
+            if (!this.stopped) {
+               this.land.with(() -> this.land.ground(x & -4, z & -4));
+            }
+         } finally {
+            this.working.readLock().unlock();
+            this.scouting.unlock();
+         }
+      }
+   }
+
+   @Override
    public void make(SurfaceTile tile) {
       this.working.readLock().lock();
       try {
@@ -202,6 +220,12 @@ public final class AfaicsLand implements FarLand, BlockLand {
 
    @Override
    public boolean exact(SurfaceTile tile) {
+      return this.exact(tile, null);
+   }
+
+   /** blocks: null, only the surface is wanted. */
+   @Override
+   public boolean exact(SurfaceTile tile, BlockTile blocks) {
       this.working.readLock().lock();
       try {
          if (this.stopped) {
@@ -213,7 +237,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
             throw new IllegalStateException("no LOD worker");
          }
 
-         this.exact(worker, tile);
+         this.exact(worker, tile, blocks);
          return true;
       } finally {
          this.working.readLock().unlock();
@@ -228,13 +252,17 @@ public final class AfaicsLand implements FarLand, BlockLand {
    private final LongAdder exact = new LongAdder();
    private final LongAdder exactNanos = new LongAdder();
 
-   /** A finest tile (8 x 8 chunks) from the rings' columns, 4 blocks apart, with the trees that stand there. */
-   private void exact(LodBuilder.Worker worker, SurfaceTile tile) {
+   /** A finest tile (8 x 8 chunks) from the rings' columns, 4 blocks apart or, with the blocks, all of them, with the trees that stand there. */
+   private void exact(LodBuilder.Worker worker, SurfaceTile tile, BlockTile blocks) {
       long start = System.nanoTime();
-      Columns columns = new Columns(tile);
+      Columns columns = new Columns(tile, blocks == null ? null : new BlockFilling(blocks));
       this.ids.filling.set(columns);
       try {
-         this.writer.tile(worker, Math.floorDiv(tile.x, 128), Math.floorDiv(tile.z, 128), SPACING, (x, z) -> true);
+         if (blocks != null) {
+            this.saved(blocks, columns.blocks);
+         }
+
+         this.writer.tile(worker, Math.floorDiv(tile.x, 128), Math.floorDiv(tile.z, 128), blocks == null ? SPACING : 1, blocks == null ? (x, z) -> true : blocks::wanted);
       } finally {
          this.ids.filling.remove();
       }
@@ -277,6 +305,8 @@ public final class AfaicsLand implements FarLand, BlockLand {
    /** Sections written for a finest tile, a chunk at a time, and what each square of 4 x 4 columns comes to. */
    private final class Columns implements Filling {
       private final SurfaceTile tile;
+      /** Gets the same sections, or null. */
+      private final BlockFilling blocks;
       /** The chunk's sections by y; from the lowest. */
       private final java.util.TreeMap<Integer, long[]> sections = new java.util.TreeMap<>(java.util.Comparator.reverseOrder());
       /** The ground's top less the land's smooth height, before the blocks are cut from it. */
@@ -284,8 +314,9 @@ public final class AfaicsLand implements FarLand, BlockLand {
       private final boolean[] wet = new boolean[CELLS * CELLS];
       private final java.util.ArrayDeque<long[]> spare = new java.util.ArrayDeque<>();
 
-      Columns(SurfaceTile tile) {
+      Columns(SurfaceTile tile, BlockFilling blocks) {
          this.tile = tile;
+         this.blocks = blocks;
          Arrays.fill(tile.water, Float.NaN);
       }
 
@@ -295,6 +326,9 @@ public final class AfaicsLand implements FarLand, BlockLand {
          long[] kept = this.spare.isEmpty() ? new long[4096] : this.spare.pop();
          System.arraycopy((long[])section, 0, kept, 0, 4096);
          this.sections.put(y, kept);
+         if (this.blocks != null) {
+            this.blocks.insert(section, x, y, z);
+         }
       }
 
       @Override
@@ -307,6 +341,9 @@ public final class AfaicsLand implements FarLand, BlockLand {
 
          this.spare.addAll(this.sections.values());
          this.sections.clear();
+         if (this.blocks != null) {
+            this.blocks.done(x, z);
+         }
       }
 
       private void square(int i, int j, int x0, int z0) {
