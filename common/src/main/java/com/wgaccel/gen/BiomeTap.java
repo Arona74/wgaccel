@@ -69,6 +69,10 @@ public final class BiomeTap {
       CHUNK.set(chunk);
    }
 
+   public static boolean active() {
+      return sink != null && CURRENT.get() != null;
+   }
+
    public static void sampled(Object sampler, int quartX, int quartY, int quartZ, Climate.TargetPoint target) {
       Tap tap = CURRENT.get();
       if (tap == null || tap.failed) {

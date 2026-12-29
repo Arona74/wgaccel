@@ -13,8 +13,13 @@
     "RuleBasedStateProviderMixin",
     "NoiseChunkLevelsMixin",
     "PalettedContainerPackMixin",
+    "PalettedContainerDataMixin",
+    "StructureFilesMixin",
     "SinglePoolElementMixin",
     "compat.ConquestLandformsMixin",
+    "compat.ConquestRiverMapMixin",
+    "compat.ConquestTerrainMixin",
+    "compat.SloShuffleMixin",
     "compat.LithosNoiseMixin",
     "compat.ArboreaCellsMixin",
     "compat.LithosRocksMixin"

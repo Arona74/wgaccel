@@ -285,7 +285,7 @@ public final class WgaScreen extends CanvasScreen {
 
    /** The tab's settings (its Defaults button resets them). */
    private static final List<Setting<?>> LOD_SETTINGS = List.of(Config.VOXY_GENERATOR, Config.VOXY_RINGS, Config.VOXY_COARSE_FAR, Config.VOXY_HORIZON, Config.VOXY_HORIZON_FINE, Config.VOXY_SPYGLASS, Config.VOXY_PERFORMANCE, Config.VOXY_THREADS,
-      Config.VOXY_PAUSE_ABOVE_MSPT, Config.VOXY_CPU, Config.VOXY_HEIGHT_DITHER, Config.VOXY_STEP_SIDES, Config.VOXY_TREES, Config.VOXY_LITHOS, Config.VOXY_LITHOS_STRATA, Config.VOXY_LITHOS_LAYERED_STONE, Config.VOXY_LITHOS_CLIFF_STONE, Config.VOXY_LITHOS_GROUND_COVER, Config.VOXY_LITHOS_VEGETATION_FILL, Config.VOXY_ARBOREA_FORESTS, Config.VOXY_PLANTS, Config.VOXY_ARONA_LAYERS, Config.VOXY_STRUCTURES, Config.VOXY_TERRAIN_FEATURES, Config.VOXY_TERRAIN_COST_LIMIT, Config.VOXY_SNOW_DEPTH, Config.VOXY_KEEP_SNOW, Config.VOXY_WITH_VWG, Config.VOXY_VWG_TASKS, Config.VOXY_VWG_AFTER_RADIUS, Config.VOXY_REAL_CHUNKS, Config.VOXY_REAL_CHUNKS_RADIUS, Config.VOXY_PROGRESS, Config.VOXY_OVERLAY_CORNER,
+      Config.VOXY_PAUSE_ABOVE_MSPT, Config.VOXY_CPU, Config.VOXY_HEIGHT_DITHER, Config.VOXY_STEP_SIDES, Config.VOXY_HAZE, Config.VOXY_CURVATURE, Config.VOXY_SMOOTH, Config.VOXY_TREES, Config.VOXY_LITHOS, Config.VOXY_LITHOS_STRATA, Config.VOXY_LITHOS_LAYERED_STONE, Config.VOXY_LITHOS_CLIFF_STONE, Config.VOXY_LITHOS_GROUND_COVER, Config.VOXY_LITHOS_VEGETATION_FILL, Config.VOXY_ARBOREA_FORESTS, Config.VOXY_PLANTS, Config.VOXY_ARONA_LAYERS, Config.VOXY_STRUCTURES, Config.VOXY_TERRAIN_FEATURES, Config.VOXY_TERRAIN_COST_LIMIT, Config.VOXY_SNOW_DEPTH, Config.VOXY_KEEP_SNOW, Config.VOXY_WITH_VWG, Config.VOXY_VWG_TASKS, Config.VOXY_VWG_AFTER_RADIUS, Config.VOXY_REAL_CHUNKS, Config.VOXY_REAL_CHUNKS_RADIUS, Config.VOXY_PROGRESS, Config.VOXY_OVERLAY_CORNER,
       Config.VOXY_OVERLAY_HIDE_WHEN_DONE, Config.VOXY_OVERLAY_ANIMATION, Config.VOXY_OVERLAY_SCALE, Config.VOXY_VIEW_LEGEND_SIDE);
 
    private int lods(List<Placed> widgets) {
@@ -353,6 +353,14 @@ public final class WgaScreen extends CanvasScreen {
             + " New LODs only (/wgaccel lod voxy reset).", y);
       y += this.setting(widgets, Config.VOXY_STEP_SIDES, "Step sides like the surface",
          "Against moire far away: the side of each step shows the surface block (grass, snow) instead of dirt. New LODs only.", y);
+      y += this.setting(widgets, Config.VOXY_SMOOTH, "Fade far block shadows (%)",
+         "Against moire far away: the dark sides and corners of blocks fade with distance, so slopes flicker less; far relief looks flatter."
+            + " 0: off. Applies at once. Not with a shader pack.", y);
+      y += this.setting(widgets, Config.VOXY_HAZE, "Haze (chunks)",
+         "Distant land turns bluer, then fades into the sky, as real land does: the distance at which it is all but gone."
+            + " Try 2000 with FreeTerraForged, 1500 with Conquest. 0: off. Not with a shader pack. Applies at once.", y);
+      y += this.setting(widgets, Config.VOXY_CURVATURE, "World curve (% of Earth's)",
+         "Distant land sinks as on a round planet. The real 100 hardly shows: try 2000 with FreeTerraForged, 3000 with Conquest. 0: off. Applies after F3+A. Neo-Voxy has its own.", y);
       y += 6;
       y += this.text(Component.literal("Features").withStyle(ChatFormatting.BOLD), left, y, this.width - left - 8, WHITE) + 4;
       y += this.setting(widgets, Config.VOXY_TREES, "Trees",

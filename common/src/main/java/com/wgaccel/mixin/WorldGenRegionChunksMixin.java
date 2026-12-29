@@ -24,6 +24,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * The features step's region chunks kept once found ({@link RegionChunks}). The region's block reads, writes and
@@ -79,6 +80,34 @@ public abstract class WorldGenRegionChunksMixin implements RegionExtras {
    /** Section reads so far, to compare every 256th. */
    @Unique
    private int wgaccel$sectionReads;
+
+   /** The centre's rocks are written straight into its sections (0: not looked yet whether they can be, 1: yes, 2: no). */
+   @Unique
+   private int wgaccel$rocks;
+   @Unique
+   private int wgaccel$rockWrites;
+
+   /** One rock for another in the centre chunk ({@link com.wgaccel.gen.RockWrites}). */
+   @Inject(method = "setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z", at = @At("HEAD"), cancellable = true, require = 0)
+   private void wgaccel$rock(BlockPos pos, BlockState state, int flags, int limit, CallbackInfoReturnable<Boolean> info) {
+      LevelChunkSection[] sections = this.wgaccel$sections;
+      if (sections == null || this.wgaccel$rocks == 2 || pos.getX() >> 4 != this.wgaccel$centerX || pos.getZ() >> 4 != this.wgaccel$centerZ) {
+         return;
+      }
+
+      if (this.wgaccel$rocks == 0) {
+         this.wgaccel$rocks = com.wgaccel.gen.DirectReads.of(this) && com.wgaccel.gen.RockWrites.on() && com.wgaccel.gen.RockWrites.ready(this.center) ? 1 : 2;
+         if (this.wgaccel$rocks == 2) {
+            return;
+         }
+      }
+
+      if (com.wgaccel.gen.RockWrites.write((WorldGenRegion)(Object)this, this.center, sections, (pos.getY() >> 4) + this.wgaccel$sectionOffset, pos, state,
+         this.wgaccel$rockWrites)) {
+         this.wgaccel$rockWrites++;
+         info.setReturnValue(true);
+      }
+   }
 
    @Override
    public Object wgaccel$extra() {

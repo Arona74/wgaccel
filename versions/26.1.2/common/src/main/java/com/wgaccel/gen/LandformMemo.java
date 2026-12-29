@@ -70,6 +70,8 @@ public final class LandformMemo implements IntBinaryOperator {
    private final IntBinaryOperator real;
    /** The world's shared table. Immutable entries (final fields): a slot written by one thread is read whole or not at all by another. */
    private final Entry[] slots;
+   /** What Conquest's tiles brought ({@link TileColumns}); null until this function was worked out once. */
+   private volatile TileColumns.Table tiles;
 
    private record Entry(long key, int value) {
    }
@@ -95,6 +97,15 @@ public final class LandformMemo implements IntBinaryOperator {
          return this.real.applyAsInt(x, z);
       }
 
+      TileColumns.Table made = this.tiles;
+      if (made != null && TileColumns.on()) {
+         int[] answers = made.answers(this.kind, x, z);
+         if (answers != null) {
+            int answer = answers[(z & 15) << 4 | x & 15];
+            return ThreadLocalRandom.current().nextInt(256) == 0 ? TileColumns.verify(this.kind, answer, this.real.applyAsInt(x, z), x, z) : answer;
+         }
+      }
+
       long key = (long)x << 32 | z & 0xFFFFFFFFL;
       int slot = (int)(key * 0x9E3779B97F4A7C15L >>> 64 - BITS);
       Entry entry = this.slots[slot];
@@ -107,6 +118,10 @@ public final class LandformMemo implements IntBinaryOperator {
       }
 
       int value = this.real.applyAsInt(x, z);
+      if (made == null && (this.kind == Kind.LANDFORMS || this.kind == Kind.SURFACE)) {
+         this.tiles = TileColumns.justAsked();
+      }
+
       this.kind.computed.increment();
       this.slots[slot] = new Entry(key, value);
       return value;
@@ -126,6 +141,7 @@ public final class LandformMemo implements IntBinaryOperator {
 
       if (kind.checkCount.incrementAndGet() % 4096 == 0) {
          WorldgenAccelerator.LOG.info(summary(kind));
+         WorldgenAccelerator.LOG.info(TileColumns.summary());
       }
 
       return real;

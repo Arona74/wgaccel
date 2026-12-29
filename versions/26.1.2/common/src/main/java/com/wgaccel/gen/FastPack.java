@@ -25,12 +25,17 @@ public final class FastPack {
    private static final LongAdder DIFFERENT = new LongAdder();
    private static final ThreadLocal<int[]> TURN = ThreadLocal.withInitial(() -> new int[1]);
 
+   /** The unpacked numbers of a section's blocks or biomes: pack copies them into its new storage at once, so one array per thread is enough. */
+   private static final ThreadLocal<int[]> BLOCKS = ThreadLocal.withInitial(() -> new int[4096]);
+   private static final ThreadLocal<int[]> BIOMES = ThreadLocal.withInitial(() -> new int[64]);
+
    private FastPack() {
    }
 
-   /** PalettedContainer.reencodeContents. */
+   /** PalettedContainer.reencodeContents, for its call in pack only: the array is used again by this thread's next call. */
    public static <T> int[] reencode(BitStorage storage, Palette<T> oldPalette, Palette<T> newPalette) {
-      int[] buffer = new int[storage.getSize()];
+      int length = storage.getSize();
+      int[] buffer = length == 4096 ? BLOCKS.get() : length == 64 ? BIOMES.get() : new int[length];
       storage.unpack(buffer);
       PaletteResize<T> dummy = PaletteResize.noResizeExpected();
       int size = oldPalette.getSize();

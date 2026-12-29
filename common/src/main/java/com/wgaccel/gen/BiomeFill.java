@@ -16,13 +16,8 @@ import net.minecraft.world.level.biome.Biome;
  * (measuring), and exact column/cell memos for FreeTerraForged's biome selection & decoration (config {@code fasterBiomeChoice}):
  *
  * <ul>
- *   <li>Sky-column biome memo: in FreeTerraForged 1.0.0027, ~75% of all 4,160 cells in a 65-section chunk are strictly
- *       above surfaceY ({@code target.depth() < 0L}). Above surfaceY, horizontal climate channels (T, H, C, E, W),
- *       spatial domain, surface biome selection, underground layout ({@code appliesAt == false}), surface protection
- *       ({@code coverage == 0}), terrain role selection, and replacement plan are 100% invariant down the vertical
- *       quart column as depth becomes more negative. Caching the resolved {@code Holder<Biome>} per quart column
- *       for {@code target.depth() <= skyFirstDepth[slot] < 0L} (verified every 64th reuse) skips ~3,000 redundant
- *       R-tree searches and decoration calls per chunk.</li>
+ *   <li>Column biome: from just under the surface up (~75% of a chunk's cells) a column has one biome, chosen once
+ *       ({@link com.wgaccel.ftf.ColumnBiomes}, FreeTerraForged 1.0.0060 and later).</li>
  *   <li>Column underground background biome memo: in underground cells ({@code target.depth() > 0L}), {@code Layout.background}
  *       contains only surface biomes ({@code maxDepth <= 0}), so {@code background.findValue(target)} depends only on
  *       the column's 5 horizontal parameters. Memoizing per column reduces 850 background R-tree searches/chunk to <= 16.</li>
@@ -42,13 +37,15 @@ public final class BiomeFill {
    public static final LongAdder MISMATCHES = new LongAdder();
    private static final AtomicInteger WARNINGS = new AtomicInteger();
    private static final int CHECK_EVERY = 64;
+   /** Testing: every reused answer is compared with the normal one. */
+   private static final boolean CHECK_ALL = Boolean.getBoolean("wgaccel.checkAllBiomes");
    private static final java.util.concurrent.atomic.AtomicLong CELL_SAMPLE_TURN = new java.util.concurrent.atomic.AtomicLong();
    private static final ThreadLocal<State> STATE = ThreadLocal.withInitial(State::new);
 
    private BiomeFill() {
    }
 
-   public static void begin() {
+   public static void begin(Object random, boolean plain) {
       State state = STATE.get();
       state.seen.clear();
       state.terrain.clear();
@@ -66,8 +63,6 @@ public final class BiomeFill {
       state.spatialPlan = null;
       java.util.Arrays.fill(state.roleLastIn, null);
       java.util.Arrays.fill(state.roleLastOut, null);
-      java.util.Arrays.fill(state.skyHas, false);
-      java.util.Arrays.fill(state.skySpatial, null);
       java.util.Arrays.fill(state.skyBiome, null);
       java.util.Arrays.fill(state.bgHas, false);
       java.util.Arrays.fill(state.bgBiome, null);
@@ -80,6 +75,7 @@ public final class BiomeFill {
       state.coverageValid = false;
       state.stageChoices.clear();
       state.memo = Config.FASTER_BIOME_CHOICE.getAsBoolean();
+      state.skyOn = plain && state.memo && com.wgaccel.ftf.FtfVersion.OWN_LOOPS && com.wgaccel.ftf.ColumnBiomes.flatClimate(random);
       state.timeCells = (CELL_SAMPLE_TURN.getAndIncrement() & 15L) == 0L;
       state.active = true;
    }
@@ -96,6 +92,9 @@ public final class BiomeFill {
    public static void end() {
       State state = STATE.get();
       state.active = false;
+      state.skyOn = false;
+      state.skySampler = null;
+      state.providerClimate = null;
       state.timeCells = false;
       state.terrain.clear();
       state.lookup = null;
@@ -112,8 +111,6 @@ public final class BiomeFill {
       state.spatialPlan = null;
       java.util.Arrays.fill(state.roleLastIn, null);
       java.util.Arrays.fill(state.roleLastOut, null);
-      java.util.Arrays.fill(state.skyHas, false);
-      java.util.Arrays.fill(state.skySpatial, null);
       java.util.Arrays.fill(state.skyBiome, null);
       java.util.Arrays.fill(state.bgHas, false);
       java.util.Arrays.fill(state.bgBiome, null);
@@ -190,18 +187,19 @@ public final class BiomeFill {
       public final Object[] roleLastCandidates = new Object[16];
       public final long[] roleLastDepth = new long[16];
 
-      /** Sky-column biome cache (for cells above surfaceY where target.depth() < 0L). */
-      public boolean skyDisabled;
-      public final boolean[] skyHas = new boolean[16];
-      public final long[] skyColKey = new long[16];
-      public final long[] skyMaxDepth = new long[16];
-      public final Object[] skySpatial = new Object[16];
-      public final long[] skyT = new long[16];
-      public final long[] skyH = new long[16];
-      public final long[] skyC = new long[16];
-      public final long[] skyE = new long[16];
-      public final long[] skyW = new long[16];
-      public final Object[] skyBiome = new Object[16];
+      /**
+       * FreeTerraForged worlds: each column's biome from its lowest cell just under the surface up ({@link com.wgaccel.ftf.ColumnBiomes}),
+       * and that cell's height. The fill goes up each column, so the cells above it take the same biome.
+       */
+      public boolean skyOn;
+      Object providerClimate;
+      final boolean[] providerHas = new boolean[16];
+      final long[] providerColumn = new long[16];
+      public final long[] providerCells = new long[16];
+      Object skySampler;
+      final long[] skyColumn = new long[16];
+      final int[] skyFrom = new int[16];
+      final Object[] skyBiome = new Object[16];
 
       /** Column background surface biome cache for cave columns where isCaveCandidate(baseBiome) is true. */
       public boolean bgDisabled;
@@ -230,41 +228,42 @@ public final class BiomeFill {
       long reuses;
       final HashMap<StageKey, Object> stageChoices = new HashMap<>();
 
-      public boolean skyCached(int slot, int quartX, int quartZ, long depth) {
-         return !this.skyDisabled && this.skyHas[slot] && this.skyColKey[slot] == columnKey(quartX, quartZ) && depth <= this.skyMaxDepth[slot];
+      /** The slot of a provider cell already worked out for this column (one per column, asked again at every height), or -1. */
+      public int providerCell(Object climate, int blockX, int blockZ) {
+         int slot = (blockX >> 2 & 3) << 2 | blockZ >> 2 & 3;
+         return climate == this.providerClimate && this.providerHas[slot] && this.providerColumn[slot] == columnKey(blockX, blockZ) ? slot : -1;
       }
 
-      public boolean skyCached(int slot, int quartX, int quartZ, Object spatial, net.minecraft.world.level.biome.Climate.TargetPoint target) {
-         return !this.skyDisabled && this.skyHas[slot] && this.skyColKey[slot] == columnKey(quartX, quartZ)
-            && target.depth() <= this.skyMaxDepth[slot]
-            && this.skySpatial[slot] == spatial
-            && this.skyT[slot] == target.temperature()
-            && this.skyH[slot] == target.humidity()
-            && this.skyC[slot] == target.continentalness()
-            && this.skyE[slot] == target.erosion()
-            && this.skyW[slot] == target.weirdness();
-      }
-
-      public void rememberSky(int slot, int quartX, int quartZ, long depth, Holder<Biome> biome) {
-         if (!this.skyDisabled && biome != null) {
-            this.skyHas[slot] = true;
-            this.skyColKey[slot] = columnKey(quartX, quartZ);
-            this.skyMaxDepth[slot] = depth;
-            this.skyBiome[slot] = biome;
+      public void rememberProviderCell(Object climate, int blockX, int blockZ, long cell) {
+         if (climate != this.providerClimate) {
+            java.util.Arrays.fill(this.providerHas, false);
+            this.providerClimate = climate;
          }
+
+         int slot = (blockX >> 2 & 3) << 2 | blockZ >> 2 & 3;
+         this.providerHas[slot] = true;
+         this.providerColumn[slot] = columnKey(blockX, blockZ);
+         this.providerCells[slot] = cell;
       }
 
-      public void rememberSky(int slot, int quartX, int quartZ, Object spatial, net.minecraft.world.level.biome.Climate.TargetPoint target, Holder<Biome> biome) {
-         if (!this.skyDisabled && biome != null) {
-            this.skyHas[slot] = true;
-            this.skyColKey[slot] = columnKey(quartX, quartZ);
-            this.skyMaxDepth[slot] = target.depth();
-            this.skySpatial[slot] = spatial;
-            this.skyT[slot] = target.temperature();
-            this.skyH[slot] = target.humidity();
-            this.skyC[slot] = target.continentalness();
-            this.skyE[slot] = target.erosion();
-            this.skyW[slot] = target.weirdness();
+      /** The column's biome for this cell when it is known, else null. */
+      @SuppressWarnings("unchecked")
+      public Holder<Biome> sky(Object sampler, int quartX, int quartY, int quartZ) {
+         int slot = (quartX & 3) << 2 | quartZ & 3;
+         return this.skyBiome[slot] != null && sampler == this.skySampler && quartY >= this.skyFrom[slot] && this.skyColumn[slot] == columnKey(quartX, quartZ)
+            ? (Holder<Biome>)this.skyBiome[slot] : null;
+      }
+
+      public void rememberSky(Object sampler, int quartX, int quartY, int quartZ, Holder<Biome> biome) {
+         if (sampler != this.skySampler) {
+            java.util.Arrays.fill(this.skyBiome, null);
+            this.skySampler = sampler;
+         }
+
+         int slot = (quartX & 3) << 2 | quartZ & 3;
+         if (this.skyBiome[slot] == null) {
+            this.skyColumn[slot] = columnKey(quartX, quartZ);
+            this.skyFrom[slot] = quartY;
             this.skyBiome[slot] = biome;
          }
       }
@@ -322,7 +321,7 @@ public final class BiomeFill {
       }
 
       public boolean checkNow() {
-         return ++this.reuses % CHECK_EVERY == 0L;
+         return ++this.reuses % CHECK_EVERY == 0L || CHECK_ALL;
       }
 
       public Object terrain(Object lookup, int blockX, int blockZ) {

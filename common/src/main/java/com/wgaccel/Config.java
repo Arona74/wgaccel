@@ -25,6 +25,8 @@ public final class Config {
    public static final Setting<Boolean> FAST_ORES;
    public static final Setting<Boolean> FAST_LAYER_PLACEMENT;
    public static final Setting<Boolean> FAST_JIGSAW;
+   public static final Setting<Boolean> FAST_STRONGHOLDS;
+   public static final Setting<Boolean> KEEP_FIXED_STRUCTURES;
    public static final Setting<Boolean> FAST_CONQUEST_LANDFORMS;
    public static final Setting<Boolean> FAST_REGION_CHUNKS;
    public static final Setting<Boolean> FAST_REGION_HEIGHTS;
@@ -71,6 +73,9 @@ public final class Config {
    public static final Setting<Integer> VOXY_TERRAIN_COST_LIMIT;
    public static final Setting<VoxyFeature> VOXY_SNOW_DEPTH;
    public static final Setting<Boolean> VOXY_KEEP_SNOW;
+   public static final Setting<Integer> VOXY_HAZE;
+   public static final Setting<Integer> VOXY_CURVATURE;
+   public static final Setting<Integer> VOXY_SMOOTH;
    public static final Setting<Integer> VOXY_REAL_CHUNKS_RADIUS;
    public static final Setting<Boolean> VOXY_FOR_VSS;
    public static final Setting<Integer> VOXY_VSS_REAL_RADIUS;
@@ -412,7 +417,9 @@ public final class Config {
             "terrain from the tile once per chunk instead of once per 4-block cell, and reuses the coverage check it just",
             "made. The same biomes; every 64th reuse is checked against the normal answer.",
             "Also which mod's region a biome region cell is in, and which Lithostitched rules aim at a biome, worked out once",
-            "instead of for every 4-block cell (every 4096th checked). Since 0.74.11.")
+            "instead of for every 4-block cell (every 4096th checked). Since 0.74.11.",
+            "Since 0.76.0, FreeTerraForged 1.0.0060 and later: a column's biome from just under the surface up to the sky chosen",
+            "once, where a mod's biomes keep FreeTerraForged from doing so itself (494 -> 510 chunks/s); every 64th reuse checked.")
          .define("fasterBiomeChoice", true), true, true).under(CPU_IMPROVEMENTS, false);
       FAST_ORES = Setting.of(builder
          .comment("Gain: ores were 7.5% of the CPU; vanilla r2000 1:27 -> 1:22 after its 0.9.91 fix.",
@@ -446,14 +453,30 @@ public final class Config {
             "Jigsaw structures (villages, outposts, trial chambers, modded towns) ask every candidate piece for its jigsaw",
             "blocks in all four rotations, again for every jigsaw they try to attach to; each time the template's jigsaw blocks",
             "were rotated anew. Here they are rotated once per piece and rotation and copied; the copy is shuffled and sorted",
-            "with the structure's random as before: the same pieces. Every 256th list is compared with a newly made one.")
+            "with the structure's random as before: the same pieces. Every 256th list is compared with a newly made one.",
+            "Since 0.76.0 also Structure Layout Optimizer's own shuffle, in one go where all jigsaws of a piece have the same",
+            "priority (Conquest, Minecraft 26.1.2: 206 -> 229 chunks/s together with fastChunkPack's reused arrays).")
          .define("fastJigsaw", true), true, true).under(CPU_IMPROVEMENTS, false);
+      KEEP_FIXED_STRUCTURES = Setting.of(builder
+         .comment("Mods' structure files saved by an older game version are converted by the game each time a world is opened and the",
+            "structure first tried (Conquest on Minecraft 26.1.2: 18 s of CPU per session). Here what it made of them is kept on",
+            "disk (wgaccel-gpu-cache/structures-...), until the mods or the game version change. One in 32 is converted again and",
+            "compared. The files are the same once converted, so the structures are too.")
+         .define("keepConvertedStructures", true), true, true).under(CPU_IMPROVEMENTS, false);
+      FAST_STRONGHOLDS = Setting.of(builder
+         .comment("Gain: Conquest ReTerraForged, each time a world opens: 9.6 s in which no chunk was generated, and 73 s of CPU.",
+            "The game places all 128 strongholds when a world opens (some 416,000 biome lookups), and every new chunk waits for",
+            "the last one. Here a chunk too far from every ring point to hold one is answered at once, a chunk near one waits",
+            "for that one only, and the rest are placed when no chunk was generated for 20 s, or when /locate or an eye of",
+            "ender asks for them. The same strongholds: each is searched with its own random.")
+         .define("fastStrongholds", true), true, true).under(CPU_IMPROVEMENTS, false);
       FAST_CONQUEST_LANDFORMS = Setting.of(builder
          .comment("Gain: Conquest of Arborea's tree_forest 5.28 -> 3.17 ms a call (1.7x, two 300 s runs; Conquest ReTerraForged, 26.1.2).",
             "Conquest ReTerraForged's landform answers (a column's landform and height, which Conquest of Arborea's trees ask",
             "for column after column, 90% of the time a column asked before) remembered per column: the same answers. Also its",
             "surface height, scree and river answers (Arborea's beach_gradient 1.07 -> 0.35 ms a call). Every 256th kept answer",
-            "is compared with Conquest's own.")
+            "is compared with Conquest's own. Since 0.76.0 also its river search: for each square of 8 x 8 blocks, only the pieces",
+            "of river that can matter there are looked at (Conquest: 227 -> 248 chunks/s); one in 256 results is compared.")
          .define("fastConquestLandforms", true), true, true).under(CPU_IMPROVEMENTS, false);
       FAST_REGION_CHUNKS = Setting.of(builder
          .comment("Gain: Lithos 1.0.0 (26.1.2) strata 4.92 -> 3.64 ms a call, ground_cover 1.91 -> 1.58; all features ~5% (two 300 s runs, noisy).",
@@ -474,7 +497,9 @@ public final class Config {
             "column after column). Here a features region hands out that chunk without a look-up and reads its blocks and",
             "fluids straight from the chunk's sections (no height checks or section look-ups through the chunk each time).",
             "Every 256th chunk and every 256th read are compared with the game's own; a difference turns this off. A JFR",
-            "profile (7 Dec 2026, Conquest EA-5) put the look-ups it skips at ~2% of worker CPU: a small gain, the same world.")
+            "profile (7 Dec 2026, Conquest EA-5) put the look-ups it skips at ~2% of worker CPU: a small gain, the same world.",
+            "Since 0.76.0 also: a section of one block that gets its second one no longer copies the first 4,096 times, and rock",
+            "put in place of rock (Lithos's strata) goes straight into its section (Conquest: 255 -> 258 chunks/s).")
          .define("fastRegionSections", true), true, true).under(CPU_IMPROVEMENTS, false);
       FAST_ARBOREA_CELLS = Setting.of(builder
          .comment("Minecraft 26.1.2 with Conquest of Arborea: its forest cells (each a new Random seeded from the world seed and the",
@@ -1050,6 +1075,24 @@ public final class Config {
             "of what lies under it (dirt), so slopes are not striped green and brown. LODs then differ a little from the real chunks",
             "that replace them. Applies to LODs made from now on.")
          .define("voxyStepSides", false));
+      VOXY_HAZE = Setting.custom(builder
+         .comment("Air over the distant land: it turns bluer, then fades into the sky's colour, as real land does far away; thinner high",
+            "up. The distance, in chunks, at which land at sea level has all but melted into the sky. To start with: 2000 with",
+            "FreeTerraForged, 1500 with Conquest; more for clearer air. 0: off. Applies at once. Not with a shader pack (it draws",
+            "its own).")
+         .defineInRange("voxyHaze", 0, 0, 65536));
+      VOXY_CURVATURE = Setting.custom(builder
+         .comment("The world's curve: Voxy's land sinks with distance as it does on a round planet, in percent of the Earth's curve (100:",
+            "84 blocks lower 2,048 chunks away, too little to see). To start with: 2000 with FreeTerraForged, 3000 with Conquest,",
+            "whose land ends nearer; 10000 is a small planet, and hides land past some 400 chunks. 0: off. Applies when the",
+            "renderer is reloaded (F3+A). Plain Voxy only: Neo-Voxy has its own setting.")
+         .defineInRange("voxyCurvature", 0, 0, 10000));
+      VOXY_SMOOTH = Setting.custom(builder
+         .comment("Against moire far away: the dark sides and corners of blocks make stripes and rings on slopes that flicker as the view",
+            "moves; they fade with distance, from some 130 blocks away, gone from 400 (at 1080p). Far relief looks flatter. Depends on",
+            "the distance only: the same moving or standing still, and nothing is blurred. In percent. 0: off.",
+            "Applies at once. Not with a shader pack.")
+         .defineInRange("voxySmooth", 0, 0, 100));
       builder.pop();
       builder.comment("What the LODs show besides the terrain. Each: OFF, NEAR (the rings of stride 16 and under), FAR (every ring but the",
          "outermost: the costly features skip the biggest ring), ALL (every ring).",

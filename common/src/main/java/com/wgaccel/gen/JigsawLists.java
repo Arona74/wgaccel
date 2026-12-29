@@ -30,11 +30,26 @@ public final class JigsawLists {
    private JigsawLists() {
    }
 
+   /** A fresh copy of a kept list, for the caller to shuffle: whether all its jigsaws have the same selection priority. */
+   public static final class Copy<T> extends java.util.ArrayList<T> {
+      public final boolean samePriority;
+
+      public Copy(List<T> kept, boolean samePriority) {
+         super(kept);
+         this.samePriority = samePriority;
+      }
+   }
+
    /** A structure template's lists, one per rotation (StructureTemplateMixin; dropped when the template is loaded or filled again). */
    public interface Template {
       List<?>[] wgaccel$jigsaws();
 
       void wgaccel$jigsaws(List<?>[] lists);
+
+      /** Whether the template's jigsaws all have one selection priority: 0 not known yet, 1 yes, 2 no (the same in every rotation). */
+      byte wgaccel$samePriority();
+
+      void wgaccel$samePriority(byte same);
    }
 
    /**

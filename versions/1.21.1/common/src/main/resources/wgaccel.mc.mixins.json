@@ -11,6 +11,8 @@
     "ChunkEntitiesMixin",
     "ChunkSerializerMixin",
     "PalettedContainerPackMixin",
+    "PalettedContainerDataMixin",
+    "StructureFilesMixin",
     "BiomeZoomMixin",
     "SurfaceSequenceMixin",
     "RuleBasedBlockStateProviderMixin",

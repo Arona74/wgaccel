@@ -98,6 +98,31 @@ public final class SectionBuilder {
       final BlockState[] palette = new BlockState[256];
       final int[] counts = new int[256];
       final int[] index = new int[4096];
+      int[] ofCode = new int[256];
+      int size;
+
+      /** The state's number in the palette, a new one if need be; -1: 256 already. */
+      int id(BlockState state) {
+         int h = System.identityHashCode(state);
+         int slot = (h ^ (h >>> 16)) & HT_MASK;
+         while (this.htStamp[slot] == this.epoch) {
+            if (this.htKeys[slot] == state) {
+               return this.htVals[slot];
+            }
+
+            slot = (slot + 1) & HT_MASK;
+         }
+
+         if (this.size == 256) {
+            return -1;
+         }
+
+         this.htStamp[slot] = this.epoch;
+         this.htKeys[slot] = state;
+         this.htVals[slot] = this.size;
+         this.palette[this.size] = state;
+         return this.size++;
+      }
 
       void reset() {
          int next = ++this.epoch;
@@ -181,6 +206,79 @@ public final class SectionBuilder {
          counts[lastId] += run;
       }
 
+      return finish(scratch, size, biomes);
+   }
+
+   /**
+    * The same from codes into a table of states; -1: as {@code old} has it (null: there is none). One look at the palette
+    * per code and per number of the old section, instead of one per change of block, and no array of objects to fill.
+    */
+   public static net.minecraft.world.level.chunk.LevelChunkSection buildSection(short[] codes, BlockState[] table,
+         net.minecraft.world.level.chunk.LevelChunkSection old,
+         net.minecraft.world.level.chunk.PalettedContainerRO<net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome>> biomes) {
+      if (broken) {
+         return null;
+      }
+
+      SectionIds kept = old == null ? null : SectionIds.of(old);
+      if (old != null && kept == null) {
+         return null;
+      }
+
+      Scratch scratch = SCRATCH.get();
+      scratch.reset();
+      scratch.size = 0;
+      java.util.Arrays.fill(scratch.counts, 0);
+      int[] index = scratch.index;
+      int[] counts = scratch.counts;
+      int[] ofCode = scratch.ofCode;
+      if (ofCode.length < table.length) {
+         ofCode = new int[table.length];
+         scratch.ofCode = ofCode;
+      }
+
+      java.util.Arrays.fill(ofCode, 0, table.length, -1);
+      int[] ofOld = kept == null ? null : new int[kept.size()];
+      if (ofOld != null) {
+         java.util.Arrays.fill(ofOld, -1);
+      }
+
+      for (int i = 0; i < 4096; i++) {
+         int code = codes[i];
+         int id;
+         if (code >= 0) {
+            id = ofCode[code];
+            if (id < 0) {
+               id = scratch.id(table[code]);
+               ofCode[code] = id;
+            }
+         } else {
+            int number = kept.ids[i];
+            id = ofOld[number];
+            if (id < 0) {
+               id = scratch.id(kept.state(number));
+               ofOld[number] = id;
+            }
+         }
+
+         if (id < 0) {
+            TOO_MANY.increment();
+            return null;
+         }
+
+         index[i] = id;
+         counts[id]++;
+      }
+
+      return finish(scratch, scratch.size, biomes);
+   }
+
+   /** The section of the numbers in {@code index} and their {@code size} states and counts. */
+   private static net.minecraft.world.level.chunk.LevelChunkSection finish(Scratch scratch, int size,
+         net.minecraft.world.level.chunk.PalettedContainerRO<net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome>> biomes) {
+      BlockState[] palette = scratch.palette;
+      int[] counts = scratch.counts;
+      int[] index = scratch.index;
       if (size == 1) {
          return uniform(palette[0], biomes);
       }
@@ -189,10 +287,10 @@ public final class SectionBuilder {
       long n = BUILT.getAndIncrement();
       if (n < 64 || n % 256 == 0) {
          for (int i = 0; i < 4096; i++) {
-            if (states.get(i & 15, i >> 8, (i >> 4) & 15) != blocks[i]) {
+            if (states.get(i & 15, i >> 8, (i >> 4) & 15) != palette[index[i]]) {
                broken = true;
                com.wgaccel.WgaChat.warnOff("WGA bulk sections off: a built section read back {} at index {} instead of {}",
-                  states.get(i & 15, i >> 8, (i >> 4) & 15), i, blocks[i]);
+                  states.get(i & 15, i >> 8, (i >> 4) & 15), i, palette[index[i]]);
                return null;
             }
          }

@@ -34,6 +34,9 @@ public final class LodViewRender {
       layout(location = 13) in vec3 wgaLocal;
       uniform ivec4 wgaView;
       uniform vec4 wgaVoxy;
+      uniform vec4 wgaHaze = vec4(0.0);
+      uniform vec4 wgaAir = vec4(0.0);
+      uniform vec2 wgaEven = vec2(0.0, 540.0);
       layout(binding = 14) uniform usampler2D wgaCodes;
       vec2 wgaFoot = vec2(1.0);
       vec3 wgaFoot3 = vec3(1.0);
@@ -127,9 +130,99 @@ public final class LodViewRender {
           return 0.0;
       }
 
+      // voxyHaze: the light lost on the way here and the sky's light scattered into it, blue first; the air thins with
+      // height. wgaHaze: the sky's colour, the loss per block (0: off); wgaAir: where it starts, the camera's height
+      // over the sea, the height over which the air thins.
+      vec4 wgaHazed(vec4 colour) {
+          if (wgaHaze.a <= 0.0) {
+              return colour;
+          }
+          vec3 way = wgaLocal - cameraSubPos;
+          float rise = way.y / wgaAir.z;
+          float air = exp(-max(wgaAir.y, 0.0) / wgaAir.z) * (abs(rise) < 0.001 ? 1.0 : (1.0 - exp(-rise)) / rise);
+          float blocks = max(0.0, length(way) - wgaAir.x) * min(air, 1.0);
+          vec3 kept = exp(-blocks * wgaHaze.a * vec3(0.6, 0.85, 1.25));
+          #ifdef TRANSLUCENT
+          // Water as solid as the air before it: at the land's edge there is nothing behind it but Voxy's black.
+          colour.a = mix(1.0, colour.a, kept.g);
+          #endif
+          return vec4(mix(wgaHaze.rgb, colour.rgb, kept), colour.a);
+      }
+
+      // voxySmooth: block sides, darker than tops, and corners make stripes and rings on far slopes. Both go with distance:
+      // from where a block is 6 pixels (130 blocks away at 1080p), gone where it is 2 (390). wgaEven: how much, half the
+      // screen's height in pixels.
+      float wgaEvenness() {
+          // A block's pixels one block away, the zoom in it.
+          float block = length(vec3(MVP[0][1], MVP[1][1], MVP[2][1])) * wgaEven.y;
+          return wgaEven.x * clamp(log2(6.0 * length(wgaLocal - cameraSubPos) / block) / 1.585, 0.0, 1.0);
+      }
+
+      // A number from 0 to 1 for the voxel (a block, or 2 to 16 far away), the same wherever it is seen from.
+      float wgaOfVoxel(uint level) {
+          uvec3 b = uvec3((ivec3(floor(wgaLocal + 0.013)) + (baseSectionPos << 5)) >> int(level));
+          uint h = b.x * 73856093u ^ b.y * 19349663u ^ b.z * 83492791u;
+          h = (h ^ (h >> 15)) * 2246822519u;
+          return float((h ^ (h >> 13)) & 1023u) / 1024.0;
+      }
+
+      // Voxy darkens corners (ssao.comp, by a third at most) by comparing depths half a block apart. From some 2,500 blocks
+      // away the depth is not that exact: pixels of the far land go dark and light again as the view moves, and darkened land
+      // shows through the haze. Those corners are under a pixel from 400 blocks on: the mark asking for them (bit 6 of alpha)
+      // goes from 500 to 1,000 blocks away, voxel by voxel, so there is no line, and none is left past that.
+      vec4 wgaFarShade(vec4 colour) {
+      #ifndef TRANSLUCENT
+          uint mark = uint(colour.a * 255.0 + 0.5);
+          if ((mark & 64u) != 0u) {
+              float gone = max((length(wgaLocal - cameraSubPos) - 500.0) / 500.0, wgaEven.x > 0.0 ? wgaEvenness() : 0.0);
+              if (gone > wgaOfVoxel((mark >> 3) & 7u)) {
+                  colour.a = float(mark & ~64u) / 255.0;
+              }
+          }
+      #endif
+          return colour;
+      }
+
+      // Voxy's smallest textures are 2 x 2 colours a block side (the game's go down to one): a block a few pixels wide keeps
+      // a pattern about a pixel wide, which beats with the screen's pixels: stripes and wavy rings that change with every
+      // move of the view. The side's mean colour takes over as a block gets from 5 pixels to 2.5. foot: blocks a pixel covers.
+      vec3 wgaFlat(vec3 colour, float foot) {
+          float flatness = clamp(log2(max(foot, 0.001) * 5.0), 0.0, 1.0);
+          if (flatness <= 0.0) {
+              return colour;
+          }
+          vec2 base = getBaseUV();
+          vec2 side = 1.0 / (vec2(3.0, 2.0) * 256.0);
+          vec4 sum = vec4(0.0);
+          for (int i = 0; i < 4; i++) {
+              vec4 part = textureLod(blockModelAtlas, base + side * (vec2(i & 1, i >> 1) * 0.5 + 0.25), 3.0);
+              // What is see-through hardly counts.
+              float weight = max(part.a, 0.02);
+              sum += vec4(part.rgb * weight, weight);
+          }
+          return mix(colour, sum.rgb / sum.a, flatness);
+      }
+
+      #ifndef Z_AXIS_FACE_TINT
+      #define Z_AXIS_FACE_TINT 0.8
+      #endif
+      #ifndef X_AXIS_FACE_TINT
+      #define X_AXIS_FACE_TINT 0.6
+      #endif
+      vec4 wgaEvened(vec4 colour) {
+      #ifndef TRANSLUCENT
+          uint axis = getFace() >> 1;
+          if (wgaEven.x > 0.0 && axis != 0u && (uint(colour.a * 255.0 + 0.5) & 64u) != 0u) {
+              float shade = axis == 1u ? float(Z_AXIS_FACE_TINT) : float(X_AXIS_FACE_TINT);
+              colour.rgb *= mix(shade, max(shade, 1.0), wgaEvenness()) / max(shade, 0.01);
+          }
+      #endif
+          return colour;
+      }
+
       vec4 wgaTint(vec4 colour) {
           if (wgaView.x == 0) {
-              return colour;
+              return wgaHazed(colour);
           }
           vec2 p = wgaPos();
           vec2 w = max(wgaFoot, vec2(0.001));
@@ -210,8 +303,8 @@ public final class LodViewRender {
          if (once(source, anchor) && once(source, main)) {
             vertexPatched = true;
             said();
-            String patched = source.replace(anchor, anchor + VERTEX_SET).replace(main, "\n" + VERTEX_DECLARE + "void main() {");
-            return seaLevelled(patched);
+            String patched = source.replace(anchor, VERTEX_SET.substring(1) + "\n" + anchor).replace(main, "\n" + VERTEX_DECLARE + "void main() {");
+            return curved(seaLevelled(patched), "    interData = quad.attributeData;", BEND, "\nvoid main() {");
          }
 
          WorldgenAccelerator.LOG.warn("WGA LOD view: Voxy's {} is not the one expected; the LOD view is off", id);
@@ -224,14 +317,78 @@ public final class LodViewRender {
          if (once(source, anchor) && once(source, main)) {
             fragmentPatched = true;
             said();
-            return source.replace(anchor, "    outColour = wgaTint(colour);").replace(main, "\n" + FRAGMENT_DECLARE);
+            String sample = "\n        colour = textureGrad(blockModelAtlas, texPos, dx, dy);\n";
+            String flat = source;
+            if (once(source, sample)) {
+               flat = source.replace(sample, sample + "        #ifndef PATCHED_SHADER\n        colour.rgb = wgaFlat(colour.rgb, max(length(dFdx(uv)), length(dFdy(uv))));\n        #endif\n");
+            } else {
+               WorldgenAccelerator.LOG.warn("WGA Voxy LODs: Voxy's {} is not the one expected; its textures may make waves far away", id);
+            }
+
+            return flat.replace(anchor, "    outColour = wgaFarShade(wgaTint(wgaEvened(colour)));").replace(main, "\n" + FRAGMENT_DECLARE);
          }
 
          WorldgenAccelerator.LOG.warn("WGA LOD view: Voxy's {} is not the one expected; the LOD view is off", id);
          return null;
       }
 
+      // The curve (voxyCurvature) for what Voxy hides or not too: its sections' boxes and its tree's nodes.
+      if (id.equals("voxy:lod/gl46/cull/raster.vert")) {
+         String anchor = "    //Bring closer to camera";
+         return curved(source, anchor, "    gl_Position += MVP * vec4(0.0, -wgaDrop((vec3(pos)+offset*(1<<detail)).xz - cameraSubPos.xz), 0.0, 0.0);\n", "\nvoid main() {");
+      }
+
+      if (id.equals("voxy:lod/hierarchical/traversal_dev.comp")) {
+         String anchor = "    _frustumCulled = outsideFrustum(";
+         return curved(source, anchor, "    basePos.y -= wgaDrop(basePos.xz + float(16<<node.lodLevel));\n", "\nvoid setupScreenspace(in UnpackedNode node) {");
+      }
+
       return null;
+   }
+
+   /**
+    * voxyCurvature: the source with bend put before anchor, and the drop (blocks, from the way to the camera) declared before
+    * function. Nothing within the game's own render distance, whose chunks stay flat. Written into the shader as Voxy builds
+    * it: reloading the renderer (F3+A, a new render distance) takes the new values. Neo-Voxy, which has its own, is left.
+    */
+   private static String curved(String source, String anchor, String bend, String function) {
+      int percent = com.wgaccel.Config.VOXY_CURVATURE.get();
+      if (percent <= 0 || NEO) {
+         return source;
+      }
+
+      return bent(source, anchor, bend, function, percent, net.minecraft.client.Minecraft.getInstance().options.getEffectiveRenderDistance() * 16.0);
+   }
+
+   private static String bent(String source, String anchor, String bend, String function, int percent, double from) {
+      if (!once(source, anchor) || !once(source, function)) {
+         WorldgenAccelerator.LOG.warn("WGA Voxy LODs: Voxy's shader is not the one expected; voxyCurvature cannot bend it");
+         return source;
+      }
+
+      String drop = String.format(java.util.Locale.ROOT, "\nfloat wgaDrop(vec2 way) {\n    return max(0.0, dot(way, way) - %.1f) * %.12e;\n}\n",
+         from * from, percent / 100.0 / (2.0 * EARTH_RADIUS));
+      return source.replace(anchor, bend + anchor).replace(function, drop + function);
+   }
+
+   private static final String BEND = """
+          #if defined(USE_NV_JANK) && defined(GL_NV_gpu_shader5)
+          gl_Position += f16vec4(MVP * vec4(0.0, -wgaDrop(wgaLocal.xz - cameraSubPos.xz), 0.0, 0.0));
+          #else
+          gl_Position += MVP * vec4(0.0, -wgaDrop(wgaLocal.xz - cameraSubPos.xz), 0.0, 0.0);
+          #endif
+      """;
+   private static final double EARTH_RADIUS = 6_371_000.0;
+   /** Neo-Voxy bends its land itself (its own setting). */
+   private static final boolean NEO = neo();
+
+   private static boolean neo() {
+      try {
+         Class.forName("me.cortex.voxy.client.compat.LodPipelineHooks", false, LodViewRender.class.getClassLoader());
+         return true;
+      } catch (ClassNotFoundException | LinkageError plain) {
+         return false;
+      }
    }
 
    /**
@@ -310,6 +467,13 @@ public final class LodViewRender {
          GL20.glUniform1i(sea, sea());
       }
 
+      haze(program);
+      int even = program == 0 ? -1 : GL20.glGetUniformLocation(program, "wgaEven");
+      if (even >= 0) {
+         GL20.glUniform2f(even, com.wgaccel.Config.VOXY_SMOOTH.get() / 100.0F,
+            net.minecraft.client.Minecraft.getInstance().getWindow().getHeight() * 0.5F);
+      }
+
       int location = program == 0 ? -1 : GL20.glGetUniformLocation(program, "wgaView");
       if (location < 0) {
          return;
@@ -338,6 +502,32 @@ public final class LodViewRender {
       if (voxy >= 0) {
          GL20.glUniform4f(voxy, minScreenArea(), 0.0F, 0.0F, 0.0F);
       }
+   }
+
+   /** The height over which the air thins to about a third (the real one, 8,000 m, would never show in a world 300 to 1,000 high). */
+   private static final float AIR_HEIGHT = 800.0F;
+
+   /** voxyHaze's uniforms: off (0 loss) under water, in lava or powder snow, and where there is no sky. */
+   private static void haze(int program) {
+      int at = program == 0 ? -1 : GL20.glGetUniformLocation(program, "wgaHaze");
+      if (at < 0) {
+         return;
+      }
+
+      net.minecraft.client.Minecraft game = net.minecraft.client.Minecraft.getInstance();
+      int chunks = com.wgaccel.Config.VOXY_HAZE.get();
+      net.minecraft.client.Camera camera = game.gameRenderer.getMainCamera();
+      float[] sky = chunks <= 0 || game.level == null || !game.level.dimensionType().hasSkyLight()
+         || camera.getFluidInCamera() != net.minecraft.world.level.material.FogType.NONE ? null : ViewAngle.fogColour(game);
+      if (sky == null) {
+         GL20.glUniform4f(at, 0.0F, 0.0F, 0.0F, 0.0F);
+         return;
+      }
+
+      // 2% of the contrast left at the distance set (the usual meaning of "visibility").
+      GL20.glUniform4f(at, sky[0], sky[1], sky[2], 3.912F / (chunks * 16.0F));
+      float from = game.options.getEffectiveRenderDistance() * 16.0F;
+      GL20.glUniform4f(GL20.glGetUniformLocation(program, "wgaAir"), from, (float)ViewAngle.cameraY(camera) - sea(), AIR_HEIGHT, 0.0F);
    }
 
    /**

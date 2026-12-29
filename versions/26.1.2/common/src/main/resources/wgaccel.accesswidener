@@ -12,3 +12,6 @@ accessible class net/minecraft/world/level/levelgen/SurfaceRules$Context
 # Wave 5 GPU light queue integration with ThreadedLevelLightEngine.
 accessible class net/minecraft/server/level/ThreadedLevelLightEngine$TaskType
 accessible method net/minecraft/server/level/ThreadedLevelLightEngine addTask (IILnet/minecraft/server/level/ThreadedLevelLightEngine$TaskType;Ljava/lang/Runnable;)V
+
+# A section's storage and palette, read whole (gen/SectionIds).
+accessible class net/minecraft/world/level/chunk/PalettedContainer$Data

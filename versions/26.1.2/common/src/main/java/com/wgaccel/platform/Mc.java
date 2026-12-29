@@ -276,6 +276,11 @@ public final class Mc {
    }
 
    /** A features step's region was made, before any feature is placed (the Lithos noise table is queued for its chunk). */
+   /** Whether this block put here is marked to be looked at again once its chunk is done. */
+   public static boolean postProcessed(net.minecraft.world.level.BlockGetter level, net.minecraft.core.BlockPos pos, net.minecraft.world.level.block.state.BlockState state) {
+      return state.getPostProcessPos(level, pos) != null;
+   }
+
    /** A features step starts on this thread: a mark for {@link #featuresEnd} (26.1.2: Lithos noise tables handed back). */
    public static int featuresMark() {
       return com.wgaccel.gen.LithosNoise.featuresMark();

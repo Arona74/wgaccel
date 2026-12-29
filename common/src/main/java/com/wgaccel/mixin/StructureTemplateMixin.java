@@ -14,6 +14,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class StructureTemplateMixin implements JigsawLists.Template {
    @Unique
    private volatile List<?>[] wgaccel$jigsaws;
+   @Unique
+   private volatile byte wgaccel$samePriority;
 
    @Override
    public List<?>[] wgaccel$jigsaws() {
@@ -25,9 +27,20 @@ public abstract class StructureTemplateMixin implements JigsawLists.Template {
       this.wgaccel$jigsaws = lists;
    }
 
+   @Override
+   public byte wgaccel$samePriority() {
+      return this.wgaccel$samePriority;
+   }
+
+   @Override
+   public void wgaccel$samePriority(byte same) {
+      this.wgaccel$samePriority = same;
+   }
+
    // Both clear the palettes and make new ones (a template read from its file, or saved by a structure block).
    @Inject(method = {"load", "fillFromWorld"}, at = @At("HEAD"))
    private void wgaccel$replaced(CallbackInfo info) {
       this.wgaccel$jigsaws = null;
+      this.wgaccel$samePriority = 0;
    }
 }

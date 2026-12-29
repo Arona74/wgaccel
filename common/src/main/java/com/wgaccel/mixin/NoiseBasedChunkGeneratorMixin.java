@@ -69,8 +69,9 @@ public abstract class NoiseBasedChunkGeneratorMixin {
    /** Marks one chunk's biome fill: BiomeFill's memos live only inside it (and it counts the region identities sampled). */
    @WrapOperation(method = "doCreateBiomes", at = @At(value = "INVOKE",
       target = "Lnet/minecraft/world/level/chunk/ChunkAccess;fillBiomesFromNoise(Lnet/minecraft/world/level/biome/BiomeResolver;Lnet/minecraft/world/level/biome/Climate$Sampler;)V"))
-   private void wgaccel$biomeFill(ChunkAccess chunk, BiomeResolver resolver, Climate.Sampler sampler, Operation<Void> original) {
-      BiomeFill.begin();
+   private void wgaccel$biomeFill(ChunkAccess chunk, BiomeResolver resolver, Climate.Sampler sampler, Operation<Void> original,
+         @com.llamalad7.mixinextras.sugar.Local(argsOnly = true) RandomState random) {
+      BiomeFill.begin(random, !com.wgaccel.gen.BiomeTap.active() && !com.wgaccel.gen.GpuBiomes.checking() && !com.wgaccel.gen.GpuBiomes.decorationChecking());
       try {
          original.call(chunk, resolver, sampler);
       } finally {

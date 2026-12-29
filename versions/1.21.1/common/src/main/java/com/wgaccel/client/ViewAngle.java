@@ -11,4 +11,13 @@ final class ViewAngle {
    static double now(Minecraft minecraft) {
       return ((GameRendererFovInvoker)minecraft.gameRenderer).wgaccel$getFov(minecraft.gameRenderer.getMainCamera(), 1.0F, true);
    }
+
+   /** The colour the sky fades to at the horizon now (red, green, blue). */
+   static float[] fogColour(Minecraft minecraft) {
+      return com.mojang.blaze3d.systems.RenderSystem.getShaderFogColor();
+   }
+
+   static double cameraY(net.minecraft.client.Camera camera) {
+      return camera.getPosition().y;
+   }
 }

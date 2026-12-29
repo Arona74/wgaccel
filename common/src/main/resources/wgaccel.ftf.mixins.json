@@ -11,6 +11,7 @@
     "WorldFiltersMixin",
     "TileCacheMixin",
     "BiomeSelectionMixin",
+    "ProviderCellMixin",
     "LithostitchedCriteriaMixin",
     "LithostitchedRulesMixin",
     "CellSelectorMixin",

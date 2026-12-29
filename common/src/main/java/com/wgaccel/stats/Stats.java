@@ -29,6 +29,9 @@ public final class Stats {
    private static final AtomicLong FIRST_CHUNK = new AtomicLong();
    private static final AtomicLong LAST_CHUNK = new AtomicLong();
 
+   /** When a new chunk last finished its noise, whatever run it belongs to. */
+   private static volatile long lastNoise = System.nanoTime();
+
    private Stats() {
    }
 
@@ -42,7 +45,13 @@ public final class Stats {
          long now = System.nanoTime();
          FIRST_CHUNK.compareAndSet(0L, now);
          LAST_CHUNK.set(now);
+         lastNoise = now;
       }
+   }
+
+   /** Nanoseconds since a new chunk last finished its noise. */
+   public static long sinceLastChunk() {
+      return System.nanoTime() - lastNoise;
    }
 
    /** Records a sampled timing (1-in-weight chunks) while keeping per-chunk, per-call, and max accurate. */

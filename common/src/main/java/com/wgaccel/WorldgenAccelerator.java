@@ -216,10 +216,12 @@ public final class WorldgenAccelerator {
    public static void onServerStopping() {
       // First: its workers use the GPU fill, released below.
       com.wgaccel.gen.VoxyAuto.stop();
+      com.wgaccel.gen.StrongholdRings.stop();
       com.wgaccel.gen.VssLods.stop();
       com.wgaccel.gen.RemoteLods.stop();
       Reporter.stop();
       GpuNoiseFill.stopLookAhead();
+      com.wgaccel.gen.FixedTemplates.report();
       com.wgaccel.gen.BiomesAhead.shutdown();
       com.wgaccel.gen.SurfaceAhead.stop();
       com.wgaccel.c2me.AreaStep.stop();

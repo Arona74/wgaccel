@@ -119,6 +119,8 @@ public final class GpuSurface {
       java.util.concurrent.ConcurrentLinkedQueue<Long> foreignMarks;
       /** Pooled section-sized buffers reused across {@link #bulkSections} calls on this worker thread. */
       BlockState[][] bulkPool = new BlockState[0][];
+      /** Per section: the code of each block the surface sets, -1 for the others. */
+      short[][] codePool = new short[0][];
       /** Per-section count of surface changes from the current chunk's {@link #bulkSections} scan. */
       int[] bulkChanges = new int[0];
       /** Biolith's surface builders run before the GPU in this chunk (their biomes by column, their writes). */
@@ -1080,7 +1082,8 @@ public final class GpuSurface {
                      }
                   }
                }
-            } else {
+               checkKinds(section, y0, y1, minY, defaultBlock, kinds);
+            } else if (!kindsAtOnce(section, y0, y1, minY, defaultBlock, kinds)) {
                for (int y = y0; y < y1; y++) {
                   int ly = y & 15;
                   int at = (y - minY) * 256;
@@ -1590,10 +1593,10 @@ public final class GpuSurface {
          java.util.Arrays.fill(changes, 0, count, 0);
       }
 
-      BlockState[][] pool = current.bulkPool;
+      short[][] pool = current.codePool;
       if (pool.length < count) {
          pool = java.util.Arrays.copyOf(pool, count);
-         current.bulkPool = pool;
+         current.codePool = pool;
       }
 
       boolean[] toAir = new boolean[count];
@@ -1603,11 +1606,12 @@ public final class GpuSurface {
       }
 
       int set = 0;
+      int same = 0;
       for (int y = Math.min(maxTop, minY + job.height - 1); y >= minY; y--) {
          int sectionAt = (y - minY) >> 4;
          int row = (y - minY) * 256;
          int yBase = (y & 15) << 8;
-         BlockState[] buffer = null;
+         short[] buffer = null;
          for (int t = 0; t < 256; t++) {
             if (y > tops[t]) {
                continue;
@@ -1622,30 +1626,27 @@ public final class GpuSurface {
             BlockState state = table[code];
             if (kinds[at] == 2 && state == defaultBlock || kinds[at] == 0 && state == air) {
                set++;
-               if (real) {
-                  SAME_SKIPPED.increment();
-               }
-
+               same++;
                continue;
             }
 
             if (buffer == null) {
                buffer = pool[sectionAt];
                if (buffer == null) {
-                  buffer = new BlockState[4096];
+                  buffer = new short[4096];
                   pool[sectionAt] = buffer;
                }
 
                if (changes[sectionAt] == 0) {
-                  java.util.Arrays.fill(buffer, null);
+                  java.util.Arrays.fill(buffer, (short)-1);
                }
             }
 
             int lx = t >> 4;
             int lz = t & 15;
-            buffer[yBase + (lz << 4) + lx] = state;
+            buffer[yBase + (lz << 4) + lx] = (short)code;
             changes[sectionAt]++;
-            if (state == air || state.getBlock() == Blocks.AIR) {
+            if (state == air) {
                toAir[sectionAt] = true;
             }
 
@@ -1671,21 +1672,21 @@ public final class GpuSurface {
          }
       }
 
+      if (real && same > 0) {
+         SAME_SKIPPED.add(same);
+      }
+
       for (int i = 0; i < count; i++) {
          int changed = changes[i];
          if (changed == 0) {
             continue;
          }
 
-         BlockState[] buffer = pool[i];
+         short[] buffer = pool[i];
          LevelChunkSection old = sections[lowSection + i];
          boolean whole = changed >= 2048 && !toAir[i];
          if (whole) {
-            if (changed < 4096) {
-               fillUnchanged(buffer, old, air);
-            }
-
-            LevelChunkSection rebuilt = SectionBuilder.buildSection(buffer, old.getBiomes());
+            LevelChunkSection rebuilt = SectionBuilder.buildSection(buffer, table, changed < 4096 ? old : null, old.getBiomes());
             if (rebuilt != null) {
                sections[lowSection + i] = rebuilt;
                if (real) {
@@ -1696,13 +1697,14 @@ public final class GpuSurface {
             }
          }
 
-         // Block by block: a section changed in part, or to air, or one with more than 256 states (its unchanged blocks
-         // filled in above: only those that differ written).
+         // Block by block: a section changed in part, or to air, or one with more than 256 states
+         // (only those that differ written).
          for (int b = 0; b < 4096; b++) {
-            BlockState state = buffer[b];
-            if (state == null) {
+            if (buffer[b] < 0) {
                continue;
             }
+
+            BlockState state = table[buffer[b]];
 
             int lx = b & 15;
             int ly = b >> 8;
@@ -1711,7 +1713,7 @@ public final class GpuSurface {
                if (state != old.getBlockState(lx, ly, lz)) {
                   old.setBlockState(lx, ly, lz, state, false);
                }
-            } else if (!((state == air || state.getBlock() == Blocks.AIR) && old.hasOnlyAir())) {
+            } else if (!(state == air && old.hasOnlyAir())) {
                old.setBlockState(lx, ly, lz, state, false);
             }
          }
@@ -1720,23 +1722,42 @@ public final class GpuSurface {
       return set;
    }
 
-   /** The blocks the surface left alone (null in {@code buffer}) as the section has them, as bulkSections starts a section. */
-   private static void fillUnchanged(BlockState[] buffer, LevelChunkSection section, BlockState air) {
-      BlockState first = section.hasOnlyAir() ? air : section.getBlockState(0, 0, 0);
-      if (first == air && section.hasOnlyAir() || !section.getStates().maybeHas(state -> state != first)) {
-         for (int b = 0; b < 4096; b++) {
-            if (buffer[b] == null) {
-               buffer[b] = first;
-            }
-         }
+   private static volatile boolean kindsAtOnceOff;
 
-         return;
+   /** The kinds of the section's blocks from y0 to y1, one question per block of its palette ({@link SectionIds}); false: not done. */
+   private static boolean kindsAtOnce(LevelChunkSection section, int y0, int y1, int minY, BlockState defaultBlock, byte[] kinds) {
+      SectionIds read = kindsAtOnceOff ? null : SectionIds.of(section);
+      if (read == null) {
+         return false;
       }
 
-      for (int b = 0; b < 4096; b++) {
-         if (buffer[b] == null) {
-            buffer[b] = section.getBlockState(b & 15, b >> 8, (b >> 4) & 15);
+      byte[] kindOf = new byte[read.size()];
+      for (int id = 0; id < kindOf.length; id++) {
+         BlockState state = read.state(id);
+         kindOf[id] = (byte)(state.isAir() ? 0 : !state.getFluidState().isEmpty() ? 1 : state == defaultBlock ? 2 : 3);
+      }
+
+      int[] ids = read.ids;
+      for (int y = y0; y < y1; y++) {
+         int from = (y & 15) << 8;
+         int at = (y - minY) * 256;
+         for (int lz = 0; lz < 16; lz++) {
+            for (int lx = 0; lx < 16; lx++) {
+               kinds[at + (lx << 4) + lz] = kindOf[ids[from++]];
+            }
          }
+      }
+
+      return true;
+   }
+
+   /** On a compared chunk: the same from {@link #kindsAtOnce} as from each block. */
+   private static void checkKinds(LevelChunkSection section, int y0, int y1, int minY, BlockState defaultBlock, byte[] kinds) {
+      byte[] again = new byte[(y1 - y0) * 256];
+      if (kindsAtOnce(section, y0, y1, y0, defaultBlock, again)
+         && !java.util.Arrays.equals(again, 0, again.length, kinds, (y0 - minY) * 256, (y1 - minY) * 256)) {
+         kindsAtOnceOff = true;
+         com.wgaccel.WgaChat.warnOff("WGA GPU surface: a section's kinds read at once differ from its blocks'; read block by block from now on");
       }
    }
 
