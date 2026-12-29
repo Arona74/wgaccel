@@ -151,7 +151,7 @@ final class HorizonLooks {
          Files.write(temporary, lines, StandardCharsets.UTF_8);
          Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
          List<Path> kept = new ArrayList<>();
-         try (java.nio.file.DirectoryStream<Path> all = Files.newDirectoryStream(file.getParent(), "horizon-*.txt")) {
+         try (java.nio.file.DirectoryStream<Path> all = Files.newDirectoryStream(file.getParent(), file.getFileName().toString().replaceAll("-.*", "-*.txt"))) {
             all.forEach(kept::add);
          }
 

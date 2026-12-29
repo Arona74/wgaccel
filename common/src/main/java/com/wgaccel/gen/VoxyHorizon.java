@@ -599,7 +599,7 @@ public final class VoxyHorizon {
             int col = vz << 5 | vx;
             h.ground[col] = ground;
             h.surface[col] = wet ? this.sea : ground;
-            h.top[col] = blocks.top;
+            h.top[col] = wet ? blocks.top : this.writer.learnt.shown(b.biomes[at], ground, blocks.top, VoxyWriter.random(x0 + x + 0x1B873593, z0 + z));
             h.under[col] = blocks.under;
             h.fluid[col] = wet ? blocks.fluid : 0;
             h.biome[col] = this.writer.target.biome(b.biomes[at]);
@@ -744,7 +744,7 @@ public final class VoxyHorizon {
             c.biome[i] = this.writer.target.biome(b.biomes[at]);
             c.below[i] = blocks.under;
             Arrays.fill(c.layers, i * c.depth, (i + 1) * c.depth, blocks.under);
-            c.layers[i * c.depth] = blocks.top;
+            c.layers[i * c.depth] = wet ? blocks.top : this.writer.learnt.shown(b.biomes[at], ground, blocks.top, VoxyWriter.random(cx * 16 + x + 0x1B873593, cz * 16 + z));
             lowest = Math.min(lowest, ground);
             highest = Math.max(highest, c.surface[i]);
          }

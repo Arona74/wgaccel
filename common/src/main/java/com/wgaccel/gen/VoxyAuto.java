@@ -325,6 +325,10 @@ public final class VoxyAuto {
          looks.save();
       }
 
+      if (writer != null && writer.learnt != null) {
+         writer.learnt.save();
+      }
+
       if (writer != null) {
          if (writer.longestWriteNanos() > 0) {
             // Giving Voxy's world back would wait on the same held lock: the game could not close.
@@ -365,6 +369,10 @@ public final class VoxyAuto {
       VoxyHorizon looks = auto.horizon;
       if (looks != null) {
          looks.forget();
+      }
+
+      if (auto.writer != null && auto.writer.learnt != null) {
+         auto.writer.learnt.forget();
       }
 
       auto.save();

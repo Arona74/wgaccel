@@ -104,6 +104,7 @@ public final class VoxyWriter {
       this.trees = new LodTrees(target::block, level);
       this.layers = new LodLayers(level, target::block);
       this.structures = new LodStructures(level, new FeatureSandbox(level));
+      this.learnt = new LearntGround(this);
    }
 
    /**
@@ -122,6 +123,7 @@ public final class VoxyWriter {
       this.trees = null;
       this.layers = null;
       this.structures = null;
+      this.learnt = null;
    }
 
    /**
@@ -675,6 +677,7 @@ public final class VoxyWriter {
             int cellZ = originZ + b * span;
             if (voxel > 1) {
                interpolate(out, cx, cz, cellX, cellZ, span, voxel, c00, c10, c01, c11);
+               this.learntGround(work, out, voxel);
                clearTrees(work);
                this.learntForests(work, out, voxel);
                long coarse = this.writeCoarse(work, out, lowest);
@@ -687,6 +690,7 @@ public final class VoxyWriter {
             }
 
             interpolate(out, cx, cz, cellX, cellZ, span, 1, c00, c10, c01, c11);
+            this.learntGround(work, out, 1);
             int highest = Math.max(Math.max(c00.highest, c10.highest), Math.max(c01.highest, c11.highest));
             insertNanos += this.writeChunk(work, out, lowest, highest);
             written++;
@@ -722,11 +726,30 @@ public final class VoxyWriter {
             double r = random(cx * 16 + x, cz * 16 + z);
             ChunkColumns from = r < w00 ? c00 : r < w00 + w10 ? c10 : r < w00 + w10 + w01 ? c01 : c11;
             int col = z << 4 | x;
-            boolean wet = from.surface[0] > from.ground[0] && from.surface[0] > ground;
+            // Water where the ground between the samples is under the water of one of them: a shore is a line then. (Each
+            // column as wet as its random sample: a coast of loose sand and water some 30 blocks wide.)
+            ChunkColumns water = null;
+            double most = 0;
+            for (int c = 0; c < 4; c++) {
+               ChunkColumns corner = c == 0 ? c00 : c == 1 ? c10 : c == 2 ? c01 : c11;
+               double weight = c == 0 ? w00 : c == 1 ? w10 : c == 2 ? w01 : w11;
+               if (weight > most && corner.surface[0] > corner.ground[0] && exact < corner.surface[0] - 0.5) {
+                  water = corner;
+                  most = weight;
+               }
+            }
+
+            boolean wet = water != null;
+            if (wet) {
+               ground = Math.min(ground, water.surface[0] - 1);
+            } else if (from.surface[0] > from.ground[0]) {
+               ground = Math.max(ground, from.surface[0]);
+            }
+
             out.ground[col] = ground;
-            out.surface[col] = wet ? from.surface[0] : ground;
-            out.fluid[col] = wet ? from.fluid[0] : 0;
-            out.ice[col] = wet && from.ice[0];
+            out.surface[col] = wet ? water.surface[0] : ground;
+            out.fluid[col] = wet ? water.fluid[0] : 0;
+            out.ice[col] = wet && water.ice[0];
             out.snow[col] = wet ? 0 : from.snow[0];
             out.slope[col] = from.slope[0];
             out.biome[col] = from.biome[0];
@@ -735,7 +758,7 @@ public final class VoxyWriter {
             out.below[col] = from.below[0];
             System.arraycopy(from.layerStates, 0, out.layerStates, col * LodBuilder.GROUND_DEPTH, LodBuilder.GROUND_DEPTH);
             out.belowState[col] = from.belowState[0];
-            out.fluidState[col] = wet ? from.fluidState[0] : null;
+            out.fluidState[col] = wet ? water.fluidState[0] : null;
             System.arraycopy(from.layers, 0, out.layers, col * LodBuilder.GROUND_DEPTH, LodBuilder.GROUND_DEPTH);
             out.highest = Math.max(out.highest, out.snow[col] > 0 ? out.surface[col] + 1 : out.surface[col]);
          }
@@ -868,6 +891,7 @@ public final class VoxyWriter {
        * tree replaces (grass), 2 one it cannot (pink petals...).
        */
       final byte[] covered = new byte[48 * 48];
+      final int[] topsBefore = new int[16];
       /** Each column's highest leaves (Integer.MIN_VALUE: none): snow goes on them where the ground is snowy. */
       final int[] leafTop = new int[256];
       /** Each column's highest AronaLayers layer (Integer.MIN_VALUE: none): a plant there stands on it, a block higher. */
@@ -1088,7 +1112,16 @@ public final class VoxyWriter {
       }
 
       long trees = System.nanoTime();
+      boolean learn = chunk != work.out && work.stride == 1 && !work.bare && work.capture == null && this.learnt != null;
+      for (int i = 0; i < 16 && learn; i++) {
+         work.topsBefore[i] = chunk.layers[((i >> 2) * 4 + 1 << 4 | (i & 3) * 4 + 2) * LodBuilder.GROUND_DEPTH];
+      }
+
       this.plant(work, chunk);
+      if (learn) {
+         this.learnGround(work, chunk);
+      }
+
       if (work.bare) {
          lay(work, chunk, work.overlays.get(Mc.key(cx, cz)));
       } else {
@@ -1943,6 +1976,54 @@ public final class VoxyWriter {
       int commonest = kinds.entrySet().stream().max(Map.Entry.comparingByValue()).get().getKey();
       return new Forest(eights / (4.0F * chunks), sixteens / (float)chunks, high8 / (float)eights, high16 / (float)sixteens,
          commonest == work.snowId ? LodBuilder.snow() : this.trees.state(commonest));
+   }
+
+   /** What the features make of the ground, learnt in full detail for the far rings; null without a level. */
+   final LearntGround learnt;
+
+   /** 16 of the chunk's columns: their top block before ({@link Work#topsBefore}) and after the features. */
+   private void learnGround(Work work, ChunkColumns chunk) {
+      for (int i = 0; i < 16; i++) {
+         int col = (i >> 2) * 4 + 1 << 4 | (i & 3) * 4 + 2;
+         int before = work.topsBefore[i];
+         int after = chunk.layers[col * LodBuilder.GROUND_DEPTH];
+         BlockState state = this.stateOf(before, chunk.layerStates[col * LodBuilder.GROUND_DEPTH]);
+         this.learnt.learn(chunk.biomes[col], chunk.ground[col], before, state, after, after == before ? state : this.stateOf(after, null));
+      }
+   }
+
+   private BlockState stateOf(int id, BlockState likely) {
+      if (likely != null && this.target.block(likely) == id) {
+         return likely;
+      }
+
+      BlockState state = this.learnt.state(id);
+      return state != null ? state : this.trees.state(id);
+   }
+
+   /** The far chunk's columns (one per voxel of `every` blocks) with the ground block the near ring's features leave there. */
+   private void learntGround(Work work, ChunkColumns chunk, int every) {
+      if (work.bare || this.learnt == null || Config.VOXY_LITHOS.get().on(true, work.lastRing)) {
+         return;
+      }
+
+      int x0 = Mc.x(chunk.pos) * 16;
+      int z0 = Mc.z(chunk.pos) * 16;
+      for (int z = every / 2; z < 16; z += every) {
+         for (int x = every / 2; x < 16; x += every) {
+            int col = z << 4 | x;
+            int base = col * LodBuilder.GROUND_DEPTH;
+            int block = chunk.layers[base];
+            if (chunk.biomes[col] == null) {
+               continue;
+            }
+
+            int shown = this.learnt.shown(chunk.biomes[col], chunk.ground[col], block, random(x0 + x + 0x1B873593, z0 + z));
+            for (int k = 0; k < 4 && shown != block && chunk.layers[base + k] == block; k++) {
+               chunk.layers[base + k] = shown;
+            }
+         }
+      }
    }
 
    /** The horizon's learnt forests for the outermost ring (voxyTrees FAR leaves its trees out), or null. */

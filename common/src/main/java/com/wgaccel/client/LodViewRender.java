@@ -210,7 +210,8 @@ public final class LodViewRender {
          if (once(source, anchor) && once(source, main)) {
             vertexPatched = true;
             said();
-            return source.replace(anchor, anchor + VERTEX_SET).replace(main, "\n" + VERTEX_DECLARE + "void main() {");
+            String patched = source.replace(anchor, anchor + VERTEX_SET).replace(main, "\n" + VERTEX_DECLARE + "void main() {");
+            return seaLevelled(patched);
          }
 
          WorldgenAccelerator.LOG.warn("WGA LOD view: Voxy's {} is not the one expected; the LOD view is off", id);
@@ -233,6 +234,58 @@ public final class LodViewRender {
       return null;
    }
 
+   /**
+    * Voxy draws a water voxel's top under the voxel's own: the sea is 0.9 blocks higher at its level 1 (2-block voxels) than
+    * at level 0, and it draws no side between two water voxels, so along the seam (our rings' edge, a straight line) the sea
+    * floor shows through the gap. Here the sea's top is where the game has it at every level. Neo-Voxy sees to it itself.
+    */
+   private static String seaLevelled(String source) {
+      String corner = "    uint cornerId = gl_VertexID&3;";
+      if (source.contains("resolveFluidTopIndentation")) {
+         return source;
+      }
+
+      for (String needed : new String[]{"getLoDLevel(uvec2", "getLoDPosition(uvec2", "extractFaceIndentation(uint", "modelIsTranslucent(BlockModel",
+         "quad.basePoint = ", "setupQuad(quad, quadData[uint(gl_VertexID)>>2], pos,"}) {
+         if (!source.contains(needed) || !once(source, corner)) {
+            WorldgenAccelerator.LOG.info("WGA LOD view: Voxy's sea is left as it draws it (its shader is not the one expected)");
+            return source;
+         }
+      }
+
+      return source.replace("\nvoid main() {", "\nuniform int wgaSea = -100000;\nvoid main() {").replace(corner, SEA_SET + corner);
+   }
+
+   private static final String SEA_SET = """
+          {
+              uint wgaLevel = getLoDLevel(pos);
+              Quad wgaQuad = quadData[uint(gl_VertexID)>>2];
+              if (wgaLevel > 0u && extractFace(wgaQuad) == 1u) {
+                  BlockModel wgaModel = modelData[extractStateId(wgaQuad)];
+                  float wgaInset = extractFaceIndentation(wgaModel.faceData[1]);
+                  int wgaBase = (getLoDPosition(pos).y * 32 + int(extractPos(wgaQuad).y)) << wgaLevel;
+                  int wgaSize = 1 << wgaLevel;
+                  // A liquid's top (a little under its voxel's), the sea's highest block in this voxel.
+                  if (modelIsTranslucent(wgaModel) && wgaInset > 0.0 && wgaInset < 0.25 && wgaSea >= wgaBase && wgaSea < wgaBase + wgaSize) {
+                      quad.basePoint.y += float(wgaSea - wgaBase) + (1.0 - wgaInset) * float(1 - wgaSize);
+                  }
+              }
+          }
+      """;
+
+   /** The y of the sea's highest block in the player's dimension. */
+   private static int sea() {
+      net.minecraft.client.Minecraft game = net.minecraft.client.Minecraft.getInstance();
+      net.minecraft.client.multiplayer.ClientLevel level = game.level;
+      if (level == null) {
+         return -100000;
+      }
+
+      net.minecraft.client.server.IntegratedServer server = game.getSingleplayerServer();
+      net.minecraft.server.level.ServerLevel own = server == null ? null : server.getLevel(level.dimension());
+      return (own == null ? level.getSeaLevel() : own.getChunkSource().getGenerator().getSeaLevel()) - 1;
+   }
+
    private static void said() {
       if (vertexPatched && fragmentPatched && !LodView.patched()) {
          LodView.patched(true);
@@ -252,6 +305,11 @@ public final class LodViewRender {
       }
 
       int program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
+      int sea = program == 0 ? -1 : GL20.glGetUniformLocation(program, "wgaSea");
+      if (sea >= 0) {
+         GL20.glUniform1i(sea, sea());
+      }
+
       int location = program == 0 ? -1 : GL20.glGetUniformLocation(program, "wgaView");
       if (location < 0) {
          return;
