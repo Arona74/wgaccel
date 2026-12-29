@@ -220,7 +220,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
       }
    }
 
-   private record Ground(BlockState top, Holder<Biome> biome) {
+   private record Ground(BlockState top, BlockState side, Holder<Biome> biome) {
    }
 
    private final Map<Ground, GroundKind> grounds = new ConcurrentHashMap<>();
@@ -256,7 +256,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
       byte kind = this.known[block];
       if (kind == UNKNOWN) {
          BlockState state = Block.BLOCK_STATE_REGISTRY.byId(block);
-         kind = state.isAir() ? NOTHING : state.is(net.minecraft.tags.BlockTags.LEAVES) || state.is(net.minecraft.tags.BlockTags.LOGS) ? TREE
+         kind = state.isAir() ? NOTHING : GroundKind.tree(state) ? TREE
             : state.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock ? LIQUID : GROUND;
          if (kind == GROUND && !(state.getBlock() instanceof net.minecraft.world.level.block.SnowLayerBlock)) {
             try {
@@ -318,6 +318,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
          int covered = 0;
          float raised = 0;
          long leaf = 0;
+         long side = 0;
          for (int c = 0; c < 16; c++) {
             int x = x0 + (c & 3);
             int z = z0 + (c >> 2);
@@ -344,6 +345,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
                      if (crown == Integer.MIN_VALUE && Float.isNaN(level)) {
                         crown = at + 1;
                         leaf = id;
+                        side = id;
                      }
                   } else if (kind == LIQUID) {
                      if (Float.isNaN(level)) {
@@ -352,6 +354,18 @@ public final class AfaicsLand implements FarLand, BlockLand {
                      }
                   } else {
                      BlockState state = Block.BLOCK_STATE_REGISTRY.byId(block);
+                     long under = state.canOcclude() ? 0 : this.block(x, at - 1, z);
+                     if (AfaicsLand.this.kind((int)(under >>> 27) & 0xFFFFF) == TREE) {
+                        // Snow on a tree is its top.
+                        if (crown == Integer.MIN_VALUE && Float.isNaN(level)) {
+                           crown = at;
+                           leaf = id;
+                           side = under;
+                        }
+
+                        continue;
+                     }
+
                      height = at + (state.getBlock() instanceof net.minecraft.world.level.block.SnowLayerBlock ? state.getValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS) / 8.0F : 1);
                      // The point's own column says what the ground is.
                      if (c == 0) {
@@ -386,22 +400,28 @@ public final class AfaicsLand implements FarLand, BlockLand {
          Holder<Biome> biome = AfaicsLand.this.ids.byNumber.get((int)(top >>> 47) & 0x1FF);
          BlockState state = Block.BLOCK_STATE_REGISTRY.byId((int)(top >>> 27) & 0xFFFFF);
          boolean trees = covered > 0 && !this.wet[p];
-         this.tile.add(i, j, AfaicsLand.this.grounds.computeIfAbsent(new Ground(state, biome), key -> made(key, 0)), trees ? 0.5F : 1);
+         this.tile.add(i, j, AfaicsLand.this.grounds.computeIfAbsent(new Ground(state, state, biome), key -> made(key, 0)), trees ? 0.5F : 1);
          this.tile.trees(i, j, trees ? covered / 16.0F : 0, trees ? raised / 16 : 0);
          if (trees) {
             BlockState crown = Block.BLOCK_STATE_REGISTRY.byId((int)(leaf >>> 27) & 0xFFFFF);
-            this.tile.add(i, j, AfaicsLand.this.crowns.computeIfAbsent(new Ground(crown, biome), key -> made(key, 1)), 0.5F);
+            BlockState beside = Block.BLOCK_STATE_REGISTRY.byId((int)(side >>> 27) & 0xFFFFF);
+            this.tile.add(i, j, AfaicsLand.this.crowns.computeIfAbsent(new Ground(crown, beside, biome), key -> made(key, 1)), 0.5F);
          }
 
          if (this.wet[p]) {
             BlockState water = Block.BLOCK_STATE_REGISTRY.byId((int)(liquid >>> 27) & 0xFFFFF);
-            this.tile.liquid(i, j, AfaicsLand.this.grounds.computeIfAbsent(new Ground(water, biome), key -> made(key, 0)));
+            this.tile.liquid(i, j, AfaicsLand.this.grounds.computeIfAbsent(new Ground(water, water, biome), key -> made(key, 0)));
          }
+      }
+
+      private long block(int x, int y, int z) {
+         long[] data = this.sections.get(y >> 4);
+         return data == null ? 0 : data[(y & 15) << 8 | z << 4 | x];
       }
 
       private static GroundKind made(Ground ground, float tall) {
          GroundKind kind = new GroundKind();
-         kind.parts(List.of(new GroundKind.Part(ground.top, ground.top, ground.biome, 1, tall)));
+         kind.parts(List.of(new GroundKind.Part(ground.top, ground.side, ground.biome, 1, tall)));
          return kind;
       }
 
