@@ -1846,10 +1846,15 @@ public final class VoxyWriter {
 
    /**
     * How a kind of place's trees show from afar, learnt from some of its chunks ({@link #forest}): the share of 8 and of 16
-    * block squares with leaves over them, how high over the ground these reach (blocks, on average), and the commonest leaves.
+    * block squares with leaves over them, how high over the ground these reach (blocks, on average), the commonest leaves,
+    * the share of all columns under leaves (cover) and how high over the ground these leaves are on average (tall).
     */
-   record Forest(float share8, float share16, float height8, float height16, BlockState leaves) {
-      static final Forest NONE = new Forest(0, 0, 0, 0, null);
+   record Forest(float share8, float share16, float height8, float height16, BlockState leaves, float cover, float tall) {
+      static final Forest NONE = new Forest(0, 0, 0, 0, null, 0, 0);
+
+      Forest(float share8, float share16, float height8, float height16, BlockState leaves) {
+         this(share8, share16, height8, height16, leaves, share8, height8);
+      }
 
       /** The leaves' top over the ground in the square of 8 or 16 blocks at (x, z), 0: none there. */
       int over(boolean eight, int x, int z) {
@@ -1921,6 +1926,8 @@ public final class VoxyWriter {
       int sixteens = 0;
       long high8 = 0;
       long high16 = 0;
+      int covered = 0;
+      long tall = 0;
       Map<Integer, Integer> kinds = new HashMap<>();
       try {
          work.stride = 16;
@@ -1942,6 +1949,8 @@ public final class VoxyWriter {
                   int leaf = work.leafTop[col];
                   if (leaf != Integer.MIN_VALUE) {
                      top = Math.max(top, leaf);
+                     covered++;
+                     tall += leaf - out.ground[0];
                      int[] section = work.trees.get(leaf >> 4);
                      kinds.merge(section[(leaf & 15) << 8 | col], 1, Integer::sum);
                   }
@@ -1975,7 +1984,7 @@ public final class VoxyWriter {
 
       int commonest = kinds.entrySet().stream().max(Map.Entry.comparingByValue()).get().getKey();
       return new Forest(eights / (4.0F * chunks), sixteens / (float)chunks, high8 / (float)eights, high16 / (float)sixteens,
-         commonest == work.snowId ? LodBuilder.snow() : this.trees.state(commonest));
+         commonest == work.snowId ? LodBuilder.snow() : this.trees.state(commonest), covered / (256.0F * chunks), tall / (float)covered);
    }
 
    /** What the features make of the ground, learnt in full detail for the far rings; null without a level. */

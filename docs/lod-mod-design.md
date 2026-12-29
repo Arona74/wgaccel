@@ -2,9 +2,11 @@
 
 A separate mod that replaces Voxy: distant terrain that keeps shader packs, draws fast, looks close to the real chunks and behaves like real land far away. First written 29 December 2026 from what we learnt on Voxy, Neo-Voxy, Distant Horizons (DH), Farland and wgaccel's own generator, then checked against the source of Iris, DH and Voxy and against the shader packs on this computer.
 
-**Decided (29 December 2026):** its own mod in its own repository, and a full replacement for Voxy, not a companion. Working name: Viewshed (the land visible from one point), to be confirmed.
+**Decided (29 December 2026):** its own mod in its own repository, and a full replacement for Voxy, not a companion. Its name is AFAICS ("as far as I can see").
 
-Nothing here is built. **(read)** means found in the code but not run; **(to prove)** marks what the design stands or falls on.
+**This is the first version of the plan, kept as it was.** The plan that is kept up to date, with results, is `docs/design.md` in the AFAICS repository. wgaccel's side is `gen/AfaicsLand`.
+
+Nothing was built when this was written. **(read)** means found in the code but not run; **(to prove)** marks what the design stands or falls on.
 
 ## The short version
 
@@ -220,5 +222,6 @@ After step 1, three parts only meet at the interfaces and can go on side by side
 | Voxy, Neo-Voxy | All rights reserved | Nothing copied. Voxel code is written from scratch, not from their source. |
 | Iris | LGPL 3 | Call and hook. Copied code would keep that licence, so write our own. |
 | Distant Horizons | LGPL 3 | Same as Iris. |
+| Zenith Farview | All rights reserved | Nothing copied. Tried 29 December 2026: seems broken with FreeTerraForged. |
 | Farland | MIT | Reuse with credit. |
 | wgaccel | MIT | Ours. |

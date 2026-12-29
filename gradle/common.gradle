@@ -72,4 +72,6 @@ dependencies {
     // com.seibel.distanthorizons.api and .coreapi packages, copied out of the Distant Horizons jar into this one; the
     // API has no Minecraft classes, so one jar serves every Minecraft version.
     compileOnly rootProject.files('libs/distanthorizons-api-3.3.3.jar')
+    // Optional at run time: AFAICS (MIT, com.afaics.api only: the far land gen/AfaicsLand makes for it).
+    compileOnly rootProject.files('libs/afaics-neoforge-0.1.0+mc1.21.1.jar')
 }

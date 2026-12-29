@@ -8,6 +8,18 @@ public interface HorizonLand {
    /** The ground's top block at column (x, z), multiples of 4. */
    int ground(int x, int z);
 
+   /** The top of the ground there, between two blocks where the land knows it: whole blocks make terraces of a gentle slope. */
+   default float top(int x, int z) {
+      return this.ground(x, z) + 1;
+   }
+
+   /**
+    * This thread asks for the columns of this square next (side x side of them, spacing blocks apart, the first at (x, z)):
+    * what depends on the land around a column (erosion) is worked out from them.
+    */
+   default void square(int x, int z, int spacing, int side) {
+   }
+
    Holder<Biome> biome(int x, int y, int z);
 
    /** Runs with this thread set up for these columns. */

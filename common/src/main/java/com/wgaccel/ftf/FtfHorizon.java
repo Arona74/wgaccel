@@ -49,6 +49,15 @@ public final class FtfHorizon implements com.wgaccel.gen.HorizonLand {
 
    /** Column (x, z)'s cell without its rivers: working those out builds the river network of every continent touched. */
    private Cell cell(int x, int z) {
+      Square square = this.square.get();
+      if (square != null) {
+         int i = Math.floorDiv(x - square.x, square.spacing);
+         int j = Math.floorDiv(z - square.z, square.spacing);
+         if (i >= 0 && j >= 0 && i < square.side && j < square.side && x == square.x + i * square.spacing && z == square.z + j * square.spacing) {
+            return square.cells[j * square.side + i];
+         }
+      }
+
       Kept kept = this.kept.get();
       int at = (x * 0x9E3779B1 ^ z * 0x85EBCA77) >>> 21;
       Cell cell = kept.cells[at];
@@ -61,6 +70,84 @@ public final class FtfHorizon implements com.wgaccel.gen.HorizonLand {
       kept.x[at] = x;
       kept.z[at] = z;
       return cell;
+   }
+
+   /** Columns some blocks apart with FreeTerraForged's erosion over them ({@link #square}). */
+   private record Square(int x, int z, int spacing, int side, Cell[] cells) implements etcodehome.freeterraforged.world.worldgen.cell.filter.FilterGrid {
+      @Override
+      public int getBlockX() {
+         return this.x;
+      }
+
+      @Override
+      public int getBlockZ() {
+         return this.z;
+      }
+
+      @Override
+      public int getSize() {
+         return this.side;
+      }
+
+      @Override
+      public int getBorder() {
+         return 0;
+      }
+
+      @Override
+      public int getTotalSize() {
+         return this.side;
+      }
+
+      @Override
+      public Cell[] getBacking() {
+         return this.cells;
+      }
+
+      @Override
+      public Cell getCellRaw(int i, int j) {
+         return this.cells[j * this.side + i];
+      }
+
+      @Override
+      public float getCellSpacing() {
+         return this.spacing;
+      }
+   }
+
+   private final ThreadLocal<Square> square = new ThreadLocal<>();
+   private volatile boolean noErosion;
+   private volatile etcodehome.freeterraforged.world.worldgen.cell.filter.Erosion erosion;
+
+   /**
+    * FreeTerraForged's erosion filter on these columns alone. It only looks at a column's slopes, and works for any spacing;
+    * besides the gullies it says where ridges and valleys are, by which mountain biomes are chosen.
+    */
+   @Override
+   public void square(int x, int z, int spacing, int side) {
+      this.square.remove();
+      if (this.noErosion) {
+         return;
+      }
+
+      try {
+         if (this.erosion == null) {
+            this.erosion = etcodehome.freeterraforged.world.worldgen.cell.filter.Erosion.factory(this.context).apply(0);
+         }
+
+         Square made = new Square(x, z, spacing, side, new Cell[side * side]);
+         for (int j = 0; j < side; j++) {
+            for (int i = 0; i < side; i++) {
+               made.cells[j * side + i] = this.make(x + i * spacing, z + j * spacing);
+            }
+         }
+
+         this.erosion.apply(made, x, z, 1);
+         this.square.set(made);
+      } catch (RuntimeException | LinkageError other) {
+         this.noErosion = true;
+         com.wgaccel.WorldgenAccelerator.LOG.warn("WGA far land: this FreeTerraForged's erosion cannot be run on single columns; without it", other);
+      }
    }
 
    /** A thread's last cells: a chunk's surface asks for the same few columns at every height. */
@@ -84,6 +171,12 @@ public final class FtfHorizon implements com.wgaccel.gen.HorizonLand {
    @Override
    public int ground(int x, int z) {
       return this.context.levels.scale(this.cell(x, z).height);
+   }
+
+   /** Before it is cut to whole blocks: the average of the blocks' tops around. */
+   @Override
+   public float top(int x, int z) {
+      return this.cell(x, z).height * this.context.levels.scale(1.0F) + 0.5F;
    }
 
    // CellSampler.pushLookupOverride (not in the FreeTerraForged the build compiles against): this thread's cells for biomes.

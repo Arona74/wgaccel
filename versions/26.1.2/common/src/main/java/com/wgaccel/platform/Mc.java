@@ -494,4 +494,9 @@ public final class Mc {
 
       return left.hasNext() == right.hasNext();
    }
+
+   /** The game's own pool for background work. */
+   public static java.util.concurrent.Executor backgroundExecutor() {
+      return net.minecraft.util.Util.backgroundExecutor();
+   }
 }

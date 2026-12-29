@@ -9,6 +9,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import net.minecraft.util.RandomSource;
@@ -63,10 +64,26 @@ public final class StrongholdRings {
 
       private CompletableFuture<Object> start() {
          if (this.started.compareAndSet(false, true)) {
-            this.result.completeAsync(this.work, this.executor);
+            this.queue();
          }
 
          return this.result;
+      }
+
+      /**
+       * ModernFix (cache_strongholds) gives these searches a pool of its own and shuts it down once the game has queued
+       * them, before any of ours is asked for. A search that is refused must still be done: everyone asking waits for it.
+       */
+      private void queue() {
+         try {
+            this.result.completeAsync(this.work, this.executor);
+         } catch (RejectedExecutionException closed) {
+            try {
+               this.result.completeAsync(this.work, Mc.backgroundExecutor());
+            } catch (RejectedExecutionException closing) {
+               this.result.completeAsync(this.work, Runnable::run);
+            }
+         }
       }
    }
 

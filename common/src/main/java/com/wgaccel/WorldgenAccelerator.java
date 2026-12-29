@@ -30,6 +30,9 @@ public final class WorldgenAccelerator {
    /** The running server (started to stopping), for the chat messages ({@link WgaChat}). */
    private static volatile MinecraftServer server;
 
+   /** Ends the far land made for AFAICS (gen/AfaicsLand), with it installed. */
+   private static Runnable stopFarLand = () -> { };
+
    private WorldgenAccelerator() {
    }
 
@@ -50,6 +53,15 @@ public final class WorldgenAccelerator {
             com.wgaccel.gen.DhLodGenerator.hook();
          } catch (Throwable failure) {
             LOG.warn("WGA Distant Horizons found, but its API could not be used (the GPU LOD generator stays off)", failure);
+         }
+      }
+
+      if (com.wgaccel.platform.Platform.get().isModLoaded("afaics")) {
+         try {
+            com.wgaccel.gen.AfaicsLand.hook();
+            stopFarLand = com.wgaccel.gen.AfaicsLand::stop;
+         } catch (Throwable failure) {
+            LOG.warn("WGA AFAICS found, but it could not be given our far land (another version of it?)", failure);
          }
       }
 
@@ -216,6 +228,7 @@ public final class WorldgenAccelerator {
    public static void onServerStopping() {
       // First: its workers use the GPU fill, released below.
       com.wgaccel.gen.VoxyAuto.stop();
+      stopFarLand.run();
       com.wgaccel.gen.StrongholdRings.stop();
       com.wgaccel.gen.VssLods.stop();
       com.wgaccel.gen.RemoteLods.stop();
