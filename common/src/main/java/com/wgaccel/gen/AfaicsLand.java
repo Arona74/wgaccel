@@ -65,6 +65,8 @@ public final class AfaicsLand implements FarLand, BlockLand {
       private float tall;
       private int woods;
       private BlockState leaves;
+      private final Map<BlockState, Float> plants = new HashMap<>();
+      private int fields;
 
       Look(Holder<Biome> biome, int steep, boolean wet) {
          this.steep = steep;
@@ -72,8 +74,13 @@ public final class AfaicsLand implements FarLand, BlockLand {
          this.wet = wet;
       }
 
-      /** One place's columns and trees, then the kind's blocks again. */
-      synchronized void vote(Map<Mixed, Integer> found, VoxyWriter.Forest forest) {
+      /** One place's columns, trees and small plants (null: not asked), then the kind's blocks again. */
+      synchronized void vote(Map<Mixed, Integer> found, VoxyWriter.Forest forest, Map<BlockState, Float> plants) {
+         if (plants != null) {
+            this.fields++;
+            plants.forEach((plant, share) -> this.plants.merge(plant, share, Float::sum));
+         }
+
          found.forEach((blocks, count) -> this.votes.merge(blocks, count, Integer::sum));
          if (forest != null) {
             this.trees = (this.trees * this.woods + forest.cover()) / ++this.woods;
@@ -99,6 +106,8 @@ public final class AfaicsLand implements FarLand, BlockLand {
          if (shade > 0) {
             parts.add(new GroundKind.Part(this.leaves, this.leaves, this.biome, shade, Math.max(1, this.tall)));
          }
+
+         this.plants.forEach((plant, share) -> parts.add(new GroundKind.Part(plant, plant, this.biome, share / this.fields, GroundKind.PLANTS)));
 
          this.kind.parts(parts);
       }
@@ -249,6 +258,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
 
    private final Map<Ground, GroundKind> grounds = new ConcurrentHashMap<>();
    private final Map<Ground, GroundKind> crowns = new ConcurrentHashMap<>();
+   private final Map<Ground, GroundKind> plants = new ConcurrentHashMap<>();
    private final LongAdder exact = new LongAdder();
    private final LongAdder exactNanos = new LongAdder();
 
@@ -312,6 +322,8 @@ public final class AfaicsLand implements FarLand, BlockLand {
       /** The ground's top less the land's smooth height, before the blocks are cut from it. */
       private final float[] apart = new float[CELLS * CELLS];
       private final boolean[] wet = new boolean[CELLS * CELLS];
+      /** Small plants in a square, by block. */
+      private final Map<Integer, Integer> grown = new HashMap<>();
       private final java.util.ArrayDeque<long[]> spare = new java.util.ArrayDeque<>();
 
       Columns(SurfaceTile tile, BlockFilling blocks) {
@@ -354,6 +366,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
          long liquid = 0;
          int covered = 0;
          float raised = 0;
+         this.grown.clear();
          long leaf = 0;
          long side = 0;
          for (int c = 0; c < 16; c++) {
@@ -374,6 +387,10 @@ public final class AfaicsLand implements FarLand, BlockLand {
 
                   byte kind = AfaicsLand.this.kind(block);
                   if (kind == NOTHING) {
+                     if (Float.isNaN(level)) {
+                        this.grown.merge(block, 1, Integer::sum);
+                     }
+
                      continue;
                   }
 
@@ -443,6 +460,22 @@ public final class AfaicsLand implements FarLand, BlockLand {
             BlockState crown = Block.BLOCK_STATE_REGISTRY.byId((int)(leaf >>> 27) & 0xFFFFF);
             BlockState beside = Block.BLOCK_STATE_REGISTRY.byId((int)(side >>> 27) & 0xFFFFF);
             this.tile.add(i, j, AfaicsLand.this.crowns.computeIfAbsent(new Ground(crown, beside, biome), key -> made(key, 1)), 0.5F);
+         }
+
+         if (!this.wet[p] && !this.grown.isEmpty()) {
+            // The two commonest stand for all.
+            List<Map.Entry<Integer, Integer>> most = this.grown.entrySet().stream().sorted(Map.Entry.<Integer, Integer>comparingByValue().reversed()).limit(trees ? 1 : 2).toList();
+            int all = this.grown.values().stream().mapToInt(Integer::intValue).sum();
+            int kept = most.stream().mapToInt(Map.Entry::getValue).sum();
+            for (Map.Entry<Integer, Integer> one : most) {
+               BlockState plant = Block.BLOCK_STATE_REGISTRY.byId(one.getKey());
+               GroundKind kind = AfaicsLand.this.plants.computeIfAbsent(new Ground(plant, plant, biome), key -> {
+                  GroundKind some = new GroundKind();
+                  some.parts(List.of(new GroundKind.Part(plant, plant, biome, GroundKind.MOST_PLANTS, GroundKind.PLANTS)));
+                  return some;
+               });
+               this.tile.add(i, j, kind, Math.min(1, one.getValue() / 16.0F * all / kept / GroundKind.MOST_PLANTS));
+            }
          }
 
          if (this.wet[p]) {
@@ -612,10 +645,12 @@ public final class AfaicsLand implements FarLand, BlockLand {
       final boolean[] waters = new boolean[16];
       private int left;
       private VoxyWriter.Forest forest;
+      private Map<BlockState, Float> plants;
 
       @Override
       public void chunk(ChunkPos pos, int n, int fillStride) {
          this.forest = null;
+         this.plants = null;
          this.left = n * n;
       }
 
@@ -635,6 +670,10 @@ public final class AfaicsLand implements FarLand, BlockLand {
             this.forest = AfaicsLand.this.writer.forest(pos, c, look.biome, AfaicsLand.this.asks == 1 ? 6 : 2);
          }
 
+         if (this.plants == null && !wet && !look.wet) {
+            this.plants = AfaicsLand.this.writer.plants(pos, c, look.biome, 1);
+         }
+
          if (--this.left == 0) {
             this.found.clear();
             for (int at = 0; at < 16; at++) {
@@ -643,7 +682,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
                this.found.merge(this.blocks[at], this.waters[at] != look.wet ? 1 : steep == look.steep ? 10_000 : 100, Integer::sum);
             }
 
-            look.vote(this.found, this.forest);
+            look.vote(this.found, this.forest, this.plants);
             AfaicsLand.this.places.increment();
          }
       }

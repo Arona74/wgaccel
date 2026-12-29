@@ -1987,6 +1987,60 @@ public final class VoxyWriter {
          commonest == work.snowId ? LodBuilder.snow() : this.trees.state(commonest), covered / (256.0F * chunks), tall / (float)covered);
    }
 
+   /**
+    * The small plants of a place ({@link LodTrees#PLANTS}), on flat ground like column c: how many blocks of each stand on a
+    * block of ground on average, from `chunks` chunks. Empty: none, under water, or plants are off (voxyPlants).
+    */
+   Map<BlockState, Float> plants(ChunkPos pos, LodBuilder.Column c, Holder<Biome> biome, int chunks) {
+      Map<BlockState, Float> found = new HashMap<>();
+      if (c.surface > c.ground || this.trees == null || !Config.VOXY_PLANTS.get().on(false, false)) {
+         return found;
+      }
+
+      Work work = this.work();
+      ChunkColumns out = work.out;
+      ChunkColumns current = work.current;
+      int stride = work.stride;
+      boolean lastRing = work.lastRing;
+      try {
+         work.stride = 16;
+         work.current = out;
+         work.lastRing = false;
+         for (int n = 0; n < chunks; n++) {
+            work.column(pos, 0, 0, c);
+            Arrays.fill(out.biomes, biome);
+            int cx = Mc.x(pos) + n * 5;
+            int cz = Mc.z(pos) + n * 3;
+            out.pos = Mc.chunk(Mc.key(cx, cz));
+            work.around.chunk = out;
+            work.around.x0 = cx * 16;
+            work.around.z0 = cz * 16;
+            this.runsOf(work, out, false, false, true, false);
+            if (work.runs.isEmpty()) {
+               return found;
+            }
+
+            int[] blocks = this.trees.ran(List.copyOf(work.runs), cx, cz, Mc.key(cx, cz), LodTrees.FLAT, work.around);
+            for (int i = 0; i < blocks.length; i += 5) {
+               if (blocks[i + 1] > 0 && (blocks[i] | blocks[i + 2]) >> 4 == 0) {
+                  BlockState state = this.trees.state(blocks[i + 3]);
+                  if (state != null) {
+                     found.merge(state, 1 / (256.0F * chunks), Float::sum);
+                  }
+               }
+            }
+         }
+      } finally {
+         work.stride = stride;
+         work.current = current;
+         work.lastRing = lastRing;
+         work.bases.clear();
+         work.around.forget();
+      }
+
+      return found;
+   }
+
    /** What the features make of the ground, learnt in full detail for the far rings; null without a level. */
    final LearntGround learnt;
 
