@@ -237,6 +237,10 @@ public final class NoiseCodegen {
             yield line("float wx = x + %s(x, z, seed, u);", domain[0]) + line("float wz = z + %s(x, z, seed, u);", domain[1])
                + line("return %s;", this.call(c.get("input"), "wx", "wz", "seed"));
          }
+         // Not one of FreeTerraForged's: 1.0.0083's climate warp (com.wgaccel.ftf.FtfClimateGpu.ClimateWarp).
+         case "ClimateWarp" -> line("float wx = x + %s * %s + %s * %s;", this.call(c.get("warpX")), f(c, "strength"), this.call(c.get("fineX")), f(c, "fineStrength"))
+            + line("float wz = z + %s * %s + %s * %s;", this.call(c.get("warpZ")), f(c, "strength"), this.call(c.get("fineZ")), f(c, "fineStrength"))
+            + line("return %s;", this.call(c.get("input"), "wx", "wz", "seed"));
          case "Erosion" -> this.erosion(c);
          case "PowerCurve" -> {
             float mid = (Float)c.get("mid");

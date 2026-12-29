@@ -25,9 +25,20 @@ import java.util.concurrent.atomic.LongAdder;
  * <p>
  * From FreeTerraForged 1.0.0079 the first noise is the weirdness variant (no macro biome, no biome regions and no edge
  * call): the warps are only there for the four noises, so a column that has those from the GPU skips the warps too.
+ * <p>
+ * From FreeTerraForged 1.0.0083 the column is warped twice, by a wide noise and a fine one ({@link ClimateWarp}), and the fine
+ * one also moves the climate a little at biome edges: it stays FreeTerraForged's own call, only the wide one is skipped (with
+ * a warp scale of 38 or less both are one noise, and nothing is skipped).
  */
 public final class FtfClimateGpu {
    private static final int CHECK_EVERY = 64;
+
+   /**
+    * 1.0.0083's warp of the column: x + warpX * strength + fineX * fineStrength, added in that order. A node of ours for
+    * {@link com.wgaccel.gpu.NoiseCodegen} only (it reads records by their components' names).
+    */
+   record ClimateWarp(Noise input, Noise warpX, Noise warpZ, float strength, Noise fineX, Noise fineZ, float fineStrength) {
+   }
 
    private static final class State {
       Object module;
@@ -65,12 +76,16 @@ public final class FtfClimateGpu {
    /** The module's four rows for the GPU (erosion a constant 0 where the module has none: then it stays the CPU's). */
    public static Object[] rows(Object module) throws ReflectiveOperationException {
       float biomeFreq = field(module, "biomeFreq").getFloat(module);
-      float warpStrength = field(module, "warpStrength").getFloat(module);
+      // 1.0.0083 and later: two warps, the fine one only where the wide one's scale is over 38 blocks.
+      boolean split = noise(module, "fineWarpX") != null;
+      boolean fine = split && flag(module, "separateFineWarp");
+      float warpStrength = field(module, split ? "macroWarpStrength" : "warpStrength").getFloat(module);
       Noise warpX = (Noise)field(module, "warpX").get(module);
       Noise warpZ = (Noise)field(module, "warpZ").get(module);
       Noise variant = noise(module, "weirdnessVariant");
       Noise erosion = noise(module, "erosion");
-      boolean onlyWarps = variant != null && erosion != null;
+      // Whether the (wide) warps only move the point the four noises are asked at.
+      boolean onlyWarps = variant != null && erosion != null && (!split || fine);
       Noise[] noises = {variant != null ? variant : (Noise)field(module, "macroBiomeNoise").get(module), (Noise)field(module, "moisture").get(module),
          (Noise)field(module, "temperature").get(module), erosion, onlyWarps ? warpX : null, onlyWarps ? warpZ : null};
       // DomainWarp's own constructor with the warps as they are (Domains.domain would map them to -0.5..0.5 first).
@@ -82,8 +97,15 @@ public final class FtfClimateGpu {
       boolean[] unwarped = {false, flag(module, "moistureUnwarped"), flag(module, "temperatureUnwarped"), flag(module, "erosionUnwarped")};
       Object[] rows = new Object[4];
       for (int k = 0; k < 4; k++) {
-         rows[k] = noises[k] == null ? Noises.zero() : unwarped[k] ? Noises.frequency(noises[k], biomeFreq, biomeFreq)
-            : Noises.warp(Noises.frequency(noises[k], biomeFreq, biomeFreq), (etcodehome.freeterraforged.world.worldgen.noise.domain.Domain)domain);
+         if (noises[k] == null) {
+            rows[k] = Noises.zero();
+            continue;
+         }
+
+         Noise scaled = Noises.frequency(noises[k], biomeFreq, biomeFreq);
+         rows[k] = unwarped[k] ? scaled
+            : fine ? new ClimateWarp(scaled, warpX, warpZ, warpStrength, noise(module, "fineWarpX"), noise(module, "fineWarpZ"), field(module, "fineWarpStrength").getFloat(module))
+            : Noises.warp(scaled, (etcodehome.freeterraforged.world.worldgen.noise.domain.Domain)domain);
       }
 
       PENDING.put(module, noises);
@@ -171,7 +193,7 @@ public final class FtfClimateGpu {
 
       float own = noise.compute(x, z, seed);
       if (Float.floatToRawIntBits(own) != Float.floatToRawIntBits(state.values[k])) {
-         turnOff(String.format(Locale.ROOT, "%s at (%s, %s): FreeTerraForged %s, GPU %s", new String[]{noises[4] != null ? "weirdness variant" : "macro biome", "moisture", "temperature", "erosion"}[k],
+         turnOff(String.format(Locale.ROOT, "%s at (%s, %s): FreeTerraForged %s, GPU %s", new String[]{"weirdness variant (macro biome before 1.0.0079)", "moisture", "temperature", "erosion"}[k],
             x, z, own, state.values[k]));
          state.checking = false;
       } else if (++state.checked == (noises[3] == null ? 3 : 4)) {
