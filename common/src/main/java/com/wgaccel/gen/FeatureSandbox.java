@@ -112,6 +112,8 @@ final class FeatureSandbox {
          learner.call("addFreshEntity", () -> learner.<WorldGenLevel>as("addFreshEntity").addFreshEntity(null));
       });
    }
+   /** How often a chunk is begun when mods' features fail by a race. */
+   private static final int TRIES = 4;
    private final ServerLevel level;
    private final ChunkGenerator generator;
    private final long seed;
@@ -135,8 +137,24 @@ final class FeatureSandbox {
       this.run(runs, cx, cz, columns, sink, null);
    }
 
-   /** As {@link #run}, each run's time (ns) added to nanos[r] when given. */
+   /**
+    * As {@link #run}, each run's time (ns) added to nanos[r] when given. Mods fill plain maps while their features run, which
+    * breaks when several of our threads are the first to run one (Lithos's ground cover): the chunk is then begun again from
+    * its bare columns, a few times at most.
+    */
    void run(List<LodTrees.Run> runs, int cx, int cz, Columns columns, Sink sink, long[] nanos) {
+      for (int again = TRIES - 1; again >= 0; again--) {
+         try {
+            this.run(runs, cx, cz, columns, sink, nanos, again == 0);
+            return;
+         } catch (java.util.ConcurrentModificationException race) {
+            // Begun again.
+         }
+      }
+   }
+
+   /** last: a feature that fails by a race is left out as any other; else the race is thrown, before sink got anything. */
+   private void run(List<LodTrees.Run> runs, int cx, int cz, Columns columns, Sink sink, long[] nanos, boolean last) {
       int x0 = cx << 4;
       int z0 = cz << 4;
       net.minecraft.world.level.levelgen.WorldgenRandom random = new net.minecraft.world.level.levelgen.WorldgenRandom(
@@ -148,7 +166,7 @@ final class FeatureSandbox {
       WorldGenLevel fake = (WorldGenLevel)Proxy.newProxyInstance(WorldGenLevel.class.getClassLoader(), new Class<?>[]{WorldGenLevel.class}, stage);
       SandboxPlacing.enter();
       try {
-         this.runAll(runs, x0, z0, stage, fake, random, decoration, nanos);
+         this.runAll(runs, x0, z0, stage, fake, random, decoration, nanos, last);
       } finally {
          SandboxPlacing.leave();
       }
@@ -160,7 +178,7 @@ final class FeatureSandbox {
    }
 
    private void runAll(List<LodTrees.Run> runs, int x0, int z0, Stage stage, WorldGenLevel fake,
-         net.minecraft.world.level.levelgen.WorldgenRandom random, long decoration, long[] nanos) {
+         net.minecraft.world.level.levelgen.WorldgenRandom random, long decoration, long[] nanos, boolean last) {
       for (int r = 0; r < runs.size(); r++) {
          LodTrees.Run run = runs.get(r);
          stage.current = r;
@@ -180,6 +198,19 @@ final class FeatureSandbox {
             net.minecraft.world.level.levelgen.feature.ConfiguredFeature<?, ?> feature = placed.feature().value();
             positions.forEach(pos -> feature.place(fake, this.generator, random, pos));
          } catch (RuntimeException | LinkageError failure) {
+            if (!last && failure instanceof java.util.ConcurrentModificationException race) {
+               if (SAID.add("race " + placed.feature().value().feature().getClass().getName())) {
+                  WorldgenAccelerator.LOG.info("WGA Voxy LODs: {} was run by several threads at once and failed; the chunk is begun again (said once)", name(placed));
+               }
+
+               throw race;
+            }
+
+            if (com.wgaccel.util.Interrupts.only(failure)) {
+               // Another mod stops its threads: the chunk is given up, not kept without what this feature sets.
+               throw new java.util.concurrent.CancellationException("interrupted");
+            }
+
             if (SAID.add("failed " + placed.feature().value().feature().getClass().getName())) {
                WorldgenAccelerator.LOG.warn("WGA Voxy LODs: {} failed outside a world; left out where it fails (said once)", name(placed), failure);
             }
