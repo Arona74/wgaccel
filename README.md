@@ -116,6 +116,7 @@ Generating a chunk runs through several stages: biomes, 3D noise fill (stone, aq
 - **`0.76.4`:** Natural Philosophy `4.1.0`: its surface rules run on the GPU, so the GPU surface stays on.
 - **`0.76.4`:** With `gpuBackend = CUDA` and no CUDA Toolkit installed, the GPU is used through OpenCL instead of not at all, and the message in chat says so.
 - **`0.76.5`:** Distant land no longer loses plants or trees when several threads place them at once (seen with Lithos in Conquest worlds).
+- **`0.76.6`:** Conquest worlds: distant land is made quicker, most of all on servers with [AFAICS](https://github.com/Arona74/AFAICS). More of Conquest's continents stay in memory, as many as the game's memory allows (Conquest keeps 16), and each town is worked out once instead of by several threads.
 - **`0.74.15`:** Voxy LODs: floating mountain tops fixed. The far rings no longer write over the finer rings' chunks, and lower terrain clears the taller LOD terrain left above it. LODs made before keep them until `/wgaccel lod voxy reset`.
 - **`0.74.15`:** Voxy LODs: `voxyCoarseFar` (experimental, off by default) writes the far rings straight at Voxy's coarse levels. Measured on one world (FreeTerraForged `1.0.0081`, default rings, one run each): 3 min 28 s to 1 min 33 s, Voxy folder 3,014 MB to 320 MB.
 

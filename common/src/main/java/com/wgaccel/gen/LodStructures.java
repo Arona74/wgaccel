@@ -37,6 +37,10 @@ final class LodStructures {
    /** The starts by chunk (only chunks that have some), and the chunks looked at. */
    private final Map<Long, StructureStart[]> starts = new ConcurrentHashMap<>();
    private final java.util.Set<Long> looked = ConcurrentHashMap.newKeySet();
+   /** The chunks being looked at now. A big jigsaw structure takes seconds, and all threads need the same ones. */
+   private final Map<Long, java.util.concurrent.CountDownLatch> looking = new ConcurrentHashMap<>();
+   /** How far around its chunk a thread that would wait for another's looks at the next ones instead, in chunks. */
+   private static final int AHEAD = 40;
    private volatile boolean failed;
    /** Each structure's step and index in it (the game's decoration random), worked out once. */
    private volatile Map<Structure, int[]> order;
@@ -73,14 +77,70 @@ final class LodStructures {
       this.sandbox = sandbox;
    }
 
-   /** The starts in chunk (cx, cz), from the seed (worked out once). */
+   /** The starts in chunk (cx, cz), from the seed (worked out once, by one thread). */
    StructureStart[] starts(int cx, int cz) {
       long key = com.wgaccel.platform.Mc.key(cx, cz);
-      StructureStart[] here = this.starts.get(key);
-      if (here != null || this.failed || this.looked.contains(key)) {
-         return here != null ? here : NONE;
+      while (!this.failed && !this.looked.contains(key)) {
+         if (this.look(cx, cz, key)) {
+            break;
+         }
+
+         this.ahead(cx, cz, key);
       }
 
+      return this.starts.getOrDefault(key, NONE);
+   }
+
+   /** Looks at a chunk; false: another thread is at it. */
+   private boolean look(int cx, int cz, long key) {
+      java.util.concurrent.CountDownLatch mine = new java.util.concurrent.CountDownLatch(1);
+      if (this.looking.putIfAbsent(key, mine) != null) {
+         return false;
+      }
+
+      try {
+         if (!this.looked.contains(key)) {
+            this.work(cx, cz, key);
+         }
+      } finally {
+         this.looking.remove(key, mine);
+         mine.countDown();
+      }
+
+      return true;
+   }
+
+   /** Until the thread that looks at chunk (cx, cz) is done: the chunks around it nobody has looked at, which are needed next. */
+   private void ahead(int cx, int cz, long key) {
+      for (int r = 1; r <= AHEAD; r++) {
+         for (int i = 0; i < 8 * r; i++) {
+            if (this.failed || !this.looking.containsKey(key)) {
+               return;
+            }
+
+            int along = i % (2 * r) - r;
+            int side = i / (2 * r);
+            int x = cx + (side == 0 ? along : side == 1 ? r : side == 2 ? -along : -r);
+            int z = cz + (side == 0 ? -r : side == 1 ? along : side == 2 ? r : -along);
+            long next = com.wgaccel.platform.Mc.key(x, z);
+            if (!this.looked.contains(next)) {
+               this.look(x, z, next);
+            }
+         }
+      }
+
+      java.util.concurrent.CountDownLatch other = this.looking.get(key);
+      if (other != null) {
+         try {
+            other.await(1L, java.util.concurrent.TimeUnit.SECONDS);
+         } catch (InterruptedException closing) {
+            Thread.currentThread().interrupt();
+            throw new java.util.concurrent.CancellationException("interrupted");
+         }
+      }
+   }
+
+   private void work(int cx, int cz, long key) {
       long started = System.nanoTime();
       ChunkAccess chunk = com.wgaccel.platform.Mc.emptyChunk(new ChunkPos(cx, cz), this.level, this.level.registryAccess());
       try {
@@ -88,23 +148,16 @@ final class LodStructures {
       } catch (RuntimeException | LinkageError failure) {
          this.failed = true;
          WorldgenAccelerator.LOG.warn("WGA Voxy LODs: the game's structure starts failed on a stand-in chunk; no structures in the LODs from now on", failure);
-         return NONE;
+         return;
       }
 
-      here = chunk.getAllStarts().values().stream().filter(StructureStart::isValid).toArray(StructureStart[]::new);
+      StructureStart[] here = chunk.getAllStarts().values().stream().filter(StructureStart::isValid).toArray(StructureStart[]::new);
       this.nanos.add(System.nanoTime() - started);
       if (here.length > 0) {
-         // The first thread's starts stand (another may have looked at the same time).
-         StructureStart[] before = this.starts.putIfAbsent(key, here);
-         if (before != null) {
-            return before;
-         }
+         this.starts.put(key, here);
       }
 
-      if (!this.looked.add(key)) {
-         return here.length > 0 ? here : this.starts.getOrDefault(key, NONE);
-      }
-
+      this.looked.add(key);
       for (StructureStart start : here) {
          this.count(start);
       }
@@ -113,8 +166,6 @@ final class LodStructures {
       if (n == 2000 || n % 20000 == 0) {
          this.log(n);
       }
-
-      return here.length > 0 ? here : NONE;
    }
 
    /**

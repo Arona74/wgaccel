@@ -17,6 +17,7 @@
     "StructureFilesMixin",
     "SinglePoolElementMixin",
     "compat.ConquestLandformsMixin",
+    "compat.ConquestContinentsMixin",
     "compat.ConquestRiverMapMixin",
     "compat.ConquestTerrainMixin",
     "compat.SloShuffleMixin",
