@@ -8,7 +8,7 @@ Faster chunk generation for **Minecraft 1.21.1 and 26.1.2 (NeoForge and Fabric)*
 > [!WARNING]
 > **AI-generated mod & authorship:** Worldgen Accelerator was originally created by **`agneht26-dotcom`** with **Claude** (`v0.9.78`–`v0.11.5`), later expanded by **Arona** up through **`0.63.3` / `0.63.4`**, continued by **`agneht26-dotcom`** from **`0.63.4-lab.1`** through **`0.64.1`** using **Claude and Gemini**, and by **Arona** from **`0.64.2`** to the current **`0.74.6`** using **Claude**.
 >
-> **What it is and does:** An OpenCL-default build for **Minecraft 1.21.1 and 26.1.2 (NeoForge and Fabric)**, for **FreeTerraForged** (`1.0.0010`–`1.0.0085`) and **Conquest ReTerraForged** with **C2ME**. It accelerates biome selection, 3D noise fill, surface rules, ores/disks/carvers, and Chunky pregeneration on GPU and CPU while staying block-for-block identical via live self-checks, and builds **Voxy** LODs (and **Voxy Server Side** LODs on dedicated servers) from its GPU columns instead of generated chunks. Always **back up your worlds** before testing, try it on a copy first, and include `logs/latest.log` with any bug reports.
+> **What it is and does:** An OpenCL-default build for **Minecraft 1.21.1 and 26.1.2 (NeoForge and Fabric)**, for **FreeTerraForged** (`1.0.0010`–`1.0.0093`) and **Conquest ReTerraForged** with **C2ME**. It accelerates biome selection, 3D noise fill, surface rules, ores/disks/carvers, and Chunky pregeneration on GPU and CPU while staying block-for-block identical via live self-checks, and builds **Voxy** LODs (and **Voxy Server Side** LODs on dedicated servers) from its GPU columns instead of generated chunks. Always **back up your worlds** before testing, try it on a copy first, and include `logs/latest.log` with any bug reports.
 
 > [!NOTE]
 > **OpenCL is the default GPU backend (`gpuBackend = OPENCL`) and is faster than CUDA.** OpenCL received the latest performance optimizations and works out of the box through your NVIDIA, AMD, or Intel GPU driver with no extra SDK required. CUDA and HIP remain selectable manually in Config. When you join a world, chat logs the active GPU and backend (`gpuTestedWarning = false` hides this).
@@ -58,7 +58,7 @@ Generating a chunk runs through several stages: biomes, 3D noise fill (stone, aq
 - **`0.64.2`:** `0.64.1` merged back into Arona's line: NeoForge and Fabric jars for Minecraft `1.21.1` and `26.1.2` again; crash fixed in worlds without FreeTerraForged.
 - **`0.70.x` distant terrain:** a GPU LOD generator for **Voxy** (automatic rings around the players, on by default), with trees, structures, terrain features, plants and modded ground (Arborea, Lithos, AronaLayers, Lifeforged); **Voxy Server Side** LODs on dedicated servers (`0.70.8`); an experimental **Distant Horizons** generator (off by default). See [Distant terrain (Voxy LODs)](#distant-terrain-voxy-lods).
 - **GPU surface:** Oh The Biomes We've Gone's surface rules and TerraBlender's namespaced rules run on the GPU (`0.70.1`).
-- **Mod support:** FreeTerraForged up to `1.0.0085`, Still Life FTF up to `0.3.8-ftf`, Lifeforged (Still Life x FTF bridge) `5.5.0`, `5.6.0`, `6.0.0`, and `6.1.2` – `6.1.4` (these with the original Still Life `0.3`), Still Life: Naturalized `1.3.2-ftf` and `1.4.0-ftf`; Conquest ReTerraForged keeps Arborea's forest cells and Lithos's rock types (`0.70.11`).
+- **Mod support:** FreeTerraForged up to `1.0.0093`, Still Life FTF up to `0.3.8-ftf`, Lifeforged (Still Life x FTF bridge) `5.5.0`, `5.6.0`, `6.0.0`, and `6.1.2` – `6.1.4` (these with the original Still Life `0.3`), Still Life: Naturalized `1.3.2-ftf` and `1.4.0-ftf`; Conquest ReTerraForged keeps Arborea's forest cells and Lithos's rock types (`0.70.11`).
 - **Servers & Linux:** a server-only LWJGL jar turns the GPU on for dedicated servers without editing launch files (`0.70.13`); README steps for AMD GPUs on Linux through ROCm (`0.70.9`).
 - **`0.70.14`:** GPU noise fill and surface with **Exotic Worlds** (normal worlds; looped worlds stay on the CPU, their noises repeat with the loop); on a server with **Voxy Server Side**, the Voxy LOD panel shows VSS's status in the game (receiving, up to date, waiting, columns waiting, answer time and ping).
 - **Server LODs (`0.70.15`, prototype):** a dedicated server sends Voxy LODs to its players over Worldgen Accelerator's own channel, without Voxy Server Side. See [Server LODs](#server-lods-without-voxy-server-side).
@@ -110,6 +110,9 @@ Generating a chunk runs through several stages: biomes, 3D noise fill (stone, aq
 - **`0.76.0`:** Voxy: no more stripes and wavy rings on distant ground as you move (Voxy's smallest textures still have 2 x 2 colours a block; a block a few pixels wide now takes its mean colour). Not with a shader pack.
 - **`0.76.1`:** Fixed chunk generation freezing with **ModernFix** (its stronghold cache closes the thread pool that `fastStrongholds` was still going to use).
 - **`0.76.1`:** FreeTerraForged `1.0.0085` supported (its finer detail on stretched mountains, oceans, islands and volcanoes).
+- **`0.76.2`:** Voxy LODs work again without FreeTerraForged (Conquest ReTerraForged and others). Far land for the beta of [AFAICS](https://github.com/Arona74/AFAICS).
+- **`0.76.3`:** FreeTerraForged `1.0.0086` to `1.0.0093` supported (its glaciers, waterfalls and river changes).
+- **`0.76.3`:** Voxy LODs: FreeTerraForged's glaciers keep their ice and snow in the detailed rings. The far rings and the horizon still show the land without its glaciers.
 - **`0.74.15`:** Voxy LODs: floating mountain tops fixed. The far rings no longer write over the finer rings' chunks, and lower terrain clears the taller LOD terrain left above it. LODs made before keep them until `/wgaccel lod voxy reset`.
 - **`0.74.15`:** Voxy LODs: `voxyCoarseFar` (experimental, off by default) writes the far rings straight at Voxy's coarse levels. Measured on one world (FreeTerraForged `1.0.0081`, default rings, one run each): 3 min 28 s to 1 min 33 s, Voxy folder 3,014 MB to 320 MB.
 
@@ -150,7 +153,7 @@ WGAccel includes `[version_support]` checks (`warnUnsupportedVersions = true` by
 | Mod | Verified Version(s) | Notes |
 | --- | --- | --- |
 | **Minecraft / loader** | `1.21.1` NeoForge (`21.1.x`) and Fabric; `26.1.2` NeoForge and Fabric | `wgaccel-neoforge-<version>+mc<minecraft>.jar` or `wgaccel-fabric-...` (Fabric needs Fabric API). On `26.1.2` the GPU runs through OpenCL (no CUDA) |
-| **FreeTerraForged** | `1.0.0010` – `1.0.0085` | Full support including tileless chunk cells and `experimentalMountainFades` (`1.0.0027+`) |
+| **FreeTerraForged** | `1.0.0010` – `1.0.0093` | Full support including tileless chunk cells and `experimentalMountainFades` (`1.0.0027+`) |
 | **C2ME** | `0.4.0-alpha.0.122` – `0.124`; on `26.1.2` also `0.4.0-alpha.0.65` and `0.78` (Conquest Reforged EA-5) | Recommended. Its aquifer rewrite runs on the GPU too. Do **not** install `c2me-opts-accel-opencl` |
 | **Lithium / ScalableLux / FerriteCore** | `0.15.4` / `0.3.0-alpha.0.8` / `7.0.3` | Strongly recommended (`ScalableLux` prevents heavy chunk lighting stalls on servers) |
 | **Chunky** | `1.4.23` | Supported; WGAccel tunes `chunky.maxWorkingCount` automatically when `0` |

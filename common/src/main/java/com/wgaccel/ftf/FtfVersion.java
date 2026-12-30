@@ -82,6 +82,12 @@ public final class FtfVersion {
     */
    public static final boolean LATTICE_WRAP = atLeast("1.0.0076");
 
+   /**
+    * FreeTerraForged 1.0.0090 and later: glaciers and waterfalls laid over the filtered chunk grids (glacier.Tiles) and into the
+    * blocks after the surface ({@link FtfLodIce}); a river's column is cleared above its water; the desert's scree stays out of rivers.
+    */
+   public static final boolean GLACIERS = atLeast("1.0.0090");
+
    private FtfVersion() {
    }
 

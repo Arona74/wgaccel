@@ -228,7 +228,10 @@ public final class FtfLodDecor {
          int scaledY = this.levels.scale(cell.height);
          BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(x, ground, z);
          if (biome.is(Biomes.DESERT)) {
-            this.desert(cell, x, z, blocks);
+            if (!FtfVersion.GLACIERS || ground <= scaledY && !cell.terrain.isRiver() && !cell.terrain.isLake() && !cell.terrain.isWetland() && !cell.erosionMask) {
+               this.desert(cell, x, z, blocks);
+            }
+
             return;
          }
 

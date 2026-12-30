@@ -51,9 +51,14 @@ public final class FtfLodWater {
 
       int water = -1;
       int stone = -1;
+      int air = -1;
       for (int c = 0; c < table.length && c < 16; c++) {
          if (water < 0 && table[c] == Blocks.WATER.defaultBlockState()) {
             water = c;
+         }
+
+         if (air < 0 && table[c] == Blocks.AIR.defaultBlockState()) {
+            air = c;
          }
 
          if (stone < 0 && table[c] == defaultBlock) {
@@ -99,6 +104,8 @@ public final class FtfLodWater {
       int fillHeight = fill.cellCountY * fill.cellHeight;
       LevelChunkSection[] sections = chunk.getSections();
       int written = 0;
+      // Each column's first height above its water, 0 without any.
+      int[] waterTop = new int[n * n];
       for (int s = 0; s < sections.length; s++) {
          LevelChunkSection section = sections[s];
          if (section == null || section.hasOnlyAir()) {
@@ -122,7 +129,19 @@ public final class FtfLodWater {
                   boolean wet = !state.getFluidState().isEmpty() || state.is(Blocks.ICE);
                   codes[(fy * n + j) * n + i] = (byte)(wet ? water : stone);
                   written++;
+                  if (wet) {
+                     waterTop[j * n + i] = fy + 1;
+                  }
                }
+            }
+         }
+      }
+
+      if (FtfVersion.GLACIERS && air >= 0) {
+         // The river step clears its columns above the water too (the stand-in's empty chunk had nothing there to clear).
+         for (int column = 0; column < n * n; column++) {
+            for (int fy = waterTop[column]; fy > 0 && fy < fillHeight; fy++) {
+               codes[fy * n * n + column] = (byte)air;
             }
          }
       }

@@ -297,6 +297,11 @@ public final class FtfHorizon implements com.wgaccel.gen.HorizonLand {
       }
 
       Object lookup = java.lang.reflect.Proxy.newProxyInstance(OVERRIDE.getClassLoader(), new Class<?>[]{OVERRIDE}, (proxy, method, args) -> {
+         if (args != null && args.length == 2) {
+            // minimumSurfaceY(x, z), FreeTerraForged 1.0.0087 and later: none of its own (it then asks for the cells, as before).
+            return Integer.MIN_VALUE;
+         }
+
          if (args == null || args.length != 3) {
             return method.getReturnType() == int.class ? (Object)System.identityHashCode(proxy) : method.getReturnType() == boolean.class ? (Object)(proxy == args[0]) : "WGA horizon";
          }

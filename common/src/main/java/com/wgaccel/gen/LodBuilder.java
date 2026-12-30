@@ -309,6 +309,9 @@ public final class LodBuilder {
          short[] out = outs == null ? null : outs[at];
          SurfaceGpu.Job surfaceJob = out == null ? null : worker.surfaceJobs[at];
          Object[] cells = out == null || decor == null ? null : decor.cells(worker.standIns.proto(at));
+         // FreeTerraForged's glaciers: into the stand-in's chunk, whose river water is in the codes already.
+         com.wgaccel.ftf.FtfLodIce glacier = out == null || !features || fastStride > 0 ? null
+            : com.wgaccel.ftf.FtfLodIce.lay(worker.standIns.random(), worker.standIns.proto(at));
          at++;
          com.wgaccel.ftf.LifeforgedLod.Chunk lifeforged = cells == null ? null : this.lifeforged(worker, pos, cells, fastStride);
          boolean snowPasses = passes && lifeforged != null;
@@ -370,6 +373,10 @@ public final class LodBuilder {
                   continue;
                }
 
+               if (glacier != null) {
+                  glacier.column(c);
+               }
+
                sink.column(pos, i, j, c);
             }
          }
@@ -388,6 +395,10 @@ public final class LodBuilder {
                Column held = worker.held[h];
                lifeforged.read(held.x, held.z, held.ground, held.layers);
                held.groundTop = held.layers[0];
+               if (glacier != null) {
+                  glacier.column(held);
+               }
+
                sink.column(pos, worker.heldAt[h] / n, worker.heldAt[h] % n, held);
             }
          }
@@ -468,6 +479,7 @@ public final class LodBuilder {
       Object[] cells = decor == null ? null : decor.cells(chunk);
       net.minecraft.core.BlockPos.MutableBlockPos at = new net.minecraft.core.BlockPos.MutableBlockPos();
       BlockState[] layers = worker.layers;
+      com.wgaccel.ftf.FtfLodIce glacier = features ? com.wgaccel.ftf.FtfLodIce.lay(this.level.getChunkSource().randomState(), chunk) : null;
       for (int i = 0; i < n; i++) {
          for (int j = 0; j < n; j++) {
             int lx = i * fillStride;
@@ -503,6 +515,10 @@ public final class LodBuilder {
             c.layers = layers;
             c.groundTop = layers[0];
             c.below = block;
+            if (glacier != null) {
+               glacier.column(c);
+            }
+
             sink.column(pos, i, j, c);
          }
       }
