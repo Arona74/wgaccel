@@ -299,7 +299,7 @@ public final class GpuNoiseFill {
             com.wgaccel.WgaChat.warnOff("WGA GPU noise fill off: {} has no GPU version; chunks fill on the CPU", missing.getMessage());
          } catch (Throwable failure) {
             task.failed(failure.toString());
-            com.wgaccel.WgaChat.warnOff("WGA GPU noise fill off: {}", com.wgaccel.gpu.GpuSelfTest.describe(failure));
+            com.wgaccel.WgaChat.gpuOff("WGA GPU noise fill off", com.wgaccel.gpu.GpuSelfTest.describe(failure));
          } finally {
             compiling = false;
          }

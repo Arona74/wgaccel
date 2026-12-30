@@ -23,6 +23,19 @@ public final class WgaChat {
       }
    }
 
+   /**
+    * A GPU part that could not start. On a GPU the mod cannot use at all every part fails for that one reason: only logged
+    * then, the join message tells the players once (an Apple M1 Pro had three long exceptions in chat, 30 Dec 2026).
+    */
+   public static void gpuOff(String what, String why) {
+      String unusable = com.wgaccel.gpu.GpuDevice.unusable;
+      if (unusable != null) {
+         WorldgenAccelerator.LOG.warn("{}: {}", what, unusable);
+      } else {
+         warnOff("{}: {}", what, why);
+      }
+   }
+
    /** From the reporter: the waiting messages to every player. */
    public static void flush() {
       if (WAITING.isEmpty()) {

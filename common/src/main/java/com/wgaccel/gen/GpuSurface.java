@@ -241,7 +241,7 @@ public final class GpuSurface {
             com.wgaccel.WgaChat.warnOff("WGA GPU surface off: {} has no GPU version", unsupported.getMessage());
          } catch (Throwable failure) {
             task.failed(failure.toString());
-            com.wgaccel.WgaChat.warnOff("WGA GPU surface off: {}", com.wgaccel.gpu.GpuSelfTest.describe(failure));
+            com.wgaccel.WgaChat.gpuOff("WGA GPU surface off", com.wgaccel.gpu.GpuSelfTest.describe(failure));
          } finally {
             compiling = false;
          }

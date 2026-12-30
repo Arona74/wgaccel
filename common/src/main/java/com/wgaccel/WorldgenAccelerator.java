@@ -188,8 +188,9 @@ public final class WorldgenAccelerator {
 
       String name = com.wgaccel.gpu.GpuDevice.chosenName;
       boolean running = name != null && com.wgaccel.gpu.GpuDevice.running;
+      String unusable = running ? null : com.wgaccel.gpu.GpuDevice.unusable;
       String missing = running ? com.wgaccel.gpu.GpuBackend.missing : null;
-      String text = !running || missing != null && !com.wgaccel.gpu.GpuBackend.OPENCL
+      String text = unusable != null ? unusable : !running || missing != null && !com.wgaccel.gpu.GpuBackend.OPENCL
          ? "no GPU in use (" + (missing == null ? "" : missing + "; ") + "the CPU improvements only; see Options, the WGA button)"
          : "GPU: " + name + ", through " + com.wgaccel.gpu.GpuBackend.name() + (missing == null ? "" : " (" + missing + ")");
       player.sendSystemMessage(net.minecraft.network.chat.Component.literal("[Worldgen Accelerator] " + text).withStyle(net.minecraft.ChatFormatting.GRAY));

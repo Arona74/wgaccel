@@ -30,6 +30,11 @@ public final class GpuDevice {
    public static volatile String chosenName;
    /** Whether a GPU context has started on the chosen device (the GPU parts can run; the join message names it). */
    public static volatile boolean running;
+   /**
+    * Why the chosen GPU cannot be used, as a line for the players (null: it can, or not tried yet). The join message says it
+    * once; each GPU part that then stays off only logs it ({@link com.wgaccel.WgaChat#gpuOff}).
+    */
+   public static volatile String unusable;
 
    private GpuDevice() {
    }

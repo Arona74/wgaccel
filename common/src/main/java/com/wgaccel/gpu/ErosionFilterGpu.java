@@ -308,7 +308,7 @@ public final class ErosionFilterGpu {
 
       if (!disabled) {
          disabled = true;
-         com.wgaccel.WgaChat.warnOff("WGA GPU erosion filter off, FreeTerraForged's own filter runs instead: {}", why);
+         com.wgaccel.WgaChat.gpuOff("WGA GPU erosion filter off, FreeTerraForged's own filter runs instead", why);
       }
    }
 

@@ -427,11 +427,14 @@ public final class OpenCl {
 
       Device device = list.get(index);
       if (!device.usable()) {
+         // Every Apple GPU (M1 Pro, 30 Dec 2026): OpenCL 1.2 without either.
+         GpuDevice.unusable = device.name() + " can't be used (no " + device.missing().replace(", ", " or ") + "), worldgen runs on the CPU";
          throw new IllegalStateException(device.name() + " (" + device.version() + ") cannot run the mod's OpenCL kernels: no " + device.missing());
       }
 
       if (!device.automatic() && GpuDevice.configured < 0) {
          // Automatic never takes Intel integrated graphics or GPUs under AUTOMATIC_UNITS (Device#automatic): chosen in the settings screen they run.
+         GpuDevice.unusable = device.name() + " is not used (" + device.passedOver() + "), worldgen runs on the CPU";
          throw new IllegalStateException("no GPU OpenCL can use automatically; " + device.name() + ": " + device.passedOver() + " (in the settings screen)");
       }
 

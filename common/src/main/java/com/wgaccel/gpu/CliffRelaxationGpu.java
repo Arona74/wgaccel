@@ -233,7 +233,7 @@ public final class CliffRelaxationGpu {
 
       if (!disabled) {
          disabled = true;
-         com.wgaccel.WgaChat.warnOff("WGA GPU cliff relaxation off, FreeTerraForged's own filter runs instead: {}", why);
+         com.wgaccel.WgaChat.gpuOff("WGA GPU cliff relaxation off, FreeTerraForged's own filter runs instead", why);
       }
    }
 

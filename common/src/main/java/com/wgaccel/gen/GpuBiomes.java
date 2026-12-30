@@ -211,7 +211,7 @@ public final class GpuBiomes {
             com.wgaccel.WgaChat.warnOff("WGA GPU biomes off: {} has no GPU version", unsupported.kind);
          } catch (Throwable failure) {
             task.failed(failure.toString());
-            com.wgaccel.WgaChat.warnOff("WGA GPU biomes off: {}", com.wgaccel.gpu.GpuSelfTest.describe(failure));
+            com.wgaccel.WgaChat.gpuOff("WGA GPU biomes off", com.wgaccel.gpu.GpuSelfTest.describe(failure));
          }
       }, "WGA GPU biomes compile");
       thread.setDaemon(true);
