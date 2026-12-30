@@ -32,6 +32,11 @@ public interface HorizonLand {
 
    Holder<Biome> biome(int x, int y, int z);
 
+   /** Changes with the world's settings where mods' versions do not say it all (datapacks); what was kept of it is then made again. */
+   default String signature() {
+      return "";
+   }
+
    /** Runs with this thread set up for these columns. */
    default void with(Runnable work) {
       work.run();

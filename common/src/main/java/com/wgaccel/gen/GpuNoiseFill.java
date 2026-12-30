@@ -173,6 +173,12 @@ public final class GpuNoiseFill {
    }
 
    private static volatile Program program;
+   /**
+    * The overworld whose chunks fill on the CPU by the settings (gpuNoiseFillVanilla off), and the program made for its LODs
+    * alone, once they ask for it.
+    */
+   private static volatile ServerLevel lodLevel;
+   private static volatile Program lodProgram;
    /** Whether the overworld's program is being made (its compile thread runs): the LODs' CPU mode waits for it then. */
    private static volatile boolean compiling;
    /** C2.5: the other dimensions' programs (the Nether's, the End's...), by their RandomState; no look-ahead there. */
@@ -262,6 +268,7 @@ public final class GpuNoiseFill {
          OTHERS.clear();
       }
 
+      stopLods();
       failed = false;
       broken = false;
       compiling = false;
@@ -275,6 +282,7 @@ public final class GpuNoiseFill {
       if (!Names.className(overworld.getChunkSource().getGenerator().getClass()).contains("TerraForged") && !conquest && !Config.GPU_NOISE_FILL_VANILLA.get()
          && !com.wgaccel.c2me.AreaStep.on()) {
          WorldgenAccelerator.LOG.info("WGA GPU noise fill: off in this world (not FreeTerraForged's or Conquest ReTerraForged's; gpuNoiseFillVanilla is false)");
+         lodLevel = overworld;
          return;
       }
 
@@ -307,6 +315,65 @@ public final class GpuNoiseFill {
       thread.setDaemon(true);
       compiling = true;
       thread.start();
+   }
+
+   private static synchronized void stopLods() {
+      Program old = lodProgram;
+      lodLevel = null;
+      lodProgram = null;
+      if (old != null) {
+         if (old.batcher() != null) {
+            old.batcher().stop();
+         }
+
+         old.gpu().close();
+      }
+   }
+
+   /** The LODs' program where the chunks have none, begun at the first call; null: not there yet, or never. */
+   private static Program forLods() {
+      Program made = lodProgram;
+      if (made != null || lodLevel == null || compiling || broken) {
+         return made;
+      }
+
+      synchronized (GpuNoiseFill.class) {
+         ServerLevel level = lodLevel;
+         if (level == null || lodProgram != null || compiling || broken) {
+            return lodProgram;
+         }
+
+         compiling = true;
+         Thread thread = new Thread(() -> {
+            long start = System.nanoTime();
+            try {
+               Program built = build(level);
+               synchronized (GpuNoiseFill.class) {
+                  if (lodLevel == level) {
+                     lodProgram = built;
+                  } else {
+                     // The world was closed meanwhile.
+                     if (built.batcher() != null) {
+                        built.batcher().stop();
+                     }
+
+                     built.gpu().close();
+                     return;
+                  }
+               }
+
+               WorldgenAccelerator.LOG.info(String.format(Locale.ROOT, "WGA GPU noise fill: ready in %.0f ms for far land only; chunks fill on the CPU", (System.nanoTime() - start) / 1.0e6));
+            } catch (Throwable failure) {
+               lodLevel = lodLevel == level ? null : lodLevel;
+               WorldgenAccelerator.LOG.info("WGA GPU noise fill: not for far land either: {}", failure.toString());
+            } finally {
+               compiling = false;
+            }
+         }, "WGA GPU noise fill compile (far land)");
+         thread.setDaemon(true);
+         thread.start();
+         return null;
+      }
    }
 
    /**
@@ -684,6 +751,7 @@ public final class GpuNoiseFill {
    /** Releases batchers and world-owned fill programs after the server has drained chunk generation. */
    public static void stopWorld() {
       stopLookAhead();
+      stopLods();
       Program old = program;
       program = null;
       if (old != null) {
@@ -1403,13 +1471,13 @@ public final class GpuNoiseFill {
        * chunk came out different: the LODs do not need every block right.
        */
       public static StandIns create(int size) {
-         Program p = program;
+         Program p = program != null ? program : forLods();
          return p == null || broken ? null : new StandIns(p, size);
       }
 
       /** Whether {@link #create} gives stand-ins now (the overworld's program is made and not broken). */
       public static boolean ready() {
-         return program != null && !broken;
+         return (program != null || lodProgram != null) && !broken;
       }
 
       /** Whether the overworld's program is still being made (so {@link #create} may give stand-ins later). */

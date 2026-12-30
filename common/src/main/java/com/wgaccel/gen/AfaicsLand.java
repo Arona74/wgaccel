@@ -31,8 +31,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * The far surface of AFAICS (its own mod; this class is only touched with it installed), in FreeTerraForged and Conquest
- * ReTerraForged worlds: heights and biomes as the horizon's ({@link VoxyHorizon}, {@link HorizonLand}), and the ground as
+ * The far surface of AFAICS (its own mod; this class is only touched with it installed), in FreeTerraForged, Conquest
+ * ReTerraForged and the game's own worlds ({@link NoiseLand}): heights and biomes as the horizon's ({@link VoxyHorizon}, {@link HorizonLand}), and the ground as
  * kinds of place (biome, height, slope, under water or not) whose blocks the GPU surface works out in the first places met.
  * Unlike the horizon's, a kind keeps the share of each block, and a point is a mix of the kinds around it.
  *
@@ -93,7 +93,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
          float soil = 0;
          for (Map.Entry<Mixed, Integer> vote : this.votes.entrySet()) {
             all += vote.getValue();
-            soil += vote.getKey().side.is(net.minecraft.tags.BlockTags.DIRT) ? vote.getValue() : 0;
+            soil += Mc.soil(vote.getKey().side) ? vote.getValue() : 0;
          }
 
          float shade = this.leaves == null ? 0 : this.trees * soil / all;
@@ -148,7 +148,8 @@ public final class AfaicsLand implements FarLand, BlockLand {
    /** At the mod's start, with AFAICS installed. */
    public static void hook() {
       FarLands.register(level -> {
-         HorizonLand land = HorizonLand.of(level);
+         HorizonLand found = HorizonLand.of(level);
+         HorizonLand land = found != null ? found : NoiseLand.of(level);
          if (land == null) {
             return null;
          }
@@ -569,7 +570,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
          all.append(setting.get()).append(' ');
       }
 
-      return all.toString();
+      return all.append(this.land.signature()).toString();
    }
 
    @Override
@@ -666,7 +667,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
          this.blocks[i * 4 + j] = new Mixed(c.snow > 0 ? LodBuilder.snow() : top, top);
          this.grounds[i * 4 + j] = c.ground;
          this.waters[i * 4 + j] = wet;
-         if (this.forest == null && !wet && !look.wet && top.is(net.minecraft.tags.BlockTags.DIRT)) {
+         if (this.forest == null && !wet && !look.wet && Mc.soil(top)) {
             this.forest = AfaicsLand.this.writer.forest(pos, c, look.biome, AfaicsLand.this.asks == 1 ? 6 : 2);
          }
 

@@ -117,6 +117,8 @@ Generating a chunk runs through several stages: biomes, 3D noise fill (stone, aq
 - **`0.76.4`:** With `gpuBackend = CUDA` and no CUDA Toolkit installed, the GPU is used through OpenCL instead of not at all, and the message in chat says so.
 - **`0.76.5`:** Distant land no longer loses plants or trees when several threads place them at once (seen with Lithos in Conquest worlds).
 - **`0.76.6`:** Conquest worlds: distant land is made quicker, most of all on servers with [AFAICS](https://github.com/Arona74/AFAICS). More of Conquest's continents stay in memory, as many as the game's memory allows (Conquest keeps 16), and each town is worked out once instead of by several threads.
+- **`0.76.6`:** [AFAICS](https://github.com/Arona74/AFAICS) shows far land in normal Minecraft worlds too, not only in FreeTerraForged and Conquest ones.
+- **`0.76.6`:** Minecraft 26.1.2: distant land in normal Minecraft worlds has its trees.
 - **`0.76.6`:** FreeTerraForged `1.0.0095` and `1.0.0096` supported (structures kept off rivers, snow on trees across chunk borders).
 - **`0.76.6`:** A GPU the mod can't use (every Apple Silicon Mac) gives one short line in chat instead of several long errors.
 - **`0.74.15`:** Voxy LODs: floating mountain tops fixed. The far rings no longer write over the finer rings' chunks, and lower terrain clears the taller LOD terrain left above it. LODs made before keep them until `/wgaccel lod voxy reset`.

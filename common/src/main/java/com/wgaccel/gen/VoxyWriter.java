@@ -13,7 +13,6 @@ import java.util.concurrent.atomic.LongAdder;
 import java.util.function.BooleanSupplier;
 import net.minecraft.core.Holder;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Blocks;
@@ -1060,7 +1059,7 @@ public final class VoxyWriter {
          int biome = target.biome(c.biome);
          int below = target.block(c.below);
          BlockState top = c.layers == null ? c.groundTop : c.layers[0];
-         boolean soil = top != null && top.is(BlockTags.DIRT);
+         boolean soil = top != null && Mc.soil(top);
          int s = this.stride;
          int at = -1;
          for (int x = i * s; x < Math.min(16, i * s + s); x++) {

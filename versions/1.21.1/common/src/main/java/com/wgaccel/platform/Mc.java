@@ -222,6 +222,11 @@ public final class Mc {
       chunk.setBlockState(pos, state, false);
    }
 
+   /** Whether trees grow on it. */
+   public static boolean soil(net.minecraft.world.level.block.state.BlockState state) {
+      return state.is(net.minecraft.tags.BlockTags.DIRT);
+   }
+
    /** Whether it snows at pos in the biome (seaLevel: the world's, which 26.1.2 asks for). */
    public static boolean coldEnoughToSnow(Biome biome, BlockPos pos, int seaLevel) {
       return biome.coldEnoughToSnow(pos);

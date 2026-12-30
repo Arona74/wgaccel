@@ -232,6 +232,11 @@ public final class Mc {
       chunk.setBlockState(pos, state);
    }
 
+   /** Whether trees grow on it; here the dirt tag has no grass blocks. */
+   public static boolean soil(net.minecraft.world.level.block.state.BlockState state) {
+      return state.is(net.minecraft.tags.BlockTags.SUBSTRATE_OVERWORLD) || state.is(net.minecraft.tags.BlockTags.DIRT);
+   }
+
    /** Whether it snows at pos in the biome (seaLevel: the world's). */
    public static boolean coldEnoughToSnow(Biome biome, BlockPos pos, int seaLevel) {
       return biome.coldEnoughToSnow(pos, seaLevel);

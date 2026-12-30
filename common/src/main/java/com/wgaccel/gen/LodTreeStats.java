@@ -86,7 +86,7 @@ public final class LodTreeStats {
 
                   if (chunk.getFluidState(pos).isEmpty()) {
                      counts[2]++;
-                     counts[3] += chunk.getBlockState(pos).is(BlockTags.DIRT) ? 1 : 0;
+                     counts[3] += com.wgaccel.platform.Mc.soil(chunk.getBlockState(pos)) ? 1 : 0;
                   }
 
                   int top = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
@@ -94,7 +94,7 @@ public final class LodTreeStats {
                      pos.set(x0 + x, y, z0 + z);
                      if (chunk.getBlockState(pos).is(BlockTags.LOGS)) {
                         pos.setY(y - 1);
-                        if (chunk.getBlockState(pos).is(BlockTags.DIRT)) {
+                        if (com.wgaccel.platform.Mc.soil(chunk.getBlockState(pos))) {
                            // One tree per trunk: a base touching one already seen (west, north; a 2 x 2 or wider
                            // trunk) is the same tree.
                            bases[z << 4 | x] = y;
