@@ -892,6 +892,7 @@ public final class GpuSurface {
          GPU_NANOS.add(gpuEnd - gpuStart);
          if (!done) {
             SKIP_SPECIAL.increment();
+            report();
             return;
          }
 
@@ -2354,7 +2355,7 @@ public final class GpuSurface {
    private static void report() {
       long done = WRITTEN.sum() + CHECKED.sum();
       int next = NEXT_REPORT.get();
-      if (done < next || !NEXT_REPORT.compareAndSet(next, next < 1024 ? next * 2 : next + 2048)) {
+      if (done + SKIP_SPECIAL.sum() < next || !NEXT_REPORT.compareAndSet(next, next < 1024 ? next * 2 : next + 2048)) {
          return;
       }
 
@@ -2382,9 +2383,11 @@ public final class GpuSurface {
             + " waking up after %.2f)", batchHost[0], batchHost[1], batchHost[2], batchHost[3], batchHost[4]);
       }
       WorldgenAccelerator.LOG.info(String.format(Locale.ROOT,
-         "WGA GPU surface: %,d chunks (%,d written from the GPU, %,d checked: %s, %,d blocks; %,d blocks set by the rules); on the CPU: %,d with eroded badlands, frozen ocean or unsure strata, %,d where a rule takes a column's top block away, %,d with Biolith's surface builders, %,d by a river with Streams Reflowing, %,d other, %,d while the GPU was busy; per chunk: CPU inputs %.2f ms, GPU %.2f ms%s, writing %.2f ms%s",
+         "WGA GPU surface: %,d chunks (%,d written from the GPU, %,d checked: %s, %,d blocks; %,d blocks set by the rules); on the CPU: %,d with eroded badlands, frozen ocean or unsure strata%s, %,d where a rule takes a column's top block away, %,d with Biolith's surface builders, %,d by a river with Streams Reflowing, %,d other, %,d while the GPU was busy; per chunk: CPU inputs %.2f ms, GPU %.2f ms%s, writing %.2f ms%s",
          done, WRITTEN.sum(), checked, DIFFERENT.sum() == 0 ? "IDENTICAL" : String.format(Locale.ROOT, "%,d DIFFER", DIFFERENT.sum()), CHECKED_BLOCKS.sum(),
-         SET_BLOCKS.sum(), SKIP_SPECIAL.sum(), SKIP_TOP_AIR.sum(), SKIP_BUILDERS.sum(), SKIP_RIVERS.sum(), SKIP_OTHER.sum(), SKIP_BUSY.sum(), PREP_NANOS.sum() / 1.0e6 / gpuChunks, GPU_NANOS.sum() / 1.0e6 / gpuChunks, split,
+         SET_BLOCKS.sum(), SKIP_SPECIAL.sum(),
+         com.wgaccel.gpu.SurfaceGpu.UNSETTLED.sum() == 0 ? "" : String.format(Locale.ROOT, " (%,d of them with heights that did not settle)", com.wgaccel.gpu.SurfaceGpu.UNSETTLED.sum()),
+         SKIP_TOP_AIR.sum(), SKIP_BUILDERS.sum(), SKIP_RIVERS.sum(), SKIP_OTHER.sum(), SKIP_BUSY.sum(), PREP_NANOS.sum() / 1.0e6 / gpuChunks, GPU_NANOS.sum() / 1.0e6 / gpuChunks, split,
          WRITE_NANOS.sum() / 1.0e6 / Math.max(1, WRITTEN.sum()), checked == 0 ? "" : String.format(Locale.ROOT, ", the whole surface step of checked chunks %.2f ms",
             CPU_NANOS.sum() / 1.0e6 / checked)) + (p != null && p.batcher() != null ? p.batcher().summary() : "") + SurfaceAhead.summary()
             + com.wgaccel.gpu.GpuQueue.summary()

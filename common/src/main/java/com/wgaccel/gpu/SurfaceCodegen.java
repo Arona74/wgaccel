@@ -72,6 +72,13 @@ public final class SurfaceCodegen {
    private String earlyStrataFastPath = null;
 
    private final ColumnConditions columns;
+   /** The tree has Natural Philosophy's conditions that read the chunk as the column loop leaves it ({@link NaturalPhilosophy}). */
+   private boolean live;
+
+   /** Whether the kernel surfaceFloors is in {@link #productionSource} and has to run before surfaceBlocks. */
+   public boolean live() {
+      return this.live;
+   }
 
    /** The column conditions the tree reads (answered per column on the CPU, in minBase's high bits), null when none. */
    public ColumnConditions columns() {
@@ -438,8 +445,16 @@ WGA_RULE_BAD
       return this.noises.permutations();
    }
 
+   /** The debug checks' kernels do not follow the chunk's changes (the sampled checks of the surface itself do). */
+   private void noLive() {
+      if (this.live) {
+         throw new DensityCodegen.Unsupported("this check with Natural Philosophy's surface rules");
+      }
+   }
+
    /** The whole CUDA source: helpers, the tree and the check kernel surfaceCheck (one thread per recorded rule call). */
    public String source() {
+      this.noLive();
       return VanillaKernels.NOISE + VanillaKernels.RANDOM + HELPERS + this.code + """
          extern "C" __global__ void surfaceCheck(const int* calls, int count, const double* secondary, const float* strataDepth, const int* strataState,
                                                  const int* strataCount, int strataMax, const double* nd, const int* np, int* out) {
@@ -486,12 +501,14 @@ WGA_RULE_BAD
     * top is eroded badlands or a frozen ocean (vanilla's extensions, left to the CPU).
     */
    public String loopSource(SurfaceInputs inputs, int wayBelowMinY, int erodedBadlands, int frozenOcean, int deepFrozenOcean) {
+      this.noLive();
       return loopSource(inputs.helpers(), inputs.surfaceDepthCode(), this.code.toString(), this.root, wayBelowMinY, erodedBadlands, frozenOcean, deepFrozenOcean,
          this.firstFlags, -1);
    }
 
    /** Overload including {@code defaultBlockCode} (>= 0) for NS pillar writeback. */
    public String loopSource(SurfaceInputs inputs, int wayBelowMinY, int erodedBadlands, int frozenOcean, int deepFrozenOcean, int defaultBlockCode) {
+      this.noLive();
       return loopSource(inputs.helpers(), inputs.surfaceDepthCode(), this.code.toString(), this.root, wayBelowMinY, erodedBadlands, frozenOcean, deepFrozenOcean,
          this.firstFlags, defaultBlockCode);
    }
@@ -641,22 +658,38 @@ WGA_RULE_BAD
       return productionSource(inputHelpers, surfaceDepthCode, ruleCode, root, wayBelowMinY, erodedBadlands, frozenOcean, deepFrozenOcean, null, -1, -1, null);
    }
 
+   private String production(String inputHelpers, String surfaceDepthCode, String ruleCode, String root, int wayBelowMinY, int erodedBadlands, int frozenOcean,
+         int deepFrozenOcean, String firstFlags, int defaultBlockCode, int skipDefaultCode, String earlyStrataFastPath) {
+      String source = productionSource(inputHelpers, surfaceDepthCode, ruleCode, root, wayBelowMinY, erodedBadlands, frozenOcean, deepFrozenOcean, firstFlags,
+         defaultBlockCode, skipDefaultCode, earlyStrataFastPath);
+      if (!this.live) {
+         return source;
+      }
+
+      List<BlockState> made;
+      synchronized (this) {
+         made = List.copyOf(this.stateList);
+      }
+
+      return NaturalPhilosophy.live(source, root, made, this.strata60, FLAGS_60.equals(firstFlags) && earlyStrataFastPath != null);
+   }
+
    /** Overload preserving backward compatibility without NS pillar defaultBlock writeback. */
    public String productionSource(SurfaceInputs inputs, int wayBelowMinY, int erodedBadlands, int frozenOcean, int deepFrozenOcean) {
-      return productionSource(inputs.helpers(), inputs.surfaceDepthCode(), this.code.toString(), this.root, wayBelowMinY, erodedBadlands, frozenOcean,
+      return this.production(inputs.helpers(), inputs.surfaceDepthCode(), this.code.toString(), this.root, wayBelowMinY, erodedBadlands, frozenOcean,
          deepFrozenOcean, this.firstFlags, -1, -1, this.earlyStrataFastPath);
    }
 
    /** Overload specifying {@code defaultBlockCode} (>= 0) so pillar-placed stone ({@code kind == 6}) writes out. */
    public String productionSource(SurfaceInputs inputs, int wayBelowMinY, int erodedBadlands, int frozenOcean, int deepFrozenOcean, int defaultBlockCode) {
-      return productionSource(inputs.helpers(), inputs.surfaceDepthCode(), this.code.toString(), this.root, wayBelowMinY, erodedBadlands, frozenOcean,
+      return this.production(inputs.helpers(), inputs.surfaceDepthCode(), this.code.toString(), this.root, wayBelowMinY, erodedBadlands, frozenOcean,
          deepFrozenOcean, this.firstFlags, defaultBlockCode, -1, this.earlyStrataFastPath);
    }
 
    /** Overload including {@code skipDefaultCode} (>= 0) to skip redundant defaultBlock writes on kinds==2 voxels. */
    public String productionSource(SurfaceInputs inputs, int wayBelowMinY, int erodedBadlands, int frozenOcean, int deepFrozenOcean, int defaultBlockCode,
          int skipDefaultCode) {
-      return productionSource(inputs.helpers(), inputs.surfaceDepthCode(), this.code.toString(), this.root, wayBelowMinY, erodedBadlands, frozenOcean,
+      return this.production(inputs.helpers(), inputs.surfaceDepthCode(), this.code.toString(), this.root, wayBelowMinY, erodedBadlands, frozenOcean,
          deepFrozenOcean, this.firstFlags, defaultBlockCode, skipDefaultCode, this.earlyStrataFastPath);
    }
 
@@ -1250,6 +1283,62 @@ WGA_RULE_BAD
             body = line("return %s(c);", this.rule(field(node, "rule")));
          }
          case "WeightedRuleSource" -> body = this.bwgWeighted(node, kind);
+         // Natural Philosophy's rules (NPSurfaceRules' tryApply).
+         case "NPRuleSources$BilayerFillRuleSource" -> {
+            int range = (Integer)field(node, "secondaryDepthRange");
+            body = line("if (c.water %s (-2147483647 - 1)) return -1;", (Boolean)field(node, "land") ? "!=" : "==")
+               + line("if (c.stoneAbove <= 1) return %s(c);", this.rule(field(node, "topRule")))
+               + line("int k = %s;", range == 0 ? "0" : "sf_d2i(sf_map(c.secondary, -1.0, 1.0, 0.0, (double)" + range + "))")
+               + line("return c.stoneAbove <= 1 + %d + c.depth + k ? %s(c) : -1;", (Integer)field(node, "surfaceOffset"), this.rule(field(node, "defaultRule")));
+         }
+         case "NPRuleSources$HeightThresholdSelectorRuleSource" -> {
+            List<String> tests = new ArrayList<>();
+            for (Object threshold : (List<?>)field(node, "lowerThresholds")) {
+               tests.add("v > " + threshold);
+            }
+
+            body = line("int v = c.y + %s - c.depth * %d;", (Boolean)field(node, "addStoneDepth") ? "c.stoneAbove" : "0", (Integer)field(node, "surfaceDepthMultiplier"))
+               + this.selector(node, tests);
+         }
+         case "NPRuleSources$NoiseThresholdSelectorRuleSource" -> {
+            @SuppressWarnings("unchecked")
+            NormalNoise noise = this.random.getOrCreateNoise((ResourceKey<NormalNoise.NoiseParameters>)field(node, "noise"));
+            List<String> tests = new ArrayList<>();
+            for (Object threshold : (List<?>)field(node, "lowerThresholds")) {
+               tests.add("v > " + DensityCodegen.lit((Double)threshold));
+            }
+
+            body = line("double v = %s, (double)c.x, 0.0, (double)c.z);", this.noises.normalNoise(noise)) + this.selector(node, tests);
+         }
+         case "NPRuleSources$RandomThresholdSelectorRuleSource" -> {
+            Object factory = Mc.randomFactory(this.random, field(node, "randomName"));
+            if (!kind(factory).equals("XoroshiroRandomSource$XoroshiroPositionalRandomFactory")) {
+               throw new DensityCodegen.Unsupported("positional random " + kind(factory));
+            }
+
+            // RandomSource.nextDouble: the top 53 bits times 2^-53.
+            StringBuilder text = new StringBuilder(line("Xrs r = mc_random_at(mc_long_data(c.nd + %d), mc_long_data(c.nd + %d), c.x, c.y, c.z);",
+               this.noises.longData((Long)field(factory, "seedLo")), this.noises.longData((Long)field(factory, "seedHi"))));
+            text.append(line("double v = (double)(long long)(mc_next_long(r) >> 11) * 1.1102230246251565E-16;"));
+            List<?> thresholds = (List<?>)field(node, "lowerThresholds");
+            List<?> picked = (List<?>)field(node, "stateSet");
+            for (int i = 0; i < Math.min(thresholds.size(), picked.size()); i++) {
+               text.append(line("if (v > %s) return %d;", DensityCodegen.lit((Double)thresholds.get(i)), this.state((BlockState)picked.get(i))));
+            }
+
+            BlockState otherwise = (BlockState)((java.util.Optional<?>)field(node, "defaultState")).orElse(null);
+            body = text + line("return %d;", otherwise == null ? -1 : this.state(otherwise));
+         }
+         case "NPRuleSources$StoneDepthThresholdSelectorRuleSource" -> {
+            List<?> layers = (List<?>)field(node, "ruleset");
+            StringBuilder text = new StringBuilder(line("int v = -1;"));
+            for (int i = 0; i < layers.size(); i++) {
+               text.append(line("if (c.stoneAbove == %d) v = %s(c);", i + 1, this.rule(layers.get(i))));
+            }
+
+            body = text + line("return v >= 0 ? v : %s(c);", this.rule(field(node, "defaultRule")));
+         }
+         case "NPRuleSources$PassthroughRuleSource" -> body = line("return -1;");
          default -> throw new DensityCodegen.Unsupported("surface rule " + described(node, kind));
       }
 
@@ -1321,6 +1410,30 @@ WGA_RULE_BAD
       return line("double d = %s, (double)((float)c.x * %s), 0.0, (double)((float)c.z * %s)) * %d.0;", this.noises.normalNoise(noise), freq, freq, scale)
          + line("int k = (int)(((long long)c.y + (long long)sf_round(d)) %% %d);", period)
          + line("return c.np[%d + (k < 0 ? k + %d : k)];", at, period);
+   }
+
+   /** Natural Philosophy's selectors: the first rule whose test holds (cascade: the next ones too, until one answers), else the default rule. */
+   private String selector(Object node, List<String> tests) throws ReflectiveOperationException {
+      List<?> picked = (List<?>)field(node, "ruleset");
+      String otherwise = this.rule(field(node, "defaultRule"));
+      boolean cascade = (Boolean)field(node, "cascade");
+      StringBuilder text = new StringBuilder();
+      for (int i = 0; i < Math.min(tests.size(), picked.size()); i++) {
+         text.append(line(cascade ? "if (%s) { int w = %s(c); if (w >= 0) return w; }" : "if (%s) { int w = %s(c); return w >= 0 ? w : " + otherwise + "(c); }",
+            tests.get(i), this.rule(picked.get(i))));
+      }
+
+      return text + line("return %s(c);", otherwise);
+   }
+
+   /** Natural Philosophy's condition reads the chunk: the kernels then follow what the column loop changes in it. */
+   private String live(String body) {
+      if (this.strata60 && !STRATA_62) {
+         throw new DensityCodegen.Unsupported("Natural Philosophy's surface rules with FreeTerraForged 1.0.0060 and 1.0.0061");
+      }
+
+      this.live = true;
+      return body;
    }
 
    private static void bwgOnly(Object node, String kind) {
@@ -1530,6 +1643,13 @@ WGA_RULE_BAD
 
             yield line("return c.y + c.stoneAbove - 1 >= c.solidTop;");
          }
+         // Natural Philosophy's conditions (NPSurfaceConditions).
+         case "NPConditionSources$UnderwaterConditionSource" -> line("return c.water != (-2147483647 - 1)%s;",
+            (Boolean)field(node, "shallow") ? " && c.y + c.stoneAbove >= c.water - 6 - c.depth" : "");
+         case "NPConditionSources$CaveDepthConditionSource" -> this.live(line("return np_cave(c, %d);", (Integer)field(node, "depth")));
+         case "NPConditionSources$CliffConditionSource" -> this.live(line("return np_cliff(c);"));
+         case "NPConditionSources$FlatConditionSource" -> this.live(line("return c.npFlat != 0;"));
+         case "NPConditionSources$FlatLiquidConditionSource" -> this.live(line("return np_flat_liquid(c);"));
          // No Man's Land's conditions: two conditions both / either (Java's && and ||), the biome in any of its tags, and
          // its y test in floats (BelowOrEqualToYConditionSource.YCondition.compute: the offset added twice, as there).
          case "AndConditionSource", "OrConditionSource" -> {

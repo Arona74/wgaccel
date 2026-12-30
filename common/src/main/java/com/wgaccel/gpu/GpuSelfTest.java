@@ -261,6 +261,21 @@ public final class GpuSelfTest {
          + " folders: CUDA_PATH*, " + installs.getPath() + "/v*, PATH); install the CUDA Toolkit 12.x or start Java with -Dwgaccel.nvrtc=<path to nvrtc64_*.dll>";
    }
 
+   /** Why NVRTC does not load, null when it does. */
+   static String nvrtcFailure() {
+      configureNvrtc();
+      try (MemoryStack stack = MemoryStack.stackPush()) {
+         return NVRTC.nvrtcVersion(stack.mallocInt(1), stack.mallocInt(1)) == NVRTC_SUCCESS ? null : "nvrtcVersion failed";
+      } catch (Throwable failure) {
+         Throwable cause = failure;
+         while (cause.getCause() != null && cause.getCause() != cause) {
+            cause = cause.getCause();
+         }
+
+         return cause.getMessage() == null ? cause.toString() : cause.getMessage().lines().findFirst().orElse("").strip();
+      }
+   }
+
    /** The NVRTC builtins loaded ahead of NVRTC, kept loaded. */
    private static final List<org.lwjgl.system.SharedLibrary> BUILTINS = new ArrayList<>();
 

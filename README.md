@@ -113,6 +113,8 @@ Generating a chunk runs through several stages: biomes, 3D noise fill (stone, aq
 - **`0.76.2`:** Voxy LODs work again without FreeTerraForged (Conquest ReTerraForged and others). Far land for the beta of [AFAICS](https://github.com/Arona74/AFAICS).
 - **`0.76.3`:** FreeTerraForged `1.0.0086` to `1.0.0094` supported (its glaciers, waterfalls and river changes).
 - **`0.76.3`:** Voxy LODs: FreeTerraForged's glaciers keep their ice and snow in the detailed rings. The far rings and the horizon still show the land without its glaciers.
+- **`0.76.4`:** Natural Philosophy `4.1.0`: its surface rules run on the GPU, so the GPU surface stays on.
+- **`0.76.4`:** With `gpuBackend = CUDA` and no CUDA Toolkit installed, the GPU is used through OpenCL instead of not at all, and the message in chat says so.
 - **`0.74.15`:** Voxy LODs: floating mountain tops fixed. The far rings no longer write over the finer rings' chunks, and lower terrain clears the taller LOD terrain left above it. LODs made before keep them until `/wgaccel lod voxy reset`.
 - **`0.74.15`:** Voxy LODs: `voxyCoarseFar` (experimental, off by default) writes the far rings straight at Voxy's coarse levels. Measured on one world (FreeTerraForged `1.0.0081`, default rings, one run each): 3 min 28 s to 1 min 33 s, Voxy folder 3,014 MB to 320 MB.
 
@@ -165,6 +167,7 @@ WGAccel includes `[version_support]` checks (`warnUnsupportedVersions = true` by
 | **Oh The Biomes We've Gone** | `2.6.3`–`2.6.4`, `2.7.0` | Surface rules on the GPU |
 | **Exotic Worlds** | `1.4.6` | Exact parity in normal worlds; looped worlds fill on the CPU (their noises repeat with the loop) |
 | **CliffTree + Lithostitched** | `3.3` / `1.8.1` | Exact parity; terracotta bands on the GPU |
+| **Natural Philosophy + Lithostitched** | `4.1.0` / `1.8.1` | Surface rules on the GPU (not with FreeTerraForged `1.0.0060` and `1.0.0061`) |
 | **WWOO (William Wythers')** | `2.6.7` | Exact parity |
 | **Expanded Ecosphere** | `3.4.7` | Exact parity |
 | **Nature's Spirit + Lithostitched** | `2.3.1`–`2.4.3` / `1.8.0`–`1.8.1` | Exact parity (`NaturesSpiritPillars` accelerates pillar biomes) |

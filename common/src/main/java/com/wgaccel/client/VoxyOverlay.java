@@ -251,7 +251,7 @@ public final class VoxyOverlay {
 
    /** The GPU API the mod's GPU parts run on (OpenCL, CUDA, HIP), or "GPU off" (GpuBackend probes when loaded: only once running). */
    private static String api() {
-      return com.wgaccel.gpu.GpuDevice.running ? com.wgaccel.gpu.GpuBackend.name() : "GPU off";
+      return com.wgaccel.gpu.GpuDevice.running && (com.wgaccel.gpu.GpuBackend.missing == null || com.wgaccel.gpu.GpuBackend.OPENCL) ? com.wgaccel.gpu.GpuBackend.name() : "GPU off";
    }
 
    private static String label(int inner, VoxyProgress.Ring ring) {

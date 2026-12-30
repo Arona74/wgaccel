@@ -31,6 +31,9 @@ public final class GpuBackend {
     */
    public static final boolean TIMING = !HIP && !OPENCL;
 
+   /** What is missing for the backend that was asked for, for the players (null: nothing). OpenCL runs instead where it can. */
+   public static volatile String missing;
+
    private GpuBackend() {
    }
 
@@ -40,6 +43,19 @@ public final class GpuBackend {
       if (chosen.equals("cuda") && !CU.PRESENT || chosen.equals("hip") && !HipCalls.PRESENT) {
          reason += "; " + chosen.toUpperCase(Locale.ROOT) + " is not available on this Minecraft version yet, OpenCL instead";
          return "opencl";
+      }
+
+      // CUDA's driver comes with the card, its compiler only with the CUDA Toolkit: without it no GPU part could start (a
+      // Linux player with an RTX 3080 Ti, 30 Dec 2026: "through CUDA" in the chat, everything on the CPU).
+      String failure = chosen.equals("cuda") ? GpuSelfTest.nvrtcFailure() : null;
+      if (failure != null) {
+         missing = "CUDA is chosen, but the NVIDIA CUDA Toolkit was not found";
+         if (OpenCl.automaticDevicePresent()) {
+            reason += "; NVRTC did not load (" + failure + "), OpenCL instead";
+            return "opencl";
+         }
+
+         reason += "; NVRTC did not load, and OpenCL has no GPU to use instead (" + OpenCl.survey() + ")";
       }
 
       return chosen;

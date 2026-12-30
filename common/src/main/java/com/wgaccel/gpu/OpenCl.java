@@ -325,7 +325,8 @@ public final class OpenCl {
       boolean two = version.startsWith("OpenCL 2");
       boolean three = version.startsWith("OpenCL 3");
       long svm = two || three ? number(device, CL20.CL_DEVICE_SVM_CAPABILITIES) : 0L;
-      boolean generic = two || three && number(device, CL30.CL_DEVICE_GENERIC_ADDRESS_SPACE_SUPPORT) != 0L;
+      // -Dwgaccel.openclExplicit=true: as on NVIDIA's OpenCL, to test its translation on another card (with openclBuffers).
+      boolean generic = (two || three && number(device, CL30.CL_DEVICE_GENERIC_ADDRESS_SPACE_SUPPORT) != 0L) && !Boolean.getBoolean("wgaccel.openclExplicit");
       String extensions = text(device, CL_DEVICE_EXTENSIONS);
       // AMD's device name is the chip's (gfx1201); its board name is the card's (CL_DEVICE_BOARD_NAME_AMD).
       String board = extensions.contains("cl_amd_device_attribute_query") ? text(device, 0x4038).trim() : "";
@@ -978,6 +979,13 @@ public final class OpenCl {
             long made = clCreateKernel(info.program, info.name, error);
             if (error.get(0) != CL_SUCCESS) {
                return error.get(0);
+            }
+
+            if (checkLaunches && info.made.isEmpty()) {
+               // Its stack (with nested calls that take structs by value it can be large), for the logs.
+               LongBuffer memory = stack.callocLong(1);
+               clGetKernelWorkGroupInfo(made, chosen.id(), org.lwjgl.opencl.CL11.CL_KERNEL_PRIVATE_MEM_SIZE, memory, null);
+               com.wgaccel.WorldgenAccelerator.LOG.info("WGA GPU kernel {}: {} bytes of private memory per work item", info.name, memory.get(0));
             }
 
             info.made.add(made);

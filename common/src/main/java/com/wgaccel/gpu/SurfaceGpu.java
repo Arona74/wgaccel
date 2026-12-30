@@ -105,7 +105,7 @@ public final class SurfaceGpu {
          this.unsureDevice = device(4L * 256);
          this.indexDevice = device(4L * 256);
          this.unsureLayer = device(4L * 256 * max);
-         this.columnDepth = device(4L * 256);
+         this.columnDepth = device(4L * NaturalPhilosophy.DEPTH_INTS);
          this.columnSecondary = device(8L * 256);
          this.specialDevice = device(4L * 256);
          this.flagsHost = host(4L * 512);
@@ -211,6 +211,11 @@ public final class SurfaceGpu {
    private final long prepassBatch;
    private final long prepassWarpBatch;
    private final long blocksBatch;
+   /** {@link NaturalPhilosophy}'s kernel (0: not in this world's source). */
+   private final long floors;
+   private final long floorsBatch;
+   /** Chunks left to the CPU because their columns' heights did not settle in its rounds. */
+   public static final LongAdder UNSETTLED = new LongAdder();
    /** Longs per chunk in a batch's parameter table (see {@link #strataBatchSource}). */
    private static final int PARAMS = 24;
    public final LongAdder batches = new LongAdder();
@@ -277,7 +282,13 @@ public final class SurfaceGpu {
              if (t >= 256) return;
              prepassWarpScan(kinds, minY, height, tops[t], t, lane, above, below, water);
          """;
-      return bodies(source, "surfacePrepass", "surfaceBlocks") + """
+      String floors = "";
+      if (source.contains("void surfaceFloors(")) {
+         source = bodies(source, "surfaceFloors");
+         floors = FLOORS_ENTRIES;
+      }
+
+      return bodies(source, "surfacePrepass", "surfaceBlocks") + floors + """
          extern "C" __global__ void surfacePrepass(const unsigned char* kinds, int minY, int height, const int* tops, int minX, int minZ, const int* grid,
                                                    const int* g, long long zoomSeed, const double* ind, const int* inp, int* above, int* below,
                                                    int* water, int* columnDepth, double* columnSecondary, int* special) {
@@ -323,6 +334,26 @@ public final class SurfaceGpu {
          }
          """;
    }
+
+   /** {@link NaturalPhilosophy}'s kernel, the same way: one block of 256 threads per chunk, once per round. */
+   private static final String FLOORS_ENTRIES = """
+         extern "C" __global__ void surfaceFloors(int round, const unsigned char* kinds, int minY, int height, int minX, int minZ, const int* heights,
+                                                  const int* minBase, const int* above, const int* below, const int* water, int* columnDepth,
+                                                  const double* columnSecondary, const float* strataDepth, const int* strataState, const int* strataCount,
+                                                  int strataMax, const int* grid, const int* g, long long zoomSeed, const float* temperature,
+                                                  const int* modifier, const double* sd, const int* sp, const double* nd, const int* np, int* special) {
+             surfaceFloors_body(round, kinds, minY, height, minX, minZ, heights, minBase, above, below, water, columnDepth, columnSecondary, strataDepth,
+                                strataState, strataCount, strataMax, grid, g, zoomSeed, temperature, modifier, sd, sp, nd, np, special);
+         }
+         extern "C" __global__ void surfaceFloorsBatch(int round, const long long* jobs, int strataMax, const float* temperature, const int* modifier,
+                                                       const double* sd, const int* sp, const double* nd, const int* np) {
+             const long long* p = jobs + blockIdx.y * 24;
+             surfaceFloors_body(round, (const unsigned char*)p[11], (int)p[2], (int)p[3], (int)p[0], (int)p[1], (const int*)p[13], (const int*)p[14],
+                                (const int*)p[17], (const int*)p[18], (const int*)p[19], (int*)p[20], (const double*)p[21], (const float*)p[8],
+                                (const int*)p[9], (const int*)p[6], strataMax, (const int*)p[16], (const int*)p[15], p[4], temperature, modifier, sd, sp,
+                                nd, np, (int*)p[22]);
+         }
+         """;
 
    private static long align16(long bytes) {
       return (bytes + 15L) & ~15L;
@@ -430,7 +461,7 @@ public final class SurfaceGpu {
          this.above = device(4L * blocks * c);
          this.below = device(4L * blocks * c);
          this.water = device(4L * blocks * c);
-         this.columnDepth = device(4L * 256 * c);
+         this.columnDepth = device(4L * NaturalPhilosophy.DEPTH_INTS * c);
          this.columnSecondary = device(8L * 256 * c);
       }
    }
@@ -569,7 +600,7 @@ public final class SurfaceGpu {
          params.put(base + 17, lane.above + 4L * blocks * c);
          params.put(base + 18, lane.below + 4L * blocks * c);
          params.put(base + 19, lane.water + 4L * blocks * c);
-         params.put(base + 20, lane.columnDepth + 4L * 256 * c);
+         params.put(base + 20, lane.columnDepth + 4L * NaturalPhilosophy.DEPTH_INTS * c);
          params.put(base + 21, lane.columnSecondary + 8L * 256 * c);
          params.put(base + 22, lane.outSlabDevice + 4L * 256 * c);
          params.put(base + 23, lane.outSlabDevice + offOut + 2L * blocks * c);
@@ -620,6 +651,18 @@ public final class SurfaceGpu {
          block.put(5, stack.pointers(this.sp).address());
          block.put(6, stack.pointers(this.nd).address());
          block.put(7, stack.pointers(this.np).address());
+         if (this.floorsBatch != 0L) {
+            for (int round = 0; round < NaturalPhilosophy.LAUNCHES; round++) {
+               PointerBuffer floors = stack.mallocPointer(9);
+               floors.put(0, MemoryUtil.memAddress(stack.ints(round)));
+               for (int i = 0; i < 8; i++) {
+                  floors.put(i + 1, block.get(i));
+               }
+
+               GpuSelfTest.check(cuLaunchKernel(this.floorsBatch, 1, chunks, 1, 256, 1, 1, 0, lane.stream, floors, null), "cuLaunchKernel surfaceFloorsBatch");
+            }
+         }
+
          GpuSelfTest.check(cuLaunchKernel(this.blocksBatch, (256 * maxHeight + 255) / 256, chunks, 1, 256, 1, 1, 0, lane.stream, block, null),
             "cuLaunchKernel surfaceBlocksBatch");
          this.mark(lane.stream, lane.events, 4, timed, at);
@@ -680,6 +723,9 @@ public final class SurfaceGpu {
          boolean ok = true;
          for (int t = 0; t < 256 && ok; t++) {
             ok = (special.get(256 * c + t) & 1) == 0 && unsure.get(256 * c + t) == 0;
+            if (!ok && special.get(256 * c + t) >> 30 != 0) {
+               UNSETTLED.increment();
+            }
          }
 
          done[c] = ok;
@@ -769,6 +815,9 @@ public final class SurfaceGpu {
       this.prepass = function(this.productionModule, "surfacePrepass");
       this.prepassWarp = function(this.productionModule, "surfacePrepassWarp");
       this.blocks = function(this.productionModule, "surfaceBlocks");
+      boolean live = productionSource.contains("void surfaceFloors(");
+      this.floors = live ? function(this.productionModule, "surfaceFloors") : 0L;
+      this.floorsBatch = live ? function(this.productionModule, "surfaceFloorsBatch") : 0L;
       this.nd = upload(ruleNoise);
       this.np = upload(rulePermutations);
       this.ind = upload(inputNoise);
@@ -896,6 +945,18 @@ public final class SurfaceGpu {
          block.put(24, stack.pointers(this.np).address());
          block.put(25, stack.pointers(lane.specialDevice).address());
          block.put(26, stack.pointers(lane.outDevice).address());
+         if (this.floors != 0L) {
+            for (int round = 0; round < NaturalPhilosophy.LAUNCHES; round++) {
+               PointerBuffer floors = stack.mallocPointer(27);
+               floors.put(0, MemoryUtil.memAddress(stack.ints(round)));
+               for (int i = 0; i < 26; i++) {
+                  floors.put(i + 1, block.get(i));
+               }
+
+               GpuSelfTest.check(cuLaunchKernel(this.floors, 1, 1, 1, 256, 1, 1, 0, lane.stream, floors, null), "cuLaunchKernel surfaceFloors");
+            }
+         }
+
          GpuSelfTest.check(cuLaunchKernel(this.blocks, (n + 255) / 256, 1, 1, 256, 1, 1, 0, lane.stream, block, null), "cuLaunchKernel surfaceBlocks");
          if (timed) {
             GpuSelfTest.check(cuEventRecord(lane.events[3], lane.stream), "cuEventRecord");
@@ -925,6 +986,10 @@ public final class SurfaceGpu {
       for (int i = 0; i < 512; i++) {
          // special's bit 1 (the column is the CPU's), not its first-stone flags; unsure as it is.
          if ((i < 256 ? flags.get(i) & 1 : flags.get(i)) != 0) {
+            if (i < 256 && flags.get(i) >> 30 != 0) {
+               UNSETTLED.increment();
+            }
+
             return false;
          }
       }
