@@ -236,6 +236,7 @@ public final class GpuLight {
       GpuPrepare.Task prep = GpuPrepare.begin("light");
       long started = System.nanoTime();
       Thread t = new Thread(() -> {
+         prep.here();
          try {
             LightLut lut = new LightLut();
             LightGpu gpu = new LightGpu(GpuService.context(), lut.stateMeta, lut.stateShapes, lut.shapeMatrix, lut.shapeWords);

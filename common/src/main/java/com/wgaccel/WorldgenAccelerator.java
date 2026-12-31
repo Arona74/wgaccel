@@ -169,6 +169,15 @@ public final class WorldgenAccelerator {
       com.wgaccel.gen.GpuBiomes.start(level);
       com.wgaccel.gen.GpuLight.start(level);
       com.wgaccel.ftf.FtfRawBlocks.prepare(level);
+      // The ones the settings or the world leave out are listed as disabled (not the light: off unless asked for).
+      for (String name : new String[] {"erosion filter", "noise fill", "surface", "biomes"}) {
+         com.wgaccel.gpu.GpuPrepare.offUnlessBegun(name);
+      }
+
+      if (Config.GPU_TILE_NOISE.get() == Config.GpuFilterMode.OFF && level.getChunkSource().getGenerator().getClass().getName().contains("TerraForged")) {
+         com.wgaccel.gpu.GpuPrepare.offUnlessBegun("tile noise");
+      }
+
       try {
          com.wgaccel.gpu.GpuPrepare.await(180_000L);
       } catch (InterruptedException interrupted) {

@@ -231,6 +231,7 @@ public final class TileNoiseGpu {
    private static Object program(Object heightmap, GpuPrepare.Task given) {
       long epoch = EPOCH.get();
       GpuPrepare.Task task = given != null ? given : GpuPrepare.begin("tile noise");
+      task.here();
       try {
          Object made = PROGRAMS.get(heightmap);
          if (made == null) made = COMPILING.get(new HeightmapKey(heightmap, epoch), () -> {
@@ -252,9 +253,9 @@ public final class TileNoiseGpu {
             if (built instanceof Program abandoned && abandoned.buffers != null) abandoned.buffers.close();
             return FAILED;
          });
-         if (made == FAILED) task.failed("no program for this world (see log)"); else task.done();
+         if (made == FAILED) task.failed("no program for this world (see log)"); else if (made instanceof Program none && none.gpu == null) task.failed("no populator with a GPU version"); else task.done();
          return made;
-      } finally { BUILDING.remove(heightmap); }
+      } finally { GpuPrepare.elsewhere(); BUILDING.remove(heightmap); }
    }
 
    /** Release world-owned tables and buffers. Active jobs own leases until their final download/disposal finishes. */

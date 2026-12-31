@@ -15,9 +15,17 @@ public final class GpuPrepare {
       final long start = System.nanoTime();
       volatile long end;
       volatile String failure;
+      /** Whether a module of it was compiled, or loaded from the disk cache; neither: it was still there from the last world. */
+      volatile boolean compiled;
+      volatile boolean cached;
 
       Task(String name) {
          this.name = name;
+      }
+
+      /** The programs this thread loads from now on are this task's ({@link GpuPrepare#compiling}, {@link GpuPrepare#fromCache}). */
+      public void here() {
+         CURRENT.set(this);
       }
 
       public void done() {
@@ -31,6 +39,7 @@ public final class GpuPrepare {
    }
 
    private static final List<Task> TASKS = new CopyOnWriteArrayList<>();
+   private static final ThreadLocal<Task> CURRENT = new ThreadLocal<>();
    private static volatile long started;
 
    private GpuPrepare() {
@@ -48,6 +57,47 @@ public final class GpuPrepare {
       return task;
    }
 
+   /** The latest task of this name (for a thread that did not begin it), its programs loaded on this thread from now on. */
+   static void here(String name) {
+      CURRENT.remove();
+      for (Task task : TASKS) {
+         if (task.name.equals(name)) {
+            task.here();
+         }
+      }
+   }
+
+   static void elsewhere() {
+      CURRENT.remove();
+   }
+
+   /** The driver starts to compile a program on this thread. */
+   static void compiling() {
+      Task task = CURRENT.get();
+      if (task != null) {
+         task.compiled = true;
+      }
+   }
+
+   /** A program was loaded on this thread as the machine code kept on disk. */
+   static void fromCache() {
+      Task task = CURRENT.get();
+      if (task != null) {
+         task.cached = true;
+      }
+   }
+
+   /** Lists a program that does not run in this world, unless it was begun. */
+   public static void offUnlessBegun(String name) {
+      for (Task task : TASKS) {
+         if (task.name.equals(name)) {
+            return;
+         }
+      }
+
+      begin(name).failed("not in this world");
+   }
+
    /** Whether any task is still running (the loading screen shows the bar while so). */
    public static boolean active() {
       for (Task task : TASKS) {
@@ -57,16 +107,6 @@ public final class GpuPrepare {
       }
 
       return false;
-   }
-
-   /** Tasks finished (done or failed) out of all, 0 to 1. */
-   public static float progress() {
-      int done = 0;
-      for (Task task : TASKS) {
-         done += task.end != 0L ? 1 : 0;
-      }
-
-      return TASKS.isEmpty() ? 1.0f : (float)done / TASKS.size();
    }
 
    /** "Preparing the GPU: noise fill (12 s), erosion filter done": the running ones with their time, then the finished ones. */
@@ -79,7 +119,8 @@ public final class GpuPrepare {
          if (task.end == 0L) {
             text.append(String.format(Locale.ROOT, " (%d s)", (now - task.start) / 1_000_000_000L));
          } else {
-            text.append(task.failure == null ? " done" : " off");
+            text.append(task.failure != null ? " off" : String.format(Locale.ROOT, " %s in %.1f s", state(task) == State.COMPILED ? "compiled" : state(task) == State.CACHED ? "from the cache"
+               : "already loaded", (task.end - task.start) / 1.0e9));
          }
 
          separator = ", ";
@@ -88,8 +129,30 @@ public final class GpuPrepare {
       return text.toString();
    }
 
-   /** A task as the world-loading screen lists it: its name, whether it is done or failed, and its seconds so far or in all. */
-   public record Line(String name, boolean done, boolean failed, double seconds) {
+   /** Where a task's programs come from: PREPARING until the first is asked for; KEPT: still loaded from the last world. */
+   public enum State {
+      PREPARING, COMPILING, LOADING, COMPILED, CACHED, KEPT, OFF
+   }
+
+   private static State state(Task task) {
+      if (task.failure != null) {
+         return State.OFF;
+      }
+
+      // Read first: a task that ends meanwhile has its flags set by then.
+      boolean ended = task.end != 0L;
+      if (task.compiled) {
+         return ended ? State.COMPILED : State.COMPILING;
+      }
+
+      return task.cached ? (ended ? State.CACHED : State.LOADING) : ended ? State.KEPT : State.PREPARING;
+   }
+
+   /** A task as the world-loading screen lists it: its name, its state, and its seconds so far or in all. */
+   public record Line(String name, State state, double seconds) {
+      public boolean ended() {
+         return this.state.ordinal() >= State.COMPILED.ordinal();
+      }
    }
 
    /** The tasks in the order they began. */
@@ -98,7 +161,7 @@ public final class GpuPrepare {
       List<Line> lines = new java.util.ArrayList<>();
       for (Task task : TASKS) {
          long end = task.end;
-         lines.add(new Line(task.name, end != 0L && task.failure == null, task.failure != null, ((end != 0L ? end : now) - task.start) / 1.0e9));
+         lines.add(new Line(task.name, state(task), ((end != 0L ? end : now) - task.start) / 1.0e9));
       }
 
       return lines;

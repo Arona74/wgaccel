@@ -126,6 +126,7 @@ public final class Gpu implements AutoCloseable {
                image.put(0, bytes);
                PointerBuffer pointer = stack.mallocPointer(1);
                if (cuModuleLoadData(pointer, image) == CUDA_SUCCESS) {
+                  GpuPrepare.fromCache();
                   return pointer.get(0);
                }
             } finally {
@@ -168,6 +169,7 @@ public final class Gpu implements AutoCloseable {
                try {
                   image.put(0, bytes);
                   if (Hip.hipModuleLoadData(pointer, image) == Hip.hipSuccess) {
+                     GpuPrepare.fromCache();
                      return pointer.get(0);
                   }
                } finally {
@@ -182,6 +184,7 @@ public final class Gpu implements AutoCloseable {
             }
          }
 
+         GpuPrepare.compiling();
          ByteBuffer code = HipSelfTest.compile(source, name);
          try {
             Hip.check(Hip.hipModuleLoadData(pointer, code), "hipModuleLoadData");

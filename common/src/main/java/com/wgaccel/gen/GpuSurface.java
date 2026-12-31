@@ -227,6 +227,7 @@ public final class GpuSurface {
       com.wgaccel.gpu.GpuPrepare.Task task = com.wgaccel.gpu.GpuPrepare.begin("surface");
       Thread thread = new Thread(() -> {
          long start = System.nanoTime();
+         task.here();
          try {
             program = build(overworld);
             task.done();

@@ -773,7 +773,10 @@ public final class OpenCl {
       OpenClSource.Translated translated = OpenClSource.translate(source, !chosen.generic(), buffers);
       java.nio.file.Path cached = binaryPath(translated.text());
       long program = cached != null && java.nio.file.Files.exists(cached) ? fromBinary(cached) : 0L;
-      if (program == 0L) {
+      if (program != 0L) {
+         GpuPrepare.fromCache();
+      } else {
+         GpuPrepare.compiling();
          program = fromSource(translated.text(), name);
          if (cached != null) {
             keepBinary(program, cached);

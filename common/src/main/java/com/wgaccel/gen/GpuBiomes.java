@@ -201,6 +201,7 @@ public final class GpuBiomes {
       com.wgaccel.gpu.GpuPrepare.Task task = com.wgaccel.gpu.GpuPrepare.begin("biomes");
       Thread thread = new Thread(() -> {
          long start = System.nanoTime();
+         task.here();
          try {
             program = build(overworld.getChunkSource().randomState(), overworld.getChunkSource().getGenerator().getBiomeSource());
             task.done();

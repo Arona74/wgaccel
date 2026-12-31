@@ -64,7 +64,7 @@ final class OpenClSource {
       #define __popcll(x) ((int)popcount((ulong)(x)))
       #define __clz(x) ((int)clz((int)(x)))
       #define __clzll(x) ((int)clz((long)(x)))
-      #define __ffs(x) ((uint)(x) == 0u ? 0 : (int)ctz((uint)(x)) + 1)
+      #define __ffs(x) ((uint)(x) == 0u ? 0 : (int)popcount((uint)(x) ^ ((uint)(x) - 1u)))
       #define __ballot_sync(mask, predicate) 0u
       #define __shfl_sync(mask, value, source) (value)
       __attribute__((overloadable)) int wga_abs(int x) { return (int)abs(x); }

@@ -541,6 +541,13 @@ public final class GpuSelfTest {
             cached = directory.resolve(java.util.HexFormat.of().formatHex(digest.digest()) + (machineCode ? ".nvrtc.cubin" : ".ptx"));
             if (java.nio.file.Files.exists(cached)) {
                byte[] bytes = java.nio.file.Files.readAllBytes(cached);
+               // PTX is still to be translated by the driver.
+               if (machineCode) {
+                  GpuPrepare.fromCache();
+               } else {
+                  GpuPrepare.compiling();
+               }
+
                ByteBuffer ptx = MemoryUtil.memAlloc(bytes.length);
                ptx.put(0, bytes);
                return ptx;
@@ -550,6 +557,7 @@ public final class GpuSelfTest {
          }
       }
 
+      GpuPrepare.compiling();
       ByteBuffer ptx = compileFresh(source, name);
       if (cached != null) {
          try {

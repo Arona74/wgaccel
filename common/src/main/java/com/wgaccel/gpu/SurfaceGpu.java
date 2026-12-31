@@ -292,6 +292,12 @@ public final class SurfaceGpu {
          floors = FLOORS_ENTRIES;
       }
 
+      // The noise as real functions: NVIDIA's driver otherwise copies it into every rule that asks for one (a big mod mix
+      // on an RTX 5060 laptop: the rules' kernel 22.5 s to compile, 5.2 s so; no difference on AMD).
+      for (String name : new String[] {"mc_improved", "mc_perlin", "mc_normal"}) {
+         source = source.replace("__device__ double " + name + "(", "__device__ __noinline__ double " + name + "(");
+      }
+
       return bodies(source, "surfacePrepass", "surfaceBlocks") + floors + """
          extern "C" __global__ void surfacePrepass(const unsigned char* kinds, int minY, int height, const int* tops, int minX, int minZ, const int* grid,
                                                    const int* g, long long zoomSeed, const double* ind, const int* inp, int* above, int* below,

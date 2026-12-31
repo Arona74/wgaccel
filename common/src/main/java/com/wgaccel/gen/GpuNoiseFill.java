@@ -289,6 +289,7 @@ public final class GpuNoiseFill {
       com.wgaccel.gpu.GpuPrepare.Task task = com.wgaccel.gpu.GpuPrepare.begin("noise fill");
       Thread thread = new Thread(() -> {
          long start = System.nanoTime();
+         task.here();
          try {
             program = build(overworld);
             if (Config.GPU_LOOK_AHEAD.get() == Config.GpuFilterMode.ON && Config.GPU_NOISE_FILL.get() == Config.GpuFilterMode.ON) {
@@ -397,6 +398,7 @@ public final class GpuNoiseFill {
       com.wgaccel.gpu.GpuPrepare.Task task = com.wgaccel.gpu.GpuPrepare.begin("noise fill (" + Mc.path(level.dimension()) + ")");
       Thread thread = new Thread(() -> {
          long start = System.nanoTime();
+         task.here();
          try {
             Program built = build(level);
             OTHERS.put(built.random(), built);
@@ -407,7 +409,7 @@ public final class GpuNoiseFill {
             // A mod's own terrain in its own dimension (Create Riftborne's rift: its whole final density is its
             // shattered_pillars, worked out per block): that dimension fills on the CPU as it would without the mod, the
             // others keep theirs. Expected, so not a warning nor a chat message.
-            task.done();
+            task.failed(unsupported.kind);
             WorldgenAccelerator.LOG.info("WGA GPU noise fill: off in {}, its chunks fill on the CPU as usual (its density function kind {} has no GPU version)",
                name, unsupported.kind);
          } catch (Throwable failure) {

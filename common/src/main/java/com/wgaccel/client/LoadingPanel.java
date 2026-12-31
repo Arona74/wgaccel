@@ -15,8 +15,8 @@ import net.minecraft.network.chat.Component;
 
 /**
  * The world-loading screen's Worldgen Accelerator panels, for the whole screen (0.17.2): at the top the GPU programs'
- * bar, on the left the hardware and the mods that set the speed, on the right the GPU programs as a checklist (done,
- * still being made with its seconds, or off). Until 0.17.1 one centred line joined every program and ran off narrow
+ * bar, on the left the hardware and the mods that set the speed, on the right the GPU programs as a checklist (compiled,
+ * from the disk cache, still being made with its seconds, or disabled, each in its colour). Until 0.17.1 one centred line joined every program and ran off narrow
  * screens, and only while a program was still being made (from the disk cache: a flash of 0.4 s). Vanilla's chunk map
  * and percentage keep the middle.
  */
@@ -25,6 +25,7 @@ public final class LoadingPanel {
    private static final int GREY = 0xA0A0A0;
    private static final int HEADER = 0xFFD75F;
    private static final int DONE = 0x55FF55;
+   private static final int CACHED = 0x5FB4FF;
    private static final int RUNNING = 0xFFFF55;
    private static final int FAILED = 0xFF5555;
    private static final int MARGIN = 8;
@@ -64,18 +65,40 @@ public final class LoadingPanel {
    private static void top(Canvas canvas, Font font, int width) {
       List<GpuPrepare.Line> lines = GpuPrepare.lines();
       int done = 0;
+      int compiled = 0;
+      int cached = 0;
+      int off = 0;
+      boolean compiling = false;
       for (GpuPrepare.Line line : lines) {
-         done += line.done() || line.failed() ? 1 : 0;
+         done += line.ended() ? 1 : 0;
+         compiled += line.state() == GpuPrepare.State.COMPILED ? 1 : 0;
+         cached += line.state() == GpuPrepare.State.CACHED || line.state() == GpuPrepare.State.KEPT ? 1 : 0;
+         off += line.state() == GpuPrepare.State.OFF ? 1 : 0;
+         compiling |= line.state() == GpuPrepare.State.COMPILING;
       }
 
       double total = GpuPrepare.totalSeconds();
       String title = !gpuOn() ? "Worldgen Accelerator: CPU improvements only"
          : lines.isEmpty() ? "Worldgen Accelerator: waiting for the world"
          : total >= 0.0 ? String.format(Locale.ROOT, "Worldgen Accelerator: GPU ready in %.1f s", total)
-         : String.format(Locale.ROOT, "Worldgen Accelerator: preparing the GPU  %d / %d", done, lines.size());
+         : String.format(Locale.ROOT, "Worldgen Accelerator: %s  %d / %d", compiling ? "compiling GPU programs" : "loading GPU programs", done, lines.size());
       int centre = width / 2;
       int y = 10;
-      canvas.centeredText(font, title, centre, y, WHITE);
+      net.minecraft.network.chat.MutableComponent shown = Component.literal(title);
+      if (gpuOn() && total >= 0.0) {
+         // What it was: "(2 compiled, 3 cached, 1 disabled)", each in its programs' colour.
+         String separator = "  (";
+         for (Object[] part : new Object[][] {{compiled, " compiled", DONE}, {cached, " cached", CACHED}, {off, " disabled", FAILED}}) {
+            if ((Integer)part[0] > 0) {
+               shown.append(separator).append(Component.literal(part[0] + (String)part[1]).withStyle(style -> style.withColor((Integer)part[2])));
+               separator = ", ";
+            }
+         }
+
+         shown.append(")");
+      }
+
+      canvas.centeredText(font, shown, centre, y, WHITE);
       if (!gpuOn()) {
          return;
       }
@@ -86,9 +109,17 @@ public final class LoadingPanel {
       canvas.fill(left - 1, top - 1, left + barWidth + 1, top + 6, 0xFF808080);
       canvas.fill(left, top, left + barWidth, top + 5, 0xFF202020);
       // Programs give no progress while they compile: the finished share, plus a sweep so the bar visibly moves.
-      float progress = lines.isEmpty() ? 0.0f : GpuPrepare.progress();
+      float progress = lines.isEmpty() ? 0.0f : (float)done / lines.size();
       int filled = (int)(barWidth * progress);
-      canvas.fill(left, top, left + filled, top + 5, 0xFF3FAF5F);
+      // The finished programs' shares in their colours, in the order of the list.
+      int part = 0;
+      for (GpuPrepare.Line line : lines) {
+         if (line.ended() && part < done) {
+            canvas.fill(left + filled * part / done, top, left + filled * (part + 1) / done, top + 5, 0xFF000000 | colour(line.state()));
+            part++;
+         }
+      }
+
       if (GpuPrepare.active()) {
          long sweep = (System.nanoTime() - GpuPrepare.startedNanos()) / 20_000_000L % Math.max(1, barWidth - filled);
          canvas.fill(left + filled + (int)sweep, top, Math.min(left + barWidth, left + filled + (int)sweep + 12), top + 5, 0xFF7FD79F);
@@ -175,6 +206,16 @@ public final class LoadingPanel {
       return rows;
    }
 
+   /** Green compiled, blue from the cache, red disabled, yellow still being made. */
+   private static int colour(GpuPrepare.State state) {
+      return switch (state) {
+         case COMPILED -> DONE;
+         case CACHED, KEPT, LOADING -> CACHED;
+         case OFF -> FAILED;
+         case PREPARING, COMPILING -> RUNNING;
+      };
+   }
+
    /** The GPU programs as a checklist, its longest line ending at the right edge. */
    private static void right(Canvas canvas, Font font, int width, int y) {
       List<String> texts = new ArrayList<>();
@@ -187,13 +228,17 @@ public final class LoadingPanel {
          colours.add(GREY);
       } else {
          for (GpuPrepare.Line line : GpuPrepare.lines()) {
-            if (line.failed()) {
-               texts.add("✖ " + line.name() + "  off");
-               colours.add(FAILED);
-            } else {
-               texts.add((line.done() ? "✔ " : "… ") + line.name() + String.format(Locale.ROOT, "  %.1f s", line.seconds()));
-               colours.add(line.done() ? DONE : RUNNING);
-            }
+            String seconds = String.format(Locale.ROOT, " %.1f s", line.seconds());
+            texts.add(switch (line.state()) {
+               case PREPARING -> "… " + line.name() + "  preparing" + seconds;
+               case COMPILING -> "… " + line.name() + "  compiling" + seconds;
+               case LOADING -> "… " + line.name() + "  loading from cache" + seconds;
+               case COMPILED -> "✔ " + line.name() + "  compiled" + seconds;
+               case CACHED -> "✔ " + line.name() + "  cached" + seconds;
+               case KEPT -> "✔ " + line.name() + "  already loaded";
+               case OFF -> "✖ " + line.name() + "  disabled";
+            });
+            colours.add(colour(line.state()));
          }
       }
 

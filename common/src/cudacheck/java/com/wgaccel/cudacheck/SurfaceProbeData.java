@@ -47,8 +47,6 @@ public final class SurfaceProbeData {
       programs.put("fill", read(in, "fill"));
       for (Map.Entry<String, String> program : programs.entrySet()) {
          String text = CompileProbeData.translate(program.getValue());
-         // OpenCL C 1.2 has no ctz: AMD's compiler refuses it there.
-         text = text.replace("(int)ctz((uint)(x))", "(int)popcount(((uint)(x) & (0u - (uint)(x))) - 1u)");
          Files.writeString(out.resolve(program.getKey() + ".cl"), text);
          System.out.printf("%-14s %d functions and tables, %d characters%n", program.getKey(), items(program.getValue()).stream().filter(item -> name(item) != null).count(),
             program.getValue().length());

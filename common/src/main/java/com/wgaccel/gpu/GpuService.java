@@ -146,7 +146,9 @@ public final class GpuService {
          }
 
          this.context.complete(shared);
+         GpuPrepare.here("erosion filter");
          Gpu made = new Gpu(shared, ErosionKernels.SOURCE, "worldgen.cu");
+         GpuPrepare.elsewhere();
          if (GpuStreams.erosionStream) {
             // This thread's tier is the highest: FreeTerraForged's tile threads wait for these tiles.
             made.useStream(GpuStreams.create());
