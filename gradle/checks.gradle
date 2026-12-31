@@ -83,6 +83,42 @@ tasks.register('openClProbeJar', Jar) {
     }
 }
 
+// How long another PC's driver takes to compile the tile noise, whole and split (tools/compile-probe): `gradlew.bat
+// compileProbeJar -PprobeSources=<folder>` with old.cu, new.cu, fill.cu and surface.cu from logs/wgaccel, and values.txt
+// (the wgaccel-compileprobe-values.txt of a run on a card known to equal Java) once there is one.
+def compileProbeSources = project.findProperty('probeSources') ?: 'tools/compile-probe/sources'
+def compileProbeData = layout.buildDirectory.dir('compileprobe')
+tasks.register('compileProbeData', JavaExec) {
+    group = 'verification'
+    description = 'Makes the compile probe\'s programs.'
+    classpath = sourceSets.cudacheck.runtimeClasspath
+    mainClass = 'com.wgaccel.cudacheck.CompileProbeData'
+    args rootProject.file(compileProbeSources).path, compileProbeData.get().dir('compileprobe').asFile.path
+}
+
+tasks.register('compileProbeJar', Jar) {
+    group = 'verification'
+    description = 'Makes the standalone compile probe jar.'
+    dependsOn 'compileProbeData', 'cudacheckClasses'
+    archiveFileName = 'wgaccel-compileprobe.jar'
+    destinationDirectory = layout.buildDirectory.dir('libs')
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from(sourceSets.cudacheck.output) {
+        include 'com/wgaccel/cudacheck/CompileProbe.class', 'com/wgaccel/cudacheck/CompileProbe$*.class'
+    }
+    from compileProbeData
+    from(rootProject.file(compileProbeSources)) {
+        include 'values.txt'
+        into 'compileprobe'
+    }
+    from({ configurations.cudacheckRuntimeClasspath.filter { it.name.startsWith('lwjgl') }.collect { zipTree(it) } }) {
+        exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA', 'META-INF/MANIFEST.MF', 'module-info.class', 'META-INF/versions/**', 'org/lwjgl/cuda/**'
+    }
+    manifest {
+        attributes 'Main-Class': 'com.wgaccel.cudacheck.CompileProbe'
+    }
+}
+
 // The noise fill bench for another PC (`gradlew.bat fillCheckJar`): java -Dwgaccel.gpuBackend=opencl -Dwgaccel.gpuDevice=1
 // -Dwgaccel.logs=<instance logs> -Dwgaccel.veinDebug=true -jar wgaccel-fillcheck.jar. The mod's GPU classes and LWJGL only.
 tasks.register('fillCheckJar', Jar) {

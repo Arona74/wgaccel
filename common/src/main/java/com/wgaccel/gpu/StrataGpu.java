@@ -31,7 +31,7 @@ public final class StrataGpu {
 
    public StrataGpu(Object strataSource, SurfaceCodegen states) throws ReflectiveOperationException {
       NoiseCodegen codegen = new NoiseCodegen(pairs(NoiseUtil.GRAD_2D_24), pairs(NoiseUtil.CELL_2D), (float[])noiseUtil("SIN"), (Float)noiseUtil("radToIndex"));
-      String selector = codegen.function(SurfaceCodegen.field(strataSource, "selector"));
+      String selector = codegen.root(SurfaceCodegen.field(strataSource, "selector"), "fx", "fz", "0");
       List<?> sets = (List<?>)SurfaceCodegen.field(strataSource, "strata");
       this.quarts = quarts(strataSource);
       // The column's sample point and the layers' share of the height, as the rule makes them (see the class comment).
@@ -47,6 +47,7 @@ public final class StrataGpu {
       // s on an RX 9070 XT.
       int max = 1;
       List<String> bases = new ArrayList<>();
+      Map<Object, Integer> numbers = new java.util.IdentityHashMap<>();
       List<Integer> rows = new ArrayList<>();
       int[] counts = new int[sets.size()];
       int layerCount = 0;
@@ -73,12 +74,14 @@ public final class StrataGpu {
                }
             }
 
-            String base = codegen.function(noise);
-            if (!bases.contains(base)) {
-               bases.add(base);
+            Integer base = numbers.get(noise);
+            if (base == null) {
+               base = bases.size();
+               bases.add(codegen.root(noise, "fx", "fz", "row[3]"));
+               numbers.put(noise, base);
             }
 
-            rows.add(bases.indexOf(base));
+            rows.add(base);
             rows.add(factor == null ? 0 : 1);
             rows.add(factor == null ? 0 : Float.floatToRawIntBits(factor));
             rows.add(seed);
@@ -106,7 +109,7 @@ public final class StrataGpu {
       System.arraycopy(seeds, 0, this.table, head + rows.size(), seeds.length);
       StringBuilder cases = new StringBuilder();
       for (int i = 0; i < bases.size(); i++) {
-         cases.append("        case ").append(i).append(": v = ").append(bases.get(i)).append("(fx, fz, row[3], u, ns); break;\n");
+         cases.append("        case ").append(i).append(": v = ").append(bases.get(i)).append("; break;\n");
       }
 
       // table: the sets, the most layers, where the noises' seeds start; per set its layers and where they start; per
@@ -129,7 +132,7 @@ public final class StrataGpu {
          }
          __device__ __forceinline__ int st_index(float fx, float fz, int& u, const int* table) {
              const int* ns = table + table[2];
-             float sel = %1$s(fx, fz, 0, u, ns);
+             float sel = %1$s;
              int index = st_f2i(sel * (float)table[0]);
              index = min(table[0] - 1, index);
              %2$s

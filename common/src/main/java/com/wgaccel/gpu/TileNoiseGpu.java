@@ -525,23 +525,17 @@ public final class TileNoiseGpu {
       Object unusedErosion = com.wgaccel.ftf.FtfVersion.POPULATOR_EROSION ? null : etcodehome.freeterraforged.world.worldgen.noise.module.Noises.zero();
       // The world seed shuffles the terrain types: in an order of their own, so the program's text is every seed's (it
       // is kept compiled on disk by its text).
-      List<List<Object>> trees = new ArrayList<>();
+      Map<Object, String> shapes = new IdentityHashMap<>();
       for (Object populator : found) {
          List<Object> noises = new ArrayList<>();
          for (String part : parts) {
             noises.add(part(populator, part, unusedErosion));
          }
 
-         trees.add(noises);
+         shapes.put(populator, codegen.shape(noises));
       }
 
-      int[] order = codegen.order(trees);
-      Map<Object, Integer> places = new IdentityHashMap<>();
-      for (int i = 0; i < order.length; i++) {
-         places.put(found.get(i), order[i]);
-      }
-
-      found.sort(java.util.Comparator.comparing(places::get));
+      found.sort(java.util.Comparator.comparing(shapes::get));
       for (Object populator : found) {
          long[] cost = new long[4];
          try {
@@ -573,7 +567,7 @@ public final class TileNoiseGpu {
          Object populator = supported.get(i);
          chosen.add(populator);
          for (int k = 0; k < 4; k++) {
-            names.add(codegen.function(part(populator, parts[k], unusedErosion)));
+            names.add(codegen.root(part(populator, parts[k], unusedErosion), "x", "z", "seed"));
             rowCosts.add(cost[k]);
          }
       }
@@ -591,7 +585,7 @@ public final class TileNoiseGpu {
             }
 
             for (int k = 0; k < 4; k++) {
-               names.add(codegen.function(rows[k]));
+               names.add(codegen.root(rows[k], "x", "z", "seed"));
                rowCosts.add(cost[k]);
             }
 

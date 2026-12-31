@@ -84,7 +84,7 @@ final class TreeCheck {
       List<String> names = new ArrayList<>();
       int tops = 0;
       for (Object root : roots) {
-         names.add(codegen.function(root));
+         names.add(codegen.root(root, "x", "z", "seed"));
          tops += codegen.isChild(root) ? 0 : 1;
       }
 
@@ -178,7 +178,7 @@ final class TreeCheck {
                expected = noise.compute(xs.get(p), zs.get(p), seeds.get(p));
             } catch (RuntimeException failure) {
                if (failedRoots++ == 0) {
-                  WorldgenAccelerator.LOG.warn("WGA GPU tree check: Java failed on {} ({}): {}", codegen.function(root), kind, failure.toString());
+                  WorldgenAccelerator.LOG.warn("WGA GPU tree check: Java failed on {} ({}): {}", "node " + codegen.id(root), kind, failure.toString());
                }
 
                break;
@@ -193,7 +193,7 @@ final class TreeCheck {
                   rootDiffers = true;
                   tally[1]++;
                   if (firsts.size() < 8) {
-                     firsts.add(String.format(Locale.ROOT, "%s (%s) at (%s, %s) seed %d: java %s, gpu %s", codegen.function(root), kind, xs.get(p), zs.get(p),
+                     firsts.add(String.format(Locale.ROOT, "%s (%s) at (%s, %s) seed %d: java %s, gpu %s", "node " + codegen.id(root), kind, xs.get(p), zs.get(p),
                         seeds.get(p), expected, actual));
                   }
                }

@@ -283,7 +283,7 @@ public final class TreeCodegenCheck {
       roots.sort(Comparator.comparingInt(codegen::id));
       List<String> names = new ArrayList<>();
       for (Object root : roots) {
-         names.add(codegen.function(root));
+         names.add(codegen.root(root, "x", "z", "seed"));
       }
 
       String source = codegen.source(names);

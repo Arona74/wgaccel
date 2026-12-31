@@ -1,6 +1,7 @@
 package com.wgaccel.gpu;
 
 import com.wgaccel.platform.Names;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import java.lang.reflect.Method;
 import java.lang.reflect.RecordComponent;
 import java.util.Collections;
@@ -18,6 +19,11 @@ import java.util.Set;
  * (minValue, maxValue) are worked out once here with the same float operations and written in as exact hex floats.
  * {@code u} is set when a pow result might round differently from Java's (see {@link NoiseKernels#TREES}); such values
  * are worked out on the CPU instead.
+ * <p>
+ * A function's text holds only what the node is, not which node it is: the seeds of a node and of everything below it are
+ * one block of ints, {@code ns} points at the block, and a call hands a child its part of it ({@code ns + 5}). Nodes that
+ * differ only in their seeds so share one function (FreeTerraForged's terrain: 770 nodes, 436 functions), which
+ * is that much less for the driver to compile.
  * <p>
  * The seeds ({@link #seeds}) are not in the text but read from the array {@code ns}: the compiled program is kept on disk
  * by its text, and with the world's seed in it every new world compiled it again (31 Dec 2026: 9 s on an RX 9070 XT, 26 s
@@ -37,14 +43,41 @@ public final class NoiseCodegen {
       }
    }
 
+   /** A node's function (or a domain's two) and the seeds of the node and everything below it, as the function reads them. */
+   private record Emitted(String[] names, int[] seeds) {
+   }
+
+   /** The seeds of the node being written: its own and its children's blocks, each child's once. */
+   private static final class Block {
+      final IntArrayList seeds = new IntArrayList();
+      final Map<Object, Integer> children = new IdentityHashMap<>();
+
+      String at(Object child, int[] block) {
+         int at = this.children.computeIfAbsent(child, key -> {
+            int start = this.seeds.size();
+            this.seeds.addElements(start, block);
+            if (this.seeds.size() > MAX_SEEDS) {
+               throw new Unsupported("over " + MAX_SEEDS + " seeds in one tree");
+            }
+
+            return start;
+         });
+         return block.length == 0 || at == 0 ? "ns" : "ns + " + at;
+      }
+   }
+
+   private static final int MAX_SEEDS = 1 << 18;
+   private final Map<Object, Emitted> emitted = new IdentityHashMap<>();
+   /** The names of the functions and constant arrays already written, by their text. */
+   private final Map<String, String[]> written = new HashMap<>();
+   private final IntArrayList seeds = new IntArrayList();
+   private Block block;
    private final Map<Object, Integer> ids = new IdentityHashMap<>();
    private final Map<Object, String> failed = new IdentityHashMap<>();
-   private final Map<Object, String[]> domains = new IdentityHashMap<>();
    private final Map<Object, Long> costs = new IdentityHashMap<>();
    private final Set<Object> children = Collections.newSetFromMap(new IdentityHashMap<>());
    private final StringBuilder code = new StringBuilder();
    private final String tables;
-   private final List<Integer> seeds = new java.util.ArrayList<>();
    private int next;
    private int arrays;
 
@@ -68,116 +101,50 @@ public final class NoiseCodegen {
    }
 
    /**
-    * Ranks for groups of trees that depend on the trees only, not on the order of the groups or the world seed: to put
-    * them in an order of their own when the list they come from is shuffled by the seed (FreeTerraForged's terrain types).
-    * First by the code a group would get alone; groups with the same code by which of their nodes other groups use too, as
-    * a shared node is emitted once; groups still alike after that are interchangeable, and one is put first.
+    * The code these trees would get alone, the same for every world seed: to put groups of trees in an order of their own
+    * when the list they come from is shuffled by the seed (FreeTerraForged's terrain types). Groups with the same shape
+    * give the same text either way round.
     */
-   public int[] order(List<? extends List<?>> groups) throws ReflectiveOperationException {
-      int n = groups.size();
-      List<List<Object>> nodes = new java.util.ArrayList<>();
-      List<String> keys = new java.util.ArrayList<>();
-      Map<Object, List<int[]>> users = new IdentityHashMap<>();
-      for (int g = 0; g < n; g++) {
-         List<Object> emitted = new java.util.ArrayList<>();
-         keys.add(this.shape(groups.get(g), emitted));
-         nodes.add(emitted);
-         for (int at = 0; at < emitted.size(); at++) {
-            users.computeIfAbsent(emitted.get(at), node -> new java.util.ArrayList<>()).add(new int[] {g, at});
-         }
-      }
-
-      int[] ranks = ranks(keys);
-      while (true) {
-         int classes = -1;
-         for (int now = distinct(ranks); now != classes; now = distinct(ranks)) {
-            classes = now;
-            List<String> refined = new java.util.ArrayList<>();
-            for (int g = 0; g < n; g++) {
-               StringBuilder key = new StringBuilder(String.format(java.util.Locale.ROOT, "%06d", ranks[g]));
-               for (Object node : nodes.get(g)) {
-                  List<String> shared = new java.util.ArrayList<>();
-                  for (int[] user : users.get(node)) {
-                     shared.add(ranks[user[0]] + ":" + user[1]);
-                  }
-
-                  java.util.Collections.sort(shared);
-                  key.append(shared);
-               }
-
-               refined.add(key.toString());
-            }
-
-            ranks = ranks(refined);
-         }
-
-         if (classes == n) {
-            return ranks;
-         }
-
-         // Alike: the first of the lowest such rank goes before the others, then what shares nodes with it is told apart.
-         int[] count = new int[2 * n + 1];
-         for (int rank : ranks) {
-            count[rank]++;
-         }
-
-         int first = -1;
-         for (int g = 0; g < n; g++) {
-            if (count[ranks[g]] > 1 && (first < 0 || ranks[g] < ranks[first])) {
-               first = g;
-            }
-         }
-
-         int tied = ranks[first];
-         for (int g = 0; g < n; g++) {
-            if (g != first && ranks[g] >= tied) {
-               ranks[g]++;
-            }
-         }
-      }
-   }
-
-   /** Each key's place among the distinct keys in order. */
-   private static int[] ranks(List<String> keys) {
-      List<String> distinct = keys.stream().distinct().sorted().toList();
-      return keys.stream().mapToInt(key -> java.util.Collections.binarySearch(distinct, key)).toArray();
-   }
-
-   private static int distinct(int[] ranks) {
-      return (int)java.util.Arrays.stream(ranks).distinct().count();
-   }
-
-   /** The code these nodes would get alone, the same for every world seed, and the nodes in the order it has them. */
-   private String shape(List<?> nodes, List<Object> emitted) throws ReflectiveOperationException {
+   public String shape(List<?> nodes) throws ReflectiveOperationException {
       NoiseCodegen alone = new NoiseCodegen(this.tables);
       for (Object node : nodes) {
          try {
-            alone.code.append(alone.function(node)).append('\n');
+            alone.code.append(alone.root(node, "x", "z", "seed")).append('\n');
          } catch (Unsupported missing) {
             alone.code.append("no ").append(missing.kind).append('\n');
          }
       }
 
-      alone.ids.entrySet().stream().sorted(Map.Entry.comparingByValue()).forEach(entry -> emitted.add(entry.getKey()));
       return alone.code.toString();
    }
 
-   /** The array ns every node function and kernel takes: the seeds of the nodes emitted so far. */
+   /** The array ns the kernels take: the seeds of the {@link #root} calls made so far. */
    public int[] seeds() {
-      return this.seeds.isEmpty() ? new int[1] : this.seeds.stream().mapToInt(Integer::intValue).toArray();
+      return this.seeds.isEmpty() ? new int[1] : this.seeds.toIntArray();
    }
 
-   /** A seed as an expression reading it from {@link #seeds}. */
+   /**
+    * A kernel's call of a tree at (x, z, seed), given as C expressions, with u and ns in scope. Each one adds the tree's
+    * seeds to {@link #seeds} (also for a tree called before: the text must not tell which trees are the same object).
+    */
+   public String root(Object node, String x, String z, String seed) throws ReflectiveOperationException {
+      Emitted function = this.emit(node);
+      int at = function.seeds.length == 0 ? 0 : this.seeds.size();
+      this.seeds.addElements(this.seeds.size(), function.seeds);
+      return function.names[0] + "(" + x + ", " + z + ", " + seed + ", u, ns" + (at == 0 ? "" : " + " + at) + ")";
+   }
+
+   /** A seed as an expression reading it from the node's block. */
    private String seed(Map<String, Object> c, String name) {
-      this.seeds.add((Integer)c.get(name));
-      return "ns[" + (this.seeds.size() - 1) + "]";
+      this.block.seeds.add((int)(Integer)c.get(name));
+      return "ns[" + (this.block.seeds.size() - 1) + "]";
    }
 
    /**
     * The whole CUDA source: the leaf noises, the tables, the helpers, every node emitted so far and the check kernel
-    * (row first + blockIdx.y is rootFunctions' entry; points from offset on; out and unsure point at the first row).
+    * (row first + blockIdx.y is the entry of roots, {@link #root} calls at x, z, seed; points from offset on; out and unsure point at the first row).
     */
-   public String source(List<String> rootFunctions) {
+   public String source(List<String> roots) {
       StringBuilder kernel = new StringBuilder("""
          extern "C" __global__ void treeCheck(const float* xs, const float* zs, const int* seeds, int points, int first, int offset, float* out,
                                               int* unsure, const int* ns) {
@@ -190,8 +157,8 @@ public final class NoiseCodegen {
              float v;
              switch (first + (int)blockIdx.y) {
          """);
-      for (int i = 0; i < rootFunctions.size(); i++) {
-         kernel.append("    case ").append(i).append(": v = ").append(rootFunctions.get(i)).append("(x, z, seed, u, ns); break;\n");
+      for (int i = 0; i < roots.size(); i++) {
+         kernel.append("    case ").append(i).append(": v = ").append(roots.get(i)).append("; break;\n");
       }
 
       kernel.append("""
@@ -205,11 +172,15 @@ public final class NoiseCodegen {
          + NoiseKernels.JAVA_MATH + this.tables + NoiseKernels.TREES + this.code + kernel;
    }
 
-   /** The node's function name, emitting it and everything below it first; throws {@link Unsupported}. */
-   public String function(Object node) throws ReflectiveOperationException {
-      Integer id = this.ids.get(node);
-      if (id != null) {
-         return "n" + id;
+   /** Writes the node's function and everything below it, once; throws {@link Unsupported}. */
+   public void function(Object node) throws ReflectiveOperationException {
+      this.emit(node);
+   }
+
+   private Emitted emit(Object node) throws ReflectiveOperationException {
+      Emitted known = this.emitted.get(node);
+      if (known != null) {
+         return known;
       }
 
       String missing = this.failed.get(node);
@@ -217,16 +188,35 @@ public final class NoiseCodegen {
          throw new Unsupported(missing);
       }
 
+      Block outer = this.block;
+      this.block = new Block();
       try {
-         String body = this.body(node);
-         id = this.next++;
-         this.code.append("__device__ __noinline__ float n").append(id).append("(float x, float z, int seed, int& u, const int* ns) {\n").append(body).append("}\n");
-         this.ids.put(node, id);
-         return "n" + id;
+         String[] names = this.write("n", this.body(node));
+         Emitted made = new Emitted(names, this.block.seeds.toIntArray());
+         this.emitted.put(node, made);
+         this.ids.put(node, this.ids.size());
+         return made;
       } catch (Unsupported unsupported) {
          this.failed.put(node, unsupported.kind);
          throw unsupported;
+      } finally {
+         this.block = outer;
       }
+   }
+
+   /** Writes a function per body (a node's one, a domain's two), unless the same text was written before; their names. */
+   private String[] write(String prefix, String... bodies) {
+      return this.written.computeIfAbsent(prefix + String.join("\0", bodies), key -> {
+         String name = prefix + this.next++;
+         String[] names = new String[bodies.length];
+         for (int i = 0; i < bodies.length; i++) {
+            names[i] = bodies.length == 1 ? name : name + (i == 0 ? "x" : "z");
+            this.code.append("__device__ __noinline__ float ").append(names[i]).append("(float x, float z, int seed, int& u, const int* ns) {\n")
+               .append(bodies[i]).append("}\n");
+         }
+
+         return names;
+      });
    }
 
    /** The node's function number (emission order: children before parents), or -1. */
@@ -295,7 +285,8 @@ public final class NoiseCodegen {
       }
 
       this.children.add(node);
-      return this.function(node) + "(" + x + ", " + z + ", " + seed + ", u, ns)";
+      Emitted function = this.emit(node);
+      return function.names[0] + "(" + x + ", " + z + ", " + seed + ", u, " + this.block.at(node, function.seeds) + ")";
    }
 
    private String call(Object node) throws ReflectiveOperationException {
@@ -348,8 +339,8 @@ public final class NoiseCodegen {
          case "ShiftSeed" -> line("return %s;", this.call(c.get("input"), "x", "z", "ftf_add(seed, " + this.seed(c, "shift") + ")"));
          case "Cache2d" -> line("return %s;", this.call(c.get("noise")));
          case "Warp" -> {
-            String[] domain = this.domain(c.get("domain"));
-            yield line("float wx = x + %s(x, z, seed, u, ns);", domain[0]) + line("float wz = z + %s(x, z, seed, u, ns);", domain[1])
+            String[] domain = this.domain(c.get("domain"), "x", "z");
+            yield line("float wx = x + %s;", domain[0]) + line("float wz = z + %s;", domain[1])
                + line("return %s;", this.call(c.get("input"), "wx", "wz", "seed"));
          }
          // Not one of FreeTerraForged's: 1.0.0083's climate warp (com.wgaccel.ftf.FtfClimateGpu.ClimateWarp).
@@ -549,13 +540,25 @@ public final class NoiseCodegen {
       throw new Unsupported("curve " + kind);
    }
 
-   /** The two offset functions (x, then z) of a Domain, emitting them and their nodes first. */
-   private String[] domain(Object domain) throws ReflectiveOperationException {
-      String[] known = this.domains.get(domain);
-      if (known != null) {
-         return known;
+   /** The calls of a Domain's two offset functions (x, then z) at (x, z), writing them and their nodes first. */
+   private String[] domain(Object domain, String x, String z) throws ReflectiveOperationException {
+      Emitted made = this.emitted.get(domain);
+      if (made == null) {
+         Block outer = this.block;
+         this.block = new Block();
+         try {
+            made = new Emitted(this.write("d", this.offsets(domain)), this.block.seeds.toIntArray());
+            this.emitted.put(domain, made);
+         } finally {
+            this.block = outer;
+         }
       }
 
+      String rest = "(" + x + ", " + z + ", seed, u, " + this.block.at(domain, made.seeds) + ")";
+      return new String[] {made.names[0] + rest, made.names[1] + rest};
+   }
+
+   private String[] offsets(Object domain) throws ReflectiveOperationException {
       String kind = kind(domain);
       Map<String, Object> c = components(domain);
       String offsetX;
@@ -572,17 +575,17 @@ public final class NoiseCodegen {
             offsetZ = angle + line("return ftf_sin(angle + %s) * %s;", lit(1.5708F), strength);
          }
          case "AddWarp" -> {
-            String[] a = this.domain(c.get("input1"));
-            String[] b = this.domain(c.get("input2"));
-            offsetX = line("return %s(x, z, seed, u, ns) + %s(x, z, seed, u, ns);", a[0], b[0]);
-            offsetZ = line("return %s(x, z, seed, u, ns) + %s(x, z, seed, u, ns);", a[1], b[1]);
+            String[] a = this.domain(c.get("input1"), "x", "z");
+            String[] b = this.domain(c.get("input2"), "x", "z");
+            offsetX = line("return %s + %s;", a[0], b[0]);
+            offsetZ = line("return %s + %s;", a[1], b[1]);
          }
          case "CompoundWarp" -> {
-            String[] a = this.domain(c.get("input1"));
-            String[] b = this.domain(c.get("input2"));
-            String warped = line("float ax = x + %s(x, z, seed, u, ns);", a[0]) + line("float az = z + %s(x, z, seed, u, ns);", a[1]);
-            offsetX = warped + line("return %s(ax, az, seed, u, ns);", b[0]);
-            offsetZ = warped + line("return %s(ax, az, seed, u, ns);", b[1]);
+            String[] a = this.domain(c.get("input1"), "x", "z");
+            String[] b = this.domain(c.get("input2"), "ax", "az");
+            String warped = line("float ax = x + %s;", a[0]) + line("float az = z + %s;", a[1]);
+            offsetX = warped + line("return %s;", b[0]);
+            offsetZ = warped + line("return %s;", b[1]);
          }
          case "DirectWarp" -> {
             offsetX = line("return 0.0f;");
@@ -591,19 +594,16 @@ public final class NoiseCodegen {
          default -> throw new Unsupported("domain " + kind);
       }
 
-      int id = this.next++;
-      String[] names = {"d" + id + "x", "d" + id + "z"};
-      this.code.append("__device__ __noinline__ float ").append(names[0]).append("(float x, float z, int seed, int& u, const int* ns) {\n").append(offsetX).append("}\n");
-      this.code.append("__device__ __noinline__ float ").append(names[1]).append("(float x, float z, int seed, int& u, const int* ns) {\n").append(offsetZ).append("}\n");
-      this.domains.put(domain, names);
-      return names;
+      return new String[] {offsetX, offsetZ};
    }
 
-   /** Emits a constant float array (before the function being built) and returns its name. */
+   /** Writes a constant float array (before the function being built), once, and returns its name. */
    private String constArray(float[] values) {
-      String name = "a" + this.arrays++;
-      this.code.append(array(name, values.length == 0 ? new float[] {0.0F} : values));
-      return name;
+      return this.written.computeIfAbsent("a" + java.util.Arrays.toString(values), key -> {
+         String name = "a" + this.arrays++;
+         this.code.append(array(name, values.length == 0 ? new float[] {0.0F} : values));
+         return new String[] {name};
+      })[0];
    }
 
    private static String array(String name, float[] values) {

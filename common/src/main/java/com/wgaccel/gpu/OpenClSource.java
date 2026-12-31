@@ -294,6 +294,8 @@ final class OpenClSource {
       }
    }
 
+   private static final Pattern NODE_SEEDS = Pattern.compile("\\bns\\b");
+
    /**
     * In segment, every call of a template with the callable as its first argument becomes a call of its copy for this
     * lambda (made once into code, the copies it calls first), with u added last; every call of the callable itself
@@ -314,10 +316,10 @@ final class OpenClSource {
                made.put(template.name(), copy);
                String body = specialize(template.body(), template.callable(), names, expression, templates, suffix, made, code);
                code.append(template.qualifiers()).append(template.type()).append(' ').append(copy).append('(').append(template.rest())
-                  .append(", int& u").append(expression.contains(", ns)") ? ", const int* ns" : "").append(") {").append(body).append("}\n");
+                  .append(", int& u").append(NODE_SEEDS.matcher(expression).find() ? ", const int* ns" : "").append(") {").append(body).append("}\n");
             }
 
-            out.append(segment, from, call.start()).append(copy).append('(').append(segment, call.end(), close).append(expression.contains(", ns)") ? ", u, ns)" : ", u)");
+            out.append(segment, from, call.start()).append(copy).append('(').append(segment, call.end(), close).append(NODE_SEEDS.matcher(expression).find() ? ", u, ns)" : ", u)");
             from = close + 1;
          }
 
