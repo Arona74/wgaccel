@@ -115,7 +115,7 @@ public final class ErosionFilterGpu {
                POOL.remove();
             }
 
-            if (!com.wgaccel.util.Interrupts.only(failure)) {
+            if (!(failure instanceof ErosionGridBatch.StillPreparing) && !com.wgaccel.util.Interrupts.only(failure)) {
                // An interrupt (Distant Horizons stopping its threads as a world closes) keeps the GPU filter on.
                disable(failure.toString());
             }

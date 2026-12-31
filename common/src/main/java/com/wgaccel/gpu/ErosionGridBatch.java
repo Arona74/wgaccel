@@ -22,6 +22,16 @@ import org.lwjgl.system.MemoryUtil;
 final class ErosionGridBatch {
    static final int MAX = 64;
    private static final long WAIT_SECONDS = 30L;
+   /** The wait while the GPU's programs compile: the driver may hold every launch back until they are done. */
+   private static final long PREPARING_SECONDS = 2L;
+
+   /** The GPU's programs are still compiling: this grid is FreeTerraForged's own, the GPU erosion stays on. */
+   static final class StillPreparing extends Exception {
+      StillPreparing() {
+         super("the GPU's programs are still compiling", null, false, false);
+      }
+   }
+
    private static final ConcurrentLinkedQueue<ErosionFilterGpu.Job> PENDING = new ConcurrentLinkedQueue<>();
    /** The GPU thread's buffers (only that thread touches them). */
    private static final ThreadLocal<Device> DEVICE = new ThreadLocal<>();
@@ -39,9 +49,22 @@ final class ErosionGridBatch {
       try {
          // Never forever (0.17.3: a world once did not finish closing; a stuck GPU must not hold a chunk up): past this
          // the grid is FreeTerraForged's own and the GPU erosion turns off.
-         job.done.get(WAIT_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
-      } catch (java.util.concurrent.TimeoutException late) {
-         throw new IllegalStateException("a batch did not finish in " + WAIT_SECONDS + " s");
+         // While the programs compile (77 s the first time on an RTX 5090, 31 Dec 2026; the filter turned off after 30) only
+         // this grid goes to the CPU, soon; the 30 s count from the end of the compiling.
+         for (long left = WAIT_SECONDS, preparing = 0L; ; ) {
+            try {
+               job.done.get(1L, java.util.concurrent.TimeUnit.SECONDS);
+               return;
+            } catch (java.util.concurrent.TimeoutException notYet) {
+               if (GpuPrepare.active()) {
+                  if (++preparing >= PREPARING_SECONDS) {
+                     throw new StillPreparing();
+                  }
+               } else if (--left <= 0L) {
+                  throw new IllegalStateException("a batch did not finish in " + WAIT_SECONDS + " s");
+               }
+            }
+         }
       } catch (ExecutionException failure) {
          throw failure.getCause() instanceof Exception exception ? exception : new IllegalStateException(failure.getCause());
       }

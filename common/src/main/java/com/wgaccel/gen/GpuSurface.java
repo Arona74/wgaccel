@@ -1267,7 +1267,10 @@ public final class GpuSurface {
          LevelChunkSection[][] neighborSections = new LevelChunkSection[9][];
          for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
-               neighborSections[(dx + 1) * 3 + (dz + 1)] = region.getChunk(centerCx + dx, centerCz + dz).getSections();
+               // As LevelReader.getNoiseBiome asks for it. None: a neighbour without its biomes yet, whose sections would all say
+               // plains; the region then answers from the biome source (Distant Horizons' regions, 3.5.0, 31 Dec 2026).
+               ChunkAccess neighbor = region.getChunk(centerCx + dx, centerCz + dz, net.minecraft.world.level.chunk.status.ChunkStatus.BIOMES, false);
+               neighborSections[(dx + 1) * 3 + (dz + 1)] = neighbor == null ? null : neighbor.getSections();
             }
          }
          for (int qx = 0; qx < 6; qx++) {
@@ -1283,13 +1286,18 @@ public final class GpuSurface {
                int prevSecIdx = -1;
                LevelChunkSection prevSec = null;
                for (int qy = 0; qy < sy; qy++) {
-                  int clampedQy = Mth.clamp(gy + qy, minQuartY, maxQuartY);
-                  int secIdx = (clampedQy >> 2) - minSec;
-                  if (secIdx != prevSecIdx) {
-                     prevSecIdx = secIdx;
-                     prevSec = colSections[secIdx];
+                  Holder<Biome> biome;
+                  if (colSections == null) {
+                     biome = region.getNoiseBiome(absQx, gy + qy, absQz);
+                  } else {
+                     int clampedQy = Mth.clamp(gy + qy, minQuartY, maxQuartY);
+                     int secIdx = (clampedQy >> 2) - minSec;
+                     if (secIdx != prevSecIdx) {
+                        prevSecIdx = secIdx;
+                        prevSec = colSections[secIdx];
+                     }
+                     biome = prevSec.getNoiseBiome(lqx, clampedQy & 3, lqz);
                   }
-                  Holder<Biome> biome = prevSec.getNoiseBiome(lqx, clampedQy & 3, lqz);
                   if (biome != last) {
                      last = biome;
                      lastId = registry.getId(biome.value());
