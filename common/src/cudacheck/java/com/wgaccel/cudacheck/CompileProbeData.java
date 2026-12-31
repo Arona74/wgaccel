@@ -44,7 +44,7 @@ public final class CompileProbeData {
    }
 
    /** As the mod gives it to a card without the generic address space (NVIDIA); every OpenCL 1.2 card takes it. */
-   private static String translate(String cuda) throws Exception {
+   static String translate(String cuda) throws Exception {
       Method translate = Class.forName("com.wgaccel.gpu.OpenClSource").getDeclaredMethod("translate", String.class, boolean.class, boolean.class);
       translate.setAccessible(true);
       Object translated = translate.invoke(null, cuda, true, false);

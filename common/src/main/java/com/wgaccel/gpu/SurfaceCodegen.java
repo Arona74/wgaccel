@@ -33,6 +33,8 @@ public final class SurfaceCodegen {
    private final StringBuilder code = new StringBuilder();
    private final Map<Object, String> rules = new IdentityHashMap<>();
    private final Map<Object, String> conditions = new IdentityHashMap<>();
+   /** Functions and tables already written, by their text without the name: big mod mixes repeat about half of them, and drivers compile each copy. */
+   private final Map<String, String> written = new java.util.HashMap<>();
    private final Map<BlockState, Integer> states = new IdentityHashMap<>();
    private final List<BlockState> stateList = new ArrayList<>();
    private final Map<String, Integer> kinds = new java.util.TreeMap<>();
@@ -1243,17 +1245,16 @@ WGA_RULE_BAD
             @SuppressWarnings("unchecked")
             NormalNoise noise = this.random.getOrCreateNoise((ResourceKey<NormalNoise.NoiseParameters>)field(node, "noise"));
             List<?> gradient = (List<?>)field(node, "gradient");
-            StringBuilder table = new StringBuilder("__device__ const int gradient").append(this.next).append('[').append(Math.max(1, gradient.size())).append("] = {");
+            StringBuilder table = new StringBuilder();
             for (int i = 0; i < gradient.size(); i++) {
                Object state = ((java.util.Optional<?>)gradient.get(i)).orElse(null);
                table.append(i == 0 ? "" : ", ").append(state == null ? -1 : this.state((BlockState)state));
             }
 
-            this.code.append(gradient.isEmpty() ? table.append("-1") : table).append("};\n");
             body = gradient.isEmpty() ? line("return -1;")
                : line("double d = %s, (double)c.x, (double)c.y, (double)c.z);", this.noises.normalNoise(noise))
                + line("int i = mc_floor((d + 1.0) / 2.0 * (double)%d);", gradient.size())
-               + line("return gradient%d[i < 0 ? 0 : i > %d ? %d : i];", this.next, gradient.size() - 1, gradient.size() - 1);
+               + line("return %s[i < 0 ? 0 : i > %d ? %d : i];", this.table("int", "gradient", gradient.size(), table), gradient.size() - 1, gradient.size() - 1);
          }
          // No Man's Land's StrataRuleSource: the clay band offset noise at the column (as Bandlands) times 4, rounded,
          // plus y picks an entry (floorMod), through its lowBiasHash when jumbled.
@@ -1264,20 +1265,19 @@ WGA_RULE_BAD
                throw new DensityCodegen.Unsupported("surface rule StrataRuleSource without entries");
             }
 
-            int id = this.next;
-            StringBuilder table = new StringBuilder("__device__ const int strata").append(id).append('[').append(entries.size()).append("] = {");
+            StringBuilder table = new StringBuilder();
             for (int i = 0; i < entries.size(); i++) {
                table.append(i == 0 ? "" : ", ").append(this.state((BlockState)entries.get(i)));
             }
 
-            this.code.append(table).append("};\n");
+            String name = this.table("int", "strata", entries.size(), table);
             String noise = this.noises.normalNoise(field(this.system, "clayBandsOffsetNoise"));
             String hash = (Boolean)field(node, "jumbleEntries")
                ? line("h ^= h >> 16;") + line("h = (int)((unsigned int)h * 2146121005u);") + line("h ^= h >> 15;")
                   + line("h = (int)((unsigned int)h * 2221713035u);") + line("h ^= h >> 16;")
                : "";
             body = line("int i = (int)sf_round(%s, (double)c.x, 0.0, (double)c.z) * 4.0);", noise) + line("int h = (int)((unsigned int)c.y + (unsigned int)i);")
-               + hash + line("return strata%d[((h %% %d) + %d) %% %d];", id, entries.size(), entries.size(), entries.size());
+               + hash + line("return %s[((h %% %d) + %d) %% %d];", name, entries.size(), entries.size(), entries.size());
          }
          case "BandsRuleSource" -> body = this.bwgBands(node);
          // Oh The Biomes We've Gone's BetweenRepeatingNoiseRange: it keeps the vanilla rule it stands for (a sequence of
@@ -1346,8 +1346,7 @@ WGA_RULE_BAD
          default -> throw new DensityCodegen.Unsupported("surface rule " + described(node, kind));
       }
 
-      String name = "r" + this.next++;
-      this.code.append("__device__ __noinline__ int ").append(name).append("(const SCtx& c) {\n").append(body).append("}\n");
+      String name = this.function("int", "r", body);
       this.rules.put(node, name);
       return name;
    }
@@ -1743,9 +1742,35 @@ WGA_RULE_BAD
             yield line("return ((c.colFlags >> %d) & 1u) != 0u;", bit);
          }
       };
-      String name = "q" + this.next++;
-      this.code.append("__device__ __noinline__ bool ").append(name).append("(const SCtx& c) {\n").append(body).append("}\n");
+      String name = this.function("bool", "q", body);
       this.conditions.put(node, name);
+      return name;
+   }
+
+   /** Writes a rule's or condition's function, or finds the one with the same body (its children come first, so equal trees end up as one); returns its name. */
+   private String function(String type, String prefix, String body) {
+      String known = this.written.get(type + body);
+      if (known != null) {
+         return known;
+      }
+
+      String name = prefix + this.next++;
+      this.code.append("__device__ __noinline__ ").append(type).append(' ').append(name).append("(const SCtx& c) {\n").append(body).append("}\n");
+      this.written.put(type + body, name);
+      return name;
+   }
+
+   /** Writes a table, or finds the one with the same values; returns its name. */
+   private String table(String type, String prefix, int size, CharSequence values) {
+      String key = type + " table " + values;
+      String known = this.written.get(key);
+      if (known != null) {
+         return known;
+      }
+
+      String name = prefix + this.next++;
+      this.code.append("__device__ const ").append(type).append(' ').append(name).append('[').append(size).append("] = {").append(values).append("};\n");
+      this.written.put(key, name);
       return name;
    }
 
@@ -1821,14 +1846,12 @@ WGA_RULE_BAD
          }
       }
 
-      String name = "m" + this.next++;
-      StringBuilder table = new StringBuilder("__device__ const unsigned int ").append(name).append('[').append(words).append("] = {");
+      StringBuilder table = new StringBuilder();
       for (int i = 0; i < words; i++) {
          table.append(i == 0 ? "" : ", ").append(Integer.toUnsignedString(mask[i])).append('u');
       }
 
-      this.code.append(table).append("};\n");
-      return name;
+      return this.table("unsigned int", "m", words, table);
    }
 
    private static String line(String format, Object... arguments) {

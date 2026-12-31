@@ -119,6 +119,36 @@ tasks.register('compileProbeJar', Jar) {
     }
 }
 
+// Which part of the surface program takes the driver's time: `gradlew.bat surfaceProbeJar -PprobeSources=<folder>` with
+// surface-old.cu, surface-new.cu, new.cu (tile noise) and fill.cu.
+def surfaceProbeData = layout.buildDirectory.dir('surfaceprobe')
+tasks.register('surfaceProbeData', JavaExec) {
+    group = 'verification'
+    description = 'Makes the surface compile probe\'s programs.'
+    classpath = sourceSets.cudacheck.runtimeClasspath
+    mainClass = 'com.wgaccel.cudacheck.SurfaceProbeData'
+    args rootProject.file(compileProbeSources).path, surfaceProbeData.get().dir('compileprobe').asFile.path
+}
+
+tasks.register('surfaceProbeJar', Jar) {
+    group = 'verification'
+    description = 'Makes the standalone surface compile probe jar.'
+    dependsOn 'surfaceProbeData', 'cudacheckClasses'
+    archiveFileName = 'wgaccel-surfaceprobe.jar'
+    destinationDirectory = layout.buildDirectory.dir('libs')
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from(sourceSets.cudacheck.output) {
+        include 'com/wgaccel/cudacheck/SurfaceProbe.class', 'com/wgaccel/cudacheck/CompileProbe.class', 'com/wgaccel/cudacheck/CompileProbe$*.class'
+    }
+    from surfaceProbeData
+    from({ configurations.cudacheckRuntimeClasspath.filter { it.name.startsWith('lwjgl') }.collect { zipTree(it) } }) {
+        exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA', 'META-INF/MANIFEST.MF', 'module-info.class', 'META-INF/versions/**', 'org/lwjgl/cuda/**'
+    }
+    manifest {
+        attributes 'Main-Class': 'com.wgaccel.cudacheck.SurfaceProbe'
+    }
+}
+
 // The noise fill bench for another PC (`gradlew.bat fillCheckJar`): java -Dwgaccel.gpuBackend=opencl -Dwgaccel.gpuDevice=1
 // -Dwgaccel.logs=<instance logs> -Dwgaccel.veinDebug=true -jar wgaccel-fillcheck.jar. The mod's GPU classes and LWJGL only.
 tasks.register('fillCheckJar', Jar) {

@@ -24,3 +24,12 @@ On Linux or macOS: `java -jar wgaccel-compileprobe.jar`.
 - Splitting is worth it if "at the same time (threads)" is clearly under 1.00 x the whole.
 - If only "(processes)" is under 1.00, the driver compiles one program at a time in a process.
 - Both "values" lines must say IDENTICAL.
+
+## Second test: the surface program
+
+`run-surface-probe.bat` with `wgaccel-surfaceprobe.jar` (same steps; send `wgaccel-surfaceprobe-result.txt`). On NVIDIA the
+surface program (a pack's surface rules) takes the longest to compile. This compiles it whole, cut into pieces, and with
+one part left out or compiled another way, to find the part that costs the time. It only compiles and runs nothing on the
+card. It takes under a minute on an RX 9070 XT, up to about fifteen on NVIDIA; after twelve minutes it skips the rest.
+
+On an AMD card the two "optimisation level" lines say "did not build": those options are NVIDIA's own.

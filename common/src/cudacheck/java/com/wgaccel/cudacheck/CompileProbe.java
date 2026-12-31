@@ -32,7 +32,7 @@ public final class CompileProbe {
    private static final int ROWS = 172;
    private static final int SEEDS = 1 << 14;
    private static final String OPTIONS = System.getProperty("probe.options", "") + " -cl-fp32-correctly-rounded-divide-sqrt";
-   private static PrintStream out = System.out;
+   static PrintStream out = System.out;
    private static long device;
    private static long context;
    private static String deviceName;
@@ -49,7 +49,16 @@ public final class CompileProbe {
          return;
       }
 
-      File file = new File("wgaccel-compileprobe-result.txt");
+      logged("wgaccel-compileprobe-result.txt", () -> run(args));
+   }
+
+   interface Work {
+      void run() throws Exception;
+   }
+
+   /** Runs it with {@link #out} going to the console and this file. */
+   static void logged(String name, Work work) throws Exception {
+      File file = new File(name);
       try (PrintStream result = new PrintStream(file, StandardCharsets.UTF_8)) {
          out = new PrintStream(new java.io.OutputStream() {
             @Override
@@ -65,7 +74,7 @@ public final class CompileProbe {
             }
          }, true, StandardCharsets.UTF_8);
          try {
-            run(args);
+            work.run();
          } catch (Throwable failure) {
             out.println("STOPPED: " + failure);
             for (StackTraceElement at : failure.getStackTrace()) {
@@ -77,6 +86,16 @@ public final class CompileProbe {
       System.out.println("Written to " + file.getAbsolutePath());
    }
 
+   /** Writes the PC's and card's names; opens the card (--device N, else the likeliest) and returns its number. */
+   static int start(String title, String[] args) {
+      out.println(title + ", Java " + System.getProperty("java.version") + ", " + System.getProperty("os.name") + ", "
+         + Runtime.getRuntime().availableProcessors() + " CPU threads, " + System.getenv("PROCESSOR_IDENTIFIER"));
+      int chosen = open(args.length > 1 && args[0].equals("--device") ? Integer.parseInt(args[1]) : -1);
+      out.println("Testing GPU " + chosen + ": " + deviceName);
+      out.println();
+      return chosen;
+   }
+
    private static void run(String[] args) throws Exception {
       if (args.length > 0 && args[0].equals("--values")) {
          open(-1);
@@ -84,12 +103,7 @@ public final class CompileProbe {
          return;
       }
 
-      out.println("WGA compile probe 1, Java " + System.getProperty("java.version") + ", " + System.getProperty("os.name") + ", "
-         + Runtime.getRuntime().availableProcessors() + " CPU threads, " + System.getenv("PROCESSOR_IDENTIFIER"));
-      int chosen = args.length > 0 && args[0].equals("--device") ? Integer.parseInt(args[1]) : -1;
-      chosen = open(chosen);
-      out.println("Testing GPU " + chosen + ": " + deviceName);
-      out.println();
+      int chosen = start("WGA compile probe 1", args);
 
       // The first build in a process also loads the compiler: not counted.
       out.printf(Locale.ROOT, "warm-up (a small part): %.1f s%n", timed(List.of("split8-7"), 1));
@@ -149,13 +163,17 @@ public final class CompileProbe {
       out.printf(Locale.ROOT, "%-52s %6.1f s (%.2f x the whole)%n", label, seconds, seconds / whole);
    }
 
-   private static double timed(List<String> names, int threads) throws Exception {
+   static double timed(List<String> names, int threads) throws Exception {
+      return timed(names, threads, "");
+   }
+
+   static double timed(List<String> names, int threads, String options) throws Exception {
       ExecutorService pool = Executors.newFixedThreadPool(threads);
       try {
          long start = System.nanoTime();
          List<Future<Long>> builds = new ArrayList<>();
          for (String name : names) {
-            builds.add(pool.submit(() -> build(name)));
+            builds.add(pool.submit(() -> build(name, options)));
          }
 
          for (Future<Long> build : builds) {
@@ -169,7 +187,7 @@ public final class CompileProbe {
    }
 
    /** From the first child's build start to the last one's end (Java's own start left out). */
-   private static double processes(List<String> names, int chosen) throws Exception {
+   static double processes(List<String> names, int chosen) throws Exception {
       List<Process> children = new ArrayList<>();
       for (String name : names) {
          children.add(new ProcessBuilder(System.getProperty("java.home") + File.separator + "bin" + File.separator + "java", "-cp",
@@ -273,13 +291,17 @@ public final class CompileProbe {
    }
 
    private static long build(String name) throws Exception {
+      return build(name, "");
+   }
+
+   private static long build(String name, String options) throws Exception {
       String text = text(name);
       text += "\n__constant long wga_probe_number = " + (new java.security.SecureRandom().nextLong() >>> 2) + "L;\n";
       try (MemoryStack stack = MemoryStack.stackPush()) {
          IntBuffer error = stack.mallocInt(1);
          long program = CL10.clCreateProgramWithSource(context, text, error);
          check(error.get(0), "clCreateProgramWithSource " + name);
-         int built = CL10.clBuildProgram(program, device, OPTIONS, null, 0L);
+         int built = CL10.clBuildProgram(program, device, (OPTIONS + " " + options).strip(), null, 0L);
          if (built != CL10.CL_SUCCESS) {
             PointerBuffer size = stack.mallocPointer(1);
             CL10.clGetProgramBuildInfo(program, device, CL10.CL_PROGRAM_BUILD_LOG, (ByteBuffer)null, size);
