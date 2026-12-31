@@ -33,3 +33,10 @@ one part left out or compiled another way, to find the part that costs the time.
 card. It takes under a minute on an RX 9070 XT, up to about fifteen on NVIDIA; after twelve minutes it skips the rest.
 
 On an AMD card the two "optimisation level" lines say "did not build": those options are NVIDIA's own.
+
+## Third test: the noise as functions
+
+`run-noise-probe.bat` with `wgaccel-fillprobe.jar` (same steps; send `wgaccel-fillprobe-result.txt`). It compiles the noise
+fill and the surface with the noise copied everywhere or kept as functions, and measures how fast the noise fill runs each
+way on eight chunks saved by the game ("blocks" must say IDENTICAL). Then it times the mod's other programs. Close other
+programs, and keep a laptop plugged in: this one measures speed. It takes about a minute on an RX 9070 XT.

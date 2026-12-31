@@ -18,6 +18,8 @@ public final class GpuPrepare {
       /** Whether a module of it was compiled, or loaded from the disk cache; neither: it was still there from the last world. */
       volatile boolean compiled;
       volatile boolean cached;
+      /** Another mod does this work itself. */
+      volatile boolean notNeeded;
 
       Task(String name) {
          this.name = name;
@@ -87,6 +89,13 @@ public final class GpuPrepare {
       }
    }
 
+   /** Lists a program whose work another mod does itself in this world: nothing is wrong. */
+   public static void notNeeded(String name) {
+      Task task = begin(name);
+      task.notNeeded = true;
+      task.done();
+   }
+
    /** Lists a program that does not run in this world, unless it was begun. */
    public static void offUnlessBegun(String name) {
       for (Task task : TASKS) {
@@ -119,7 +128,7 @@ public final class GpuPrepare {
          if (task.end == 0L) {
             text.append(String.format(Locale.ROOT, " (%d s)", (now - task.start) / 1_000_000_000L));
          } else {
-            text.append(task.failure != null ? " off" : String.format(Locale.ROOT, " %s in %.1f s", state(task) == State.COMPILED ? "compiled" : state(task) == State.CACHED ? "from the cache"
+            text.append(task.failure != null ? " off" : task.notNeeded ? " not needed" : String.format(Locale.ROOT, " %s in %.1f s", state(task) == State.COMPILED ? "compiled" : state(task) == State.CACHED ? "from the cache"
                : "already loaded", (task.end - task.start) / 1.0e9));
          }
 
@@ -129,14 +138,18 @@ public final class GpuPrepare {
       return text.toString();
    }
 
-   /** Where a task's programs come from: PREPARING until the first is asked for; KEPT: still loaded from the last world. */
+   /** Where a task's programs come from: PREPARING until the first is asked for; KEPT: still loaded from the last world; NOT_NEEDED: another mod does its work. */
    public enum State {
-      PREPARING, COMPILING, LOADING, COMPILED, CACHED, KEPT, OFF
+      PREPARING, COMPILING, LOADING, COMPILED, CACHED, KEPT, OFF, NOT_NEEDED
    }
 
    private static State state(Task task) {
       if (task.failure != null) {
          return State.OFF;
+      }
+
+      if (task.notNeeded) {
+         return State.NOT_NEEDED;
       }
 
       // Read first: a task that ends meanwhile has its flags set by then.

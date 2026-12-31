@@ -21,7 +21,7 @@ import java.util.concurrent.Future;
  * 14 threads at once (as C2ME's workers ask). For changing the fill's code against real data without a game run.
  */
 public final class FillBench {
-   private record Sample(FillGpu.Job job, byte[] codes, double[] noise, int[] permutations, int interpolators, int columns, float[] beardKernel,
+   record Sample(FillGpu.Job job, byte[] codes, double[] noise, int[] permutations, int interpolators, int columns, float[] beardKernel,
          byte[] game, String name) {
    }
 
@@ -413,7 +413,7 @@ public final class FillBench {
          chunks.get(), different.get() == 0 ? "all IDENTICAL to the game's" : different.get() + " DIFFER (" + batchDifferent.get() + " of them from batches)");
    }
 
-   private static Sample read(Path path) throws Exception {
+   static Sample read(Path path) throws Exception {
       try (DataInputStream in = new DataInputStream(new BufferedInputStream(Files.newInputStream(path)))) {
          int version = in.readInt();
          if (version < 1 || version > 3) {

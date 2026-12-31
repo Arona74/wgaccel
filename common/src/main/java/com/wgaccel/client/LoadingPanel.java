@@ -206,12 +206,13 @@ public final class LoadingPanel {
       return rows;
    }
 
-   /** Green compiled, blue from the cache, red disabled, yellow still being made. */
+   /** Green compiled, blue from the cache, red disabled, grey not needed (FreeTerraForged does it itself), yellow still being made. */
    private static int colour(GpuPrepare.State state) {
       return switch (state) {
          case COMPILED -> DONE;
          case CACHED, KEPT, LOADING -> CACHED;
          case OFF -> FAILED;
+         case NOT_NEEDED -> GREY;
          case PREPARING, COMPILING -> RUNNING;
       };
    }
@@ -237,6 +238,7 @@ public final class LoadingPanel {
                case CACHED -> "✔ " + line.name() + "  cached" + seconds;
                case KEPT -> "✔ " + line.name() + "  already loaded";
                case OFF -> "✖ " + line.name() + "  disabled";
+               case NOT_NEEDED -> "- " + line.name() + "  not needed (FTF)";
             });
             colours.add(colour(line.state()));
          }

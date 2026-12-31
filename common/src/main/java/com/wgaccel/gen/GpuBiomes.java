@@ -177,6 +177,7 @@ public final class GpuBiomes {
 
       if (com.wgaccel.ftf.FtfVersion.OWN_LOOPS && columnResolver(overworld)) {
          WorldgenAccelerator.LOG.info("WGA GPU biomes: off in this world (FreeTerraForged 1.0.0060 and later choose a chunk's biomes column by column on the CPU, and would not read the GPU's)");
+         com.wgaccel.gpu.GpuPrepare.notNeeded("biomes");
          return;
       }
 

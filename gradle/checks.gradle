@@ -149,6 +149,35 @@ tasks.register('surfaceProbeJar', Jar) {
     }
 }
 
+// The noise as real functions or copied, compile time and speed (tools/compile-probe): `gradlew.bat fillProbeJar
+// -PprobeSources=<a game's logs/wgaccel>` with its .cu files and noise fill samples 0 to 7.
+tasks.register('fillProbeJar', Jar) {
+    group = 'verification'
+    description = 'Makes the standalone noise probe jar.'
+    dependsOn 'cudacheckClasses', 'classes'
+    archiveFileName = 'wgaccel-fillprobe.jar'
+    destinationDirectory = layout.buildDirectory.dir('libs')
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from(sourceSets.cudacheck.output) {
+        include 'com/wgaccel/cudacheck/FillProbe.class', 'com/wgaccel/cudacheck/FillProbe$*.class', 'com/wgaccel/cudacheck/CompileProbe.class', 'com/wgaccel/cudacheck/CompileProbe$*.class',
+            'com/wgaccel/cudacheck/FillBench.class', 'com/wgaccel/cudacheck/FillBench$*.class'
+    }
+    from(sourceSets.main.output) {
+        include 'com/wgaccel/**'
+    }
+    from(rootProject.file(compileProbeSources)) {
+        include 'wgaccel-noise-fill.cu', 'wgaccel-surface.cu', 'wgaccel-surface-strata.cu', 'wgaccel-tile-noise.cu', 'wgaccel-biomes.cu'
+        include { it.name ==~ /wgaccel-noise-fill-sample-[0-7]\.bin/ }
+        into 'fillprobe'
+    }
+    from({ configurations.cudacheckRuntimeClasspath.filter { it.name.startsWith('lwjgl') }.collect { zipTree(it) } }) {
+        exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA', 'META-INF/MANIFEST.MF', 'module-info.class', 'META-INF/versions/**'
+    }
+    manifest {
+        attributes 'Main-Class': 'com.wgaccel.cudacheck.FillProbe'
+    }
+}
+
 // The noise fill bench for another PC (`gradlew.bat fillCheckJar`): java -Dwgaccel.gpuBackend=opencl -Dwgaccel.gpuDevice=1
 // -Dwgaccel.logs=<instance logs> -Dwgaccel.veinDebug=true -jar wgaccel-fillcheck.jar. The mod's GPU classes and LWJGL only.
 tasks.register('fillCheckJar', Jar) {
