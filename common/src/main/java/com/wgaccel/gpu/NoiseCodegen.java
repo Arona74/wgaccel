@@ -68,10 +68,87 @@ public final class NoiseCodegen {
    }
 
    /**
-    * The code these nodes would get alone, the same for every world seed: to put trees in an order of their own when the
-    * list they come from is shuffled by the seed (FreeTerraForged's terrain types).
+    * Ranks for groups of trees that depend on the trees only, not on the order of the groups or the world seed: to put
+    * them in an order of their own when the list they come from is shuffled by the seed (FreeTerraForged's terrain types).
+    * First by the code a group would get alone; groups with the same code by which of their nodes other groups use too, as
+    * a shared node is emitted once; groups still alike after that are interchangeable, and one is put first.
     */
-   public String shape(List<?> nodes) throws ReflectiveOperationException {
+   public int[] order(List<? extends List<?>> groups) throws ReflectiveOperationException {
+      int n = groups.size();
+      List<List<Object>> nodes = new java.util.ArrayList<>();
+      List<String> keys = new java.util.ArrayList<>();
+      Map<Object, List<int[]>> users = new IdentityHashMap<>();
+      for (int g = 0; g < n; g++) {
+         List<Object> emitted = new java.util.ArrayList<>();
+         keys.add(this.shape(groups.get(g), emitted));
+         nodes.add(emitted);
+         for (int at = 0; at < emitted.size(); at++) {
+            users.computeIfAbsent(emitted.get(at), node -> new java.util.ArrayList<>()).add(new int[] {g, at});
+         }
+      }
+
+      int[] ranks = ranks(keys);
+      while (true) {
+         int classes = -1;
+         for (int now = distinct(ranks); now != classes; now = distinct(ranks)) {
+            classes = now;
+            List<String> refined = new java.util.ArrayList<>();
+            for (int g = 0; g < n; g++) {
+               StringBuilder key = new StringBuilder(String.format(java.util.Locale.ROOT, "%06d", ranks[g]));
+               for (Object node : nodes.get(g)) {
+                  List<String> shared = new java.util.ArrayList<>();
+                  for (int[] user : users.get(node)) {
+                     shared.add(ranks[user[0]] + ":" + user[1]);
+                  }
+
+                  java.util.Collections.sort(shared);
+                  key.append(shared);
+               }
+
+               refined.add(key.toString());
+            }
+
+            ranks = ranks(refined);
+         }
+
+         if (classes == n) {
+            return ranks;
+         }
+
+         // Alike: the first of the lowest such rank goes before the others, then what shares nodes with it is told apart.
+         int[] count = new int[2 * n + 1];
+         for (int rank : ranks) {
+            count[rank]++;
+         }
+
+         int first = -1;
+         for (int g = 0; g < n; g++) {
+            if (count[ranks[g]] > 1 && (first < 0 || ranks[g] < ranks[first])) {
+               first = g;
+            }
+         }
+
+         int tied = ranks[first];
+         for (int g = 0; g < n; g++) {
+            if (g != first && ranks[g] >= tied) {
+               ranks[g]++;
+            }
+         }
+      }
+   }
+
+   /** Each key's place among the distinct keys in order. */
+   private static int[] ranks(List<String> keys) {
+      List<String> distinct = keys.stream().distinct().sorted().toList();
+      return keys.stream().mapToInt(key -> java.util.Collections.binarySearch(distinct, key)).toArray();
+   }
+
+   private static int distinct(int[] ranks) {
+      return (int)java.util.Arrays.stream(ranks).distinct().count();
+   }
+
+   /** The code these nodes would get alone, the same for every world seed, and the nodes in the order it has them. */
+   private String shape(List<?> nodes, List<Object> emitted) throws ReflectiveOperationException {
       NoiseCodegen alone = new NoiseCodegen(this.tables);
       for (Object node : nodes) {
          try {
@@ -81,6 +158,7 @@ public final class NoiseCodegen {
          }
       }
 
+      alone.ids.entrySet().stream().sorted(Map.Entry.comparingByValue()).forEach(entry -> emitted.add(entry.getKey()));
       return alone.code.toString();
    }
 

@@ -13,6 +13,8 @@ import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.DensityFunction;
+import net.minecraft.world.level.levelgen.PositionalRandomFactory;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.VerticalAnchor;
 import net.minecraft.world.level.levelgen.WorldGenerationContext;
@@ -72,6 +74,8 @@ public final class SurfaceCodegen {
    private String earlyStrataFastPath = null;
 
    private final ColumnConditions columns;
+   /** Lithostitched's visitor that gives a density function this world's noises, made at its first sample_density. */
+   private DensityFunction.Visitor densityWrapper;
    /** The tree has Natural Philosophy's conditions that read the chunk as the column loop leaves it ({@link NaturalPhilosophy}). */
    private boolean live;
 
@@ -1544,6 +1548,51 @@ WGA_RULE_BAD
          + line("return c.np[%d + (i < 0 ? i + %d : i)];", at, bands.length);
    }
 
+   /**
+    * Lithostitched's sample_density: a density function at the block, in a range. Its apply gives the function this world's
+    * noises (its own DensityFunctionWrapper), wraps it for the chunk's NoiseChunk and asks it as a single point, so only a
+    * FlatCache changes the answer ({@link DensityCodegen#flatCaches}). The range compares as Double.compareTo.
+    */
+   private String sampleDensity(Object node, String kind) throws ReflectiveOperationException {
+      if (!node.getClass().getName().startsWith("dev.worldgen.lithostitched.")) {
+         throw new DensityCodegen.Unsupported("surface condition " + described(node, kind));
+      }
+
+      boolean first = this.densityWrapper == null;
+      if (first) {
+         ClassLoader loader = node.getClass().getClassLoader();
+         long seed = (Long)Class.forName("dev.worldgen.lithostitched.duck.SeedAccessor", false, loader).getMethod("getSeed").invoke(this.random);
+         this.densityWrapper = (DensityFunction.Visitor)Class.forName("dev.worldgen.lithostitched.api.worldgen.util.DensityFunctionWrapper", true, loader)
+            .getConstructor(long.class, boolean.class, RandomState.class, PositionalRandomFactory.class)
+            .newInstance(seed, false, this.random, field(this.random, "random"));
+         this.noises.flatCaches();
+      }
+
+      String function = this.noises.function(((DensityFunction)field(node, "densityFunction")).mapAll(this.densityWrapper));
+      if (!this.noises.cellSamplers().isEmpty()) {
+         throw new DensityCodegen.Unsupported("surface condition " + described(node, kind) + " over FreeTerraForged's cells");
+      }
+
+      if (first) {
+         this.code.append(VanillaKernels.DENSITY);
+      }
+
+      this.code.append(this.noises.takeCode());
+      Object range = field(node, "range");
+      double min = ((Number)field(range, "minInclusive")).doubleValue();
+      double max = ((Number)field(range, "maxInclusive")).doubleValue();
+      if (Double.isNaN(min) || Double.isNaN(max)) {
+         throw new DensityCodegen.Unsupported("surface condition " + described(node, kind) + " with a NaN range");
+      }
+
+      // compareTo puts -0.0 below 0.0, and NaN above everything.
+      return line("DCtx d;") + line("d.cells = 0;") + line("d.point = 0;") + line("d.points = 0;") + line("d.grid = 0;") + line("d.x = c.x;") + line("d.y = c.y;") + line("d.z = c.z;") + line("d.nd = c.nd;") + line("d.np = c.np;")
+         + line("double v = %s(d);", function)
+         + (Double.doubleToRawLongBits(min) == 0L ? line("if (v == 0.0 && signbit(v)) return false;") : "")
+         + (Double.doubleToRawLongBits(max) == Long.MIN_VALUE ? line("if (v == 0.0 && !signbit(v)) return false;") : "")
+         + line("return v >= %s && v <= %s;", DensityCodegen.lit(min), DensityCodegen.lit(max));
+   }
+
    private String condition(Object node) throws ReflectiveOperationException {
       String known = this.conditions.get(node);
       if (known != null) {
@@ -1609,6 +1658,7 @@ WGA_RULE_BAD
             Object range = field(node, "threshold");
             yield line("return c.slope >= %d && c.slope <= %d;", (Integer)field(range, "minInclusive"), (Integer)field(range, "maxInclusive"));
          }
+         case "SampleDensityCondition" -> this.sampleDensity(node, kind);
          // Nature's Spirit 2.4's slope (cliff rock): the height difference north to south or west to east, either way, at
          // least this much; the neighbours clamped to the chunk as vanilla's steep test does.
          case "Slope" -> {

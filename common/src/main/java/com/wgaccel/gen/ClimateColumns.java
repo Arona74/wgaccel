@@ -299,8 +299,8 @@ public final class ClimateColumns {
          DIFFERENT.increment();
          disabled = true;
          WorldgenAccelerator.LOG.warn(
-               "WGA climate columns: sampled TargetPoint at quart ({}, {}, {}) differed from cached column; off",
-               quartX, quartY, quartZ);
+               "WGA climate columns: sampled TargetPoint at quart ({}, {}, {}) differed from cached column; off (kept {}, worked out {})",
+               quartX, quartY, quartZ, expected, real);
       } else if (CHECK_COUNT.incrementAndGet() % 65536 == 0) {
          WorldgenAccelerator.LOG.info(summary());
       }

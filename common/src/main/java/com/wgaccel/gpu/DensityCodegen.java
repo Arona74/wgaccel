@@ -87,6 +87,8 @@ public final class DensityCodegen {
    private int next;
    private int arrays;
    private Mode mode = Mode.POINT;
+   private boolean flatCaches;
+   private int taken;
 
    public DensityCodegen() {
       for (Mode each : Mode.values()) {
@@ -930,6 +932,21 @@ public final class DensityCodegen {
       return this.permutations.toIntArray();
    }
 
+   /**
+    * A single point as a chunk's NoiseChunk answers it once it has wrapped the function: a FlatCache gives its quarter
+    * column's value there, the other markers pass their input through (off by default: every marker passes through).
+    */
+   public void flatCaches() {
+      this.flatCaches = true;
+   }
+
+   /** The code emitted since the last call (the surface rules put it before the function that uses it). */
+   public String takeCode() {
+      String fresh = this.code.substring(this.taken);
+      this.taken = this.code.length();
+      return fresh;
+   }
+
    /** The CellSampler nodes in input order: the caller works out each one's value per point (input k at k * points + point). */
    public List<Object> cellSamplers() {
       return this.cellSamplers;
@@ -1499,7 +1516,7 @@ public final class DensityCodegen {
    private String marker(Map<String, Object> f) throws ReflectiveOperationException {
       String type = ((Enum<?>)f.get("type")).name();
       Object wrapped = f.get("wrapped");
-      if (this.mode == Mode.POINT) {
+      if (this.mode == Mode.POINT && !(this.flatCaches && type.equals("FlatCache"))) {
          return line("return %s;", this.call(wrapped));
       }
 
