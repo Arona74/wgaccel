@@ -67,11 +67,39 @@ public final class FillProbe {
 
       Files.delete(temporary);
       long context = Gpu.createContext();
+      // Its first launches of a kernel (on NVIDIA) go to the mod's log, which needs Minecraft.
+      java.lang.reflect.Field checkLaunches = Class.forName("com.wgaccel.gpu.OpenCl").getDeclaredField("checkLaunches");
+      checkLaunches.setAccessible(true);
+      checkLaunches.setBoolean(null, false);
       CompileProbe.out.println("Testing " + GpuDevice.chosenName);
       load(LightKernels.SOURCE, "warm-up");
       CompileProbe.out.println();
 
-      // ---- The noise fill ----
+      try {
+         fill(context, samples);
+      } catch (Throwable failure) {
+         CompileProbe.out.println("noise fill stopped: " + failure);
+         for (StackTraceElement at : failure.getStackTrace()) {
+            CompileProbe.out.println("   at " + at);
+         }
+      }
+
+      CompileProbe.out.println();
+      List<String> names = new ArrayList<>(VARIANTS.keySet());
+      String surface = SurfaceGpu.productionBatchSource(text("wgaccel-surface.cu"));
+      for (String name : names) {
+         timed("surface, " + name, noise(surface, VARIANTS.get(name)));
+      }
+
+      timed("surface strata", SurfaceGpu.strataBatchSource(text("wgaccel-surface-strata.cu")));
+      timed("tile noise", text("wgaccel-tile-noise.cu"));
+      timed("biomes", text("wgaccel-biomes.cu"));
+      timed("erosion filter", ErosionKernels.SOURCE);
+      timed("light", LightKernels.SOURCE);
+      CompileProbe.out.printf(Locale.ROOT, "DONE in %.0f s%n", (System.nanoTime() - begun) / 1.0e9);
+   }
+
+   private static void fill(long context, List<FillBench.Sample> samples) throws Exception {
       String source = text("wgaccel-noise-fill.cu");
       FillBench.Sample first = samples.get(0);
       List<FillGpu> fills = new ArrayList<>();
@@ -112,20 +140,6 @@ public final class FillProbe {
       for (FillGpu gpu : fills) {
          gpu.close();
       }
-
-      // ---- The other programs ----
-      CompileProbe.out.println();
-      String surface = SurfaceGpu.productionBatchSource(text("wgaccel-surface.cu"));
-      for (String name : names) {
-         timed("surface, " + name, noise(surface, VARIANTS.get(name)));
-      }
-
-      timed("surface strata", SurfaceGpu.strataBatchSource(text("wgaccel-surface-strata.cu")));
-      timed("tile noise", text("wgaccel-tile-noise.cu"));
-      timed("biomes", text("wgaccel-biomes.cu"));
-      timed("erosion filter", ErosionKernels.SOURCE);
-      timed("light", LightKernels.SOURCE);
-      CompileProbe.out.printf(Locale.ROOT, "DONE in %.0f s%n", (System.nanoTime() - begun) / 1.0e9);
    }
 
    private static void timed(String label, String source) {
