@@ -728,9 +728,14 @@ final class LodTrees {
    }
 
    /** The thread's placement context on a stand-in level for Lifeforged's terrain filters ({@link #allowed}). */
-   private final ThreadLocal<PlacementContext> filterContext = ThreadLocal.withInitial(this::newFilterContext);
+   private final ThreadLocal<PlacementContext> filterContext = ThreadLocal.withInitial(() -> this.newFilterContext(0));
+   /**
+    * The same for the horizon's looks and the far rings, their cells from the heights before erosion: the filter asks for
+    * its chunk's exact cells, and these chunks lie far apart, so each had its own region eroded (31 Dec 2026).
+    */
+   private final ThreadLocal<PlacementContext> fastFilterContext = ThreadLocal.withInitial(() -> this.newFilterContext(8));
 
-   private PlacementContext newFilterContext() {
+   private PlacementContext newFilterContext(int fastStride) {
       java.util.LinkedHashMap<Long, net.minecraft.world.level.chunk.ChunkAccess> chunks = new java.util.LinkedHashMap<>(64, 0.75F, true) {
          @Override
          protected boolean removeEldestEntry(java.util.Map.Entry<Long, net.minecraft.world.level.chunk.ChunkAccess> eldest) {
@@ -743,7 +748,15 @@ final class LodTrees {
       net.minecraft.world.level.biome.Climate.Sampler sampler = this.level.getChunkSource().randomState().sampler();
       net.minecraft.world.level.biome.BiomeResolver biomes = (qx, qy, qz, unused) -> source.getNoiseBiome(qx, qy, qz, sampler);
       net.minecraft.world.level.WorldGenLevel standIn = new FeatureSandbox(this.level).cellsLevel(key -> chunks.computeIfAbsent(key,
-         k -> com.wgaccel.platform.Mc.columnChunk(com.wgaccel.platform.Mc.chunk(k), this.level, this.level.registryAccess(), biomes)));
+         k -> {
+            net.minecraft.world.level.chunk.ChunkAccess made = com.wgaccel.platform.Mc.columnChunk(com.wgaccel.platform.Mc.chunk(k), this.level,
+               this.level.registryAccess(), biomes);
+            if (fastStride > 0) {
+               com.wgaccel.ftf.FtfLodCells.prepare(this.level.getChunkSource().randomState(), made, fastStride);
+            }
+
+            return made;
+         }));
       return new PlacementContext(standIn, this.level.getChunkSource().getGenerator(), Optional.empty());
    }
 
@@ -773,7 +786,7 @@ final class LodTrees {
       RandomSource random = new LegacyRandomSource(mix(h ^ mix(x * 0x2545F4914F6CDD1DL + z * 0x9E3779B97F4A7C15L)));
       boolean passed = true;
       try {
-         PlacementContext context = this.filterContext.get();
+         PlacementContext context = (com.wgaccel.ftf.LifeforgedLod.fast() ? this.fastFilterContext : this.filterContext).get();
          for (PlacementModifier filter : filters) {
             if (filter.getPositions(context, random, pos).findAny().isEmpty()) {
                passed = false;

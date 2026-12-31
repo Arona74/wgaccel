@@ -318,6 +318,53 @@ public final class GpuNoiseFill {
       thread.start();
    }
 
+   /**
+    * A vein's ore, raw block and filler as the game gives them: other mods change them (Seamless Ores 6.3: tuff iron ore,
+    * granite copper ore). Asked of OreVeinifier itself, in the middle of a vein (toggle: its kind) at the vein's own y.
+    */
+   private static BlockState[] veinBlocks(RandomState random, BlockState[] vanilla, double toggle, int y) throws ReflectiveOperationException {
+      java.lang.reflect.Method create = Names.declaredMethod(net.minecraft.world.level.levelgen.OreVeinifier.class, "create", DensityFunction.class,
+         DensityFunction.class, DensityFunction.class, net.minecraft.world.level.levelgen.PositionalRandomFactory.class);
+      create.setAccessible(true);
+      DensityFunction kind = net.minecraft.world.level.levelgen.DensityFunctions.constant(toggle);
+      DensityFunction inside = net.minecraft.world.level.levelgen.DensityFunctions.constant(-1.0);
+      // The gap noise under -0.3: only filler; over it: ore in 3 of 10, 2% of it raw.
+      Map<BlockState, Integer> fillers = veinCounts((NoiseChunk.BlockStateFiller)create.invoke(null, kind, inside, inside, random.oreRandom()), y);
+      Map<BlockState, Integer> all = veinCounts((NoiseChunk.BlockStateFiller)create.invoke(null, kind, inside,
+         net.minecraft.world.level.levelgen.DensityFunctions.constant(1.0), random.oreRandom()), y);
+      if (fillers.size() != 1) {
+         throw new NoGpuVersion("the ore veins as another mod changes them (fillers " + fillers.keySet() + ")");
+      }
+
+      BlockState filler = fillers.keySet().iterator().next();
+      all.remove(filler);
+      List<BlockState> ores = new ArrayList<>(all.keySet());
+      ores.sort(java.util.Comparator.comparing(all::get, java.util.Comparator.reverseOrder()));
+      if (ores.isEmpty() || ores.size() > 2) {
+         throw new NoGpuVersion("the ore veins as another mod changes them (ores " + ores + ")");
+      }
+
+      BlockState[] found = {ores.get(0), ores.get(ores.size() - 1), filler};
+      if (!Arrays.equals(found, vanilla)) {
+         WorldgenAccelerator.LOG.info("WGA GPU noise fill: ore vein blocks from another mod: {} (the game's own: {})", Arrays.toString(found),
+            Arrays.toString(vanilla));
+      }
+
+      return found;
+   }
+
+   private static Map<BlockState, Integer> veinCounts(NoiseChunk.BlockStateFiller vein, int y) {
+      Map<BlockState, Integer> counts = new java.util.HashMap<>();
+      for (int i = 0; i < 8192; i++) {
+         BlockState state = vein.calculate(new DensityFunction.SinglePointContext(i & 127, y, i >> 7));
+         if (state != null) {
+            counts.merge(state, 1, Integer::sum);
+         }
+      }
+
+      return counts;
+   }
+
    private static synchronized void stopLods() {
       Program old = lodProgram;
       lodLevel = null;
@@ -489,9 +536,15 @@ public final class GpuNoiseFill {
          aquiferKind = 0;
       }
 
-      BlockState[] table = {generator.generatorSettings().value().defaultBlock(), Blocks.COPPER_ORE.defaultBlockState(),
-         Blocks.RAW_COPPER_BLOCK.defaultBlockState(), Blocks.GRANITE.defaultBlockState(), Blocks.DEEPSLATE_IRON_ORE.defaultBlockState(),
-         Blocks.RAW_IRON_BLOCK.defaultBlockState(), Blocks.TUFF.defaultBlockState(), AIR, Blocks.WATER.defaultBlockState(), Blocks.LAVA.defaultBlockState(),
+      BlockState[] copper = {Blocks.COPPER_ORE.defaultBlockState(), Blocks.RAW_COPPER_BLOCK.defaultBlockState(), Blocks.GRANITE.defaultBlockState()};
+      BlockState[] iron = {Blocks.DEEPSLATE_IRON_ORE.defaultBlockState(), Blocks.RAW_IRON_BLOCK.defaultBlockState(), Blocks.TUFF.defaultBlockState()};
+      if (veins) {
+         copper = veinBlocks(random, copper, 1.0, 25);
+         iron = veinBlocks(random, iron, -1.0, -34);
+      }
+
+      BlockState[] table = {generator.generatorSettings().value().defaultBlock(), copper[0], copper[1], copper[2], iron[0], iron[1], iron[2],
+         AIR, Blocks.WATER.defaultBlockState(), Blocks.LAVA.defaultBlockState(),
          // 10: Conquest ReTerraForged's water sheet, its flowing water level from the column (Pending.sheets); this one stands
          // for all of them in the heightmap tests (water: not air, does not block motion, whatever its level).
          Blocks.WATER.defaultBlockState().setValue(net.minecraft.world.level.block.LiquidBlock.LEVEL, 1)};

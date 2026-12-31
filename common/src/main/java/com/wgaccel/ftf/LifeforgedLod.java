@@ -211,12 +211,31 @@ public final class LifeforgedLod {
    /** Set on a thread inside {@link #withoutErosion}. */
    private static final ThreadLocal<Heights> FAST = new ThreadLocal<>();
 
+   /** Whether this thread is inside {@link #withoutErosion}. */
+   public static boolean fast() {
+      return FAST.get() != null;
+   }
+
    /** A launch's terrain heights before erosion, every {@link #STEP} blocks, and the chunk of cells handed out. */
    private static final class Heights {
       static final int STEP = 8;
       final java.util.HashMap<Long, Float> known = new java.util.HashMap<>();
       final Cell scratch = new Cell();
       final Cell[] cells = new Cell[256];
+      /** Whole cells for {@link #talusCells}: the points, and the chunk handed out. */
+      final java.util.HashMap<Long, Cell> points = new java.util.HashMap<>();
+      final Cell[] full = new Cell[256];
+
+      Cell point(GeneratorContext context, int x, int z) {
+         return this.points.computeIfAbsent((long)x << 32 | z & 0xFFFFFFFFL, key -> {
+            Cell cell = new Cell();
+            if (!FtfHorizon.fill(cell, x, z)) {
+               context.lookup.applyCell(cell, x, z, false, true);
+            }
+
+            return cell;
+         });
+      }
 
       float at(GeneratorContext context, int x, int z) {
          return this.known.computeIfAbsent((long)x << 32 | z & 0xFFFFFFFFL, key -> {
@@ -266,6 +285,48 @@ public final class LifeforgedLod {
       }
 
       return heights.cells;
+   }
+
+   /**
+    * Inside {@link #withoutErosion}, the chunk's cells for the talus window of Lifeforged's terrain filter (heights, water
+    * and rivers of 3 x 3 chunks, straight from FreeTerraForged's filtered chunks: a whole region eroded for each tree spot's
+    * chunk, four fifths of the horizon's time, 31 Dec 2026): heights between points 8 blocks apart, the rest the nearest
+    * point's. Good until the thread's next call. Null: not inside, or another reader (source: who gives the cells).
+    */
+   public static Cell[] talusCells(Object source, GeneratorContext context, int chunkX, int chunkZ) {
+      Heights heights = FAST.get();
+      if (heights == null || context.lookup == null || !source.getClass().getName().startsWith("stilllife.ftfbridge.TerrainFacts")) {
+         return null;
+      }
+
+      int step = Heights.STEP;
+      for (int j = 0; j < 16; j += step) {
+         for (int i = 0; i < 16; i += step) {
+            int x = (chunkX << 4) + i;
+            int z = (chunkZ << 4) + j;
+            Cell a = heights.point(context, x, z);
+            Cell b = heights.point(context, x + step, z);
+            Cell c = heights.point(context, x, z + step);
+            Cell d = heights.point(context, x + step, z + step);
+            for (int dz = 0; dz < step; dz++) {
+               for (int dx = 0; dx < step; dx++) {
+                  int at = (j + dz) * 16 + i + dx;
+                  Cell cell = heights.full[at];
+                  if (cell == null) {
+                     cell = heights.full[at] = new Cell();
+                  }
+
+                  boolean east = dx * 2 >= step;
+                  cell.copyFrom(dz * 2 >= step ? east ? d : c : east ? b : a);
+                  float north = a.height + (b.height - a.height) * dx / step;
+                  float south = c.height + (d.height - c.height) * dx / step;
+                  cell.height = north + (south - north) * dz / step;
+               }
+            }
+         }
+      }
+
+      return heights.full;
    }
 
    private static void runIn(Method mode, Runnable work) {

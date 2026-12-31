@@ -2024,6 +2024,39 @@ public final class GpuSurface {
       return current.skipLoop && current.chunk == chunk;
    }
 
+   /** The columns that differ (x z in the chunk, 0 to 15) and between which heights. */
+   private static String where(java.util.BitSet columns, int lowest, int highest) {
+      return String.format(Locale.ROOT, "%d columns, y %d to %d: %s", columns.cardinality(), lowest, highest,
+         columns.stream().limit(24).mapToObj(t -> t / 16 + " " + t % 16).collect(java.util.stream.Collectors.joining(", ")));
+   }
+
+   /**
+    * Whether the noise biomes the GPU was given still are what the game reads: most differences users sent (Dec 2026) start
+    * within two blocks of the chunk's edge, where a block's biome can be the next chunk's.
+    */
+   private static String biomesNow(SurfaceGpu.Job job, Program p, BiomeManager biomeManager) {
+      try {
+         BiomeManager.NoiseBiomeSource biomes = (BiomeManager.NoiseBiomeSource)noiseBiomeSource.get(biomeManager);
+         int changed = 0;
+         String first = "";
+         for (int at = 0; at < job.quartCount; at++) {
+            int qy = at % job.grid[4];
+            int column = at / job.grid[4];
+            int x = job.grid[0] + column / job.grid[5];
+            int z = job.grid[2] + column % job.grid[5];
+            Holder<Biome> now = biomes.getNoiseBiome(x, job.grid[1] + qy, z);
+            if (p.biomes.getId(now.value()) != job.quarts[at] && changed++ == 0) {
+               first = String.format(Locale.ROOT, ", first at quart (%d, %d, %d): %s now, %s given to the GPU", x, job.grid[1] + qy, z,
+                  p.biomes.getKey(now.value()), p.biomes.getKey(p.biomes.byId(job.quarts[at])));
+            }
+         }
+
+         return changed + " of " + job.quartCount + " biomes around it changed since the GPU was given them" + first;
+      } catch (ReflectiveOperationException | RuntimeException unknown) {
+         return "biomes around it not read again (" + unknown + ")";
+      }
+   }
+
    /** As {@link #skipping}, for the chunk whose surface this thread is making. */
    public static boolean skippingNow() {
       return CURRENT.get().skipLoop;
@@ -2052,6 +2085,7 @@ public final class GpuSurface {
       current.skipLoop = false;
       current.checkReady = false;
       current.chunk = null;
+      BiomeManager biomeManager = current.biomeManager;
       current.biomeManager = null;
       current.noise = null;
       if (!check) {
@@ -2068,6 +2102,9 @@ public final class GpuSurface {
          int differ = 0;
          int set = 0;
          String first = null;
+         java.util.BitSet columns = new java.util.BitSet(256);
+         int lowest = Integer.MAX_VALUE;
+         int highest = Integer.MIN_VALUE;
          for (int y0 = minY; y0 < minY + height; y0 = (y0 & ~15) + 16) {
             int y1 = Math.min(minY + height, (y0 & ~15) + 16);
             LevelChunkSection section = chunk.getSection(chunk.getSectionIndex(y0));
@@ -2083,6 +2120,9 @@ public final class GpuSurface {
                   set += code >= 0 ? 1 : 0;
                   if (expected != game) {
                      differ++;
+                     columns.set(t);
+                     lowest = Math.min(lowest, y);
+                     highest = Math.max(highest, y);
                      if (first == null) {
                         String biome;
                         try {
@@ -2144,7 +2184,8 @@ public final class GpuSurface {
                com.wgaccel.WgaChat.warnOff("WGA GPU surface off: chunk {} differs from the CPU in {} blocks; future surfaces use the CPU", chunk.getPos(), differ);
             }
             if (LOGGED_DIFFERENCES.incrementAndGet() <= LOGGED_MAX) {
-               WorldgenAccelerator.LOG.warn("WGA GPU surface check: chunk {} differs: {} blocks, {}", chunk.getPos(), differ, first);
+               WorldgenAccelerator.LOG.warn("WGA GPU surface check: chunk {} differs: {} blocks, {}{}", chunk.getPos(), differ, first,
+                  columns.isEmpty() ? "" : "; " + where(columns, lowest, highest) + "; " + biomesNow(job, p, biomeManager));
             }
          }
 
