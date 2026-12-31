@@ -345,7 +345,8 @@ public final class SurfaceCheck {
          long state = this.gpu.allocate(4L * 256 * max);
          long count = this.gpu.allocate(4L * 256);
          long unsure = this.gpu.allocate(4L * 256);
-         this.gpu.run("strataColumns", 1, 1, MemoryUtil.memAllocInt(256).put(0, tap.heights), tap.chunkX() * 16, tap.chunkZ() * 16, depth, state, count, unsure);
+         this.gpu.run("strataColumns", 1, 1, MemoryUtil.memAllocInt(256).put(0, tap.heights), tap.chunkX() * 16, tap.chunkZ() * 16, depth, state, count, unsure,
+            MemoryUtil.memAllocInt(this.code.table().length).put(0, this.code.table()));
          java.nio.FloatBuffer d = MemoryUtil.memAllocFloat(256 * max);
          IntBuffer s = MemoryUtil.memAllocInt(256 * max);
          IntBuffer c = MemoryUtil.memAllocInt(256);

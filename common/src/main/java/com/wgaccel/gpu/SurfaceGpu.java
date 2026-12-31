@@ -193,6 +193,8 @@ public final class SurfaceGpu {
    private final long prepassWarp;
    private final long blocks;
    private final int strataMax;
+   /** The strata layers ({@link StrataGpu#table}). */
+   private final long strataTable;
    private final long nd;
    private final long np;
    private final long ind;
@@ -252,26 +254,28 @@ public final class SurfaceGpu {
     */
    public static String strataBatchSource(String source) {
       return bodies(source, "strataSelect", "strataLayers", "strataFinish") + """
-         extern "C" __global__ void strataSelect(int minX, int minZ, int* indexOut, int* countOut, int* unsureOut) {
-             strataSelect_body(minX, minZ, indexOut, countOut, unsureOut);
+         extern "C" __global__ void strataSelect(int minX, int minZ, int* indexOut, int* countOut, int* unsureOut, const int* table) {
+             strataSelect_body(minX, minZ, indexOut, countOut, unsureOut, table);
          }
-         extern "C" __global__ void strataLayers(int minX, int minZ, const int* indexIn, const int* countIn, float* depthOut, int* stateOut, int* unsureLayer) {
-             strataLayers_body(minX, minZ, indexIn, countIn, depthOut, stateOut, unsureLayer);
+         extern "C" __global__ void strataLayers(int minX, int minZ, const int* indexIn, const int* countIn, float* depthOut, int* stateOut, int* unsureLayer,
+                                                 const int* table) {
+             strataLayers_body(minX, minZ, indexIn, countIn, depthOut, stateOut, unsureLayer, table);
          }
-         extern "C" __global__ void strataFinish(const int* heights, float* depthOut, const int* countIn, int* unsureOut, const int* unsureLayer) {
-             strataFinish_body(heights, depthOut, countIn, unsureOut, unsureLayer);
+         extern "C" __global__ void strataFinish(const int* heights, float* depthOut, const int* countIn, int* unsureOut, const int* unsureLayer,
+                                                 const int* table) {
+             strataFinish_body(heights, depthOut, countIn, unsureOut, unsureLayer, table);
          }
-         extern "C" __global__ void strataSelectBatch(const long long* jobs) {
+         extern "C" __global__ void strataSelectBatch(const long long* jobs, const int* table) {
              const long long* p = jobs + blockIdx.y * 24;
-             strataSelect_body((int)p[0], (int)p[1], (int*)p[5], (int*)p[6], (int*)p[7]);
+             strataSelect_body((int)p[0], (int)p[1], (int*)p[5], (int*)p[6], (int*)p[7], table);
          }
-         extern "C" __global__ void strataLayersBatch(const long long* jobs) {
+         extern "C" __global__ void strataLayersBatch(const long long* jobs, const int* table) {
              const long long* p = jobs + blockIdx.y * 24;
-             strataLayers_body((int)p[0], (int)p[1], (const int*)p[5], (const int*)p[6], (float*)p[8], (int*)p[9], (int*)p[10]);
+             strataLayers_body((int)p[0], (int)p[1], (const int*)p[5], (const int*)p[6], (float*)p[8], (int*)p[9], (int*)p[10], table);
          }
-         extern "C" __global__ void strataFinishBatch(const long long* jobs) {
+         extern "C" __global__ void strataFinishBatch(const long long* jobs, const int* table) {
              const long long* p = jobs + blockIdx.y * 24;
-             strataFinish_body((const int*)p[13], (float*)p[8], (const int*)p[6], (int*)p[7], (const int*)p[10]);
+             strataFinish_body((const int*)p[13], (float*)p[8], (const int*)p[6], (int*)p[7], (const int*)p[10], table);
          }
          """;
    }
@@ -619,8 +623,9 @@ public final class SurfaceGpu {
       this.mark(lane.stream, lane.events, 1, timed, at);
 
       try (MemoryStack stack = MemoryStack.stackPush()) {
-         PointerBuffer jobsArg = stack.mallocPointer(1);
+         PointerBuffer jobsArg = stack.mallocPointer(2);
          jobsArg.put(0, stack.pointers(lane.inSlabDevice).address());
+         jobsArg.put(1, stack.pointers(this.strataTable).address());
          // I3: the strata kernels in blocks of 32 threads (more, smaller blocks start sooner on a busy card; the same work).
          int columnThreads = Config.GPU_SURFACE_SMALL_BLOCKS.get() ? 32 : 256;
          int layerThreads = Config.GPU_SURFACE_SMALL_BLOCKS.get() ? 32 : 128;
@@ -794,7 +799,7 @@ public final class SurfaceGpu {
    /** By biome id, whether it is in badlands (null: no kernel asks). */
    private final boolean[] badlands;
 
-   public SurfaceGpu(long context, String strataSource, int strataMax, String productionSource, double[] ruleNoise, int[] rulePermutations,
+   public SurfaceGpu(long context, String strataSource, int strataMax, int[] strataTable, String productionSource, double[] ruleNoise, int[] rulePermutations,
          double[] inputNoise, int[] inputPermutations, double[] simplexNoise, int[] simplexPermutations, float[] temperature, int[] modifier,
          boolean[] badlands) {
       this.context = context;
@@ -818,6 +823,7 @@ public final class SurfaceGpu {
       boolean live = productionSource.contains("void surfaceFloors(");
       this.floors = live ? function(this.productionModule, "surfaceFloors") : 0L;
       this.floorsBatch = live ? function(this.productionModule, "surfaceFloorsBatch") : 0L;
+      this.strataTable = upload(strataTable);
       this.nd = upload(ruleNoise);
       this.np = upload(rulePermutations);
       this.ind = upload(inputNoise);
@@ -859,17 +865,18 @@ public final class SurfaceGpu {
       try (MemoryStack stack = MemoryStack.stackPush()) {
          long minX = MemoryUtil.memAddress(stack.ints(job.minX));
          long minZ = MemoryUtil.memAddress(stack.ints(job.minZ));
-         PointerBuffer select = stack.mallocPointer(5);
+         PointerBuffer select = stack.mallocPointer(6);
          select.put(0, minX);
          select.put(1, minZ);
          select.put(2, stack.pointers(lane.indexDevice).address());
          select.put(3, stack.pointers(lane.strataCount).address());
          select.put(4, stack.pointers(lane.unsureDevice).address());
+         select.put(5, stack.pointers(this.strataTable).address());
          // I3: the strata kernels in blocks of 32 threads (more, smaller blocks start sooner on a busy card; the same work).
          int columnThreads = Config.GPU_SURFACE_SMALL_BLOCKS.get() ? 32 : 256;
          int layerThreads = Config.GPU_SURFACE_SMALL_BLOCKS.get() ? 32 : 128;
          GpuSelfTest.check(cuLaunchKernel(this.strataSelect, 256 / columnThreads, 1, 1, columnThreads, 1, 1, 0, lane.stream, select, null), "cuLaunchKernel strataSelect");
-         PointerBuffer layers = stack.mallocPointer(7);
+         PointerBuffer layers = stack.mallocPointer(8);
          layers.put(0, minX);
          layers.put(1, minZ);
          layers.put(2, stack.pointers(lane.indexDevice).address());
@@ -877,14 +884,16 @@ public final class SurfaceGpu {
          layers.put(4, stack.pointers(lane.strataDepth).address());
          layers.put(5, stack.pointers(lane.strataState).address());
          layers.put(6, stack.pointers(lane.unsureLayer).address());
+         layers.put(7, stack.pointers(this.strataTable).address());
          GpuSelfTest.check(cuLaunchKernel(this.strataLayers, (256 * this.strataMax + layerThreads - 1) / layerThreads, 1, 1, layerThreads, 1, 1, 0, lane.stream, layers, null),
             "cuLaunchKernel strataLayers");
-         PointerBuffer finish = stack.mallocPointer(5);
+         PointerBuffer finish = stack.mallocPointer(6);
          finish.put(0, stack.pointers(heights).address());
          finish.put(1, stack.pointers(lane.strataDepth).address());
          finish.put(2, stack.pointers(lane.strataCount).address());
          finish.put(3, stack.pointers(lane.unsureDevice).address());
          finish.put(4, stack.pointers(lane.unsureLayer).address());
+         finish.put(5, stack.pointers(this.strataTable).address());
          GpuSelfTest.check(cuLaunchKernel(this.strataFinish, 256 / columnThreads, 1, 1, columnThreads, 1, 1, 0, lane.stream, finish, null), "cuLaunchKernel strataFinish");
          if (timed) {
             GpuSelfTest.check(cuEventRecord(lane.events[1], lane.stream), "cuEventRecord");

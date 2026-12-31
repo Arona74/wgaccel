@@ -12,12 +12,16 @@ import java.util.Set;
 
 /**
  * GPU step G1.3, whole trees: turns FreeTerraForged's noise trees into CUDA C. Every distinct node becomes one
- * {@code __device__} function {@code nK(x, z, seed, u)} calling its children's functions (constants and holders are
+ * {@code __device__} function {@code nK(x, z, seed, u, ns)} calling its children's functions (constants and holders are
  * written in place), each kind written operation for operation like its Java compute, using the leaf noises and
  * helpers in {@link NoiseKernels}. Values FreeTerraForged works out from the children's ranges on every call
  * (minValue, maxValue) are worked out once here with the same float operations and written in as exact hex floats.
  * {@code u} is set when a pow result might round differently from Java's (see {@link NoiseKernels#TREES}); such values
  * are worked out on the CPU instead.
+ * <p>
+ * The seeds ({@link #seeds}) are not in the text but read from the array {@code ns}: the compiled program is kept on disk
+ * by its text, and with the world's seed in it every new world compiled it again (31 Dec 2026: 9 s on an RX 9070 XT, 26 s
+ * through NVIDIA's OpenCL).
  * <p>
  * It reads the nodes only by reflection (kinds by simple class name, fields by record component name), so the
  * standalone check can drive it with stand-in records; the tables come from FreeTerraForged's NoiseUtil.
@@ -40,6 +44,7 @@ public final class NoiseCodegen {
    private final Set<Object> children = Collections.newSetFromMap(new IdentityHashMap<>());
    private final StringBuilder code = new StringBuilder();
    private final String tables;
+   private final List<Integer> seeds = new java.util.ArrayList<>();
    private int next;
    private int arrays;
 
@@ -58,6 +63,38 @@ public final class NoiseCodegen {
          + "#define FTF_SIN_MASK " + (sin.length - 1) + "\n#define FTF_RAD_TO_INDEX " + lit(radToIndex) + "\n";
    }
 
+   private NoiseCodegen(String tables) {
+      this.tables = tables;
+   }
+
+   /**
+    * The code these nodes would get alone, the same for every world seed: to put trees in an order of their own when the
+    * list they come from is shuffled by the seed (FreeTerraForged's terrain types).
+    */
+   public String shape(List<?> nodes) throws ReflectiveOperationException {
+      NoiseCodegen alone = new NoiseCodegen(this.tables);
+      for (Object node : nodes) {
+         try {
+            alone.code.append(alone.function(node)).append('\n');
+         } catch (Unsupported missing) {
+            alone.code.append("no ").append(missing.kind).append('\n');
+         }
+      }
+
+      return alone.code.toString();
+   }
+
+   /** The array ns every node function and kernel takes: the seeds of the nodes emitted so far. */
+   public int[] seeds() {
+      return this.seeds.isEmpty() ? new int[1] : this.seeds.stream().mapToInt(Integer::intValue).toArray();
+   }
+
+   /** A seed as an expression reading it from {@link #seeds}. */
+   private String seed(Map<String, Object> c, String name) {
+      this.seeds.add((Integer)c.get(name));
+      return "ns[" + (this.seeds.size() - 1) + "]";
+   }
+
    /**
     * The whole CUDA source: the leaf noises, the tables, the helpers, every node emitted so far and the check kernel
     * (row first + blockIdx.y is rootFunctions' entry; points from offset on; out and unsure point at the first row).
@@ -65,7 +102,7 @@ public final class NoiseCodegen {
    public String source(List<String> rootFunctions) {
       StringBuilder kernel = new StringBuilder("""
          extern "C" __global__ void treeCheck(const float* xs, const float* zs, const int* seeds, int points, int first, int offset, float* out,
-                                              int* unsure) {
+                                              int* unsure, const int* ns) {
              int p = offset + blockIdx.x * blockDim.x + threadIdx.x;
              if (p >= points) return;
              int u = 0;
@@ -76,7 +113,7 @@ public final class NoiseCodegen {
              switch (first + (int)blockIdx.y) {
          """);
       for (int i = 0; i < rootFunctions.size(); i++) {
-         kernel.append("    case ").append(i).append(": v = ").append(rootFunctions.get(i)).append("(x, z, seed, u); break;\n");
+         kernel.append("    case ").append(i).append(": v = ").append(rootFunctions.get(i)).append("(x, z, seed, u, ns); break;\n");
       }
 
       kernel.append("""
@@ -105,7 +142,7 @@ public final class NoiseCodegen {
       try {
          String body = this.body(node);
          id = this.next++;
-         this.code.append("__device__ __noinline__ float n").append(id).append("(float x, float z, int seed, int& u) {\n").append(body).append("}\n");
+         this.code.append("__device__ __noinline__ float n").append(id).append("(float x, float z, int seed, int& u, const int* ns) {\n").append(body).append("}\n");
          this.ids.put(node, id);
          return "n" + id;
       } catch (Unsupported unsupported) {
@@ -180,7 +217,7 @@ public final class NoiseCodegen {
       }
 
       this.children.add(node);
-      return this.function(node) + "(" + x + ", " + z + ", " + seed + ", u)";
+      return this.function(node) + "(" + x + ", " + z + ", " + seed + ", u, ns)";
    }
 
    private String call(Object node) throws ReflectiveOperationException {
@@ -193,9 +230,9 @@ public final class NoiseCodegen {
       return switch (kind) {
          // A tree that is only a constant or a holder (a populator's noise can be): as call() places them inline.
          case "Constant", "HolderHolder" -> line("return %s;", this.call(node));
-         case "Perlin" -> line("return ftf_perlin(x, z, %s, %s, %s, %s, %s, %d, %s, %s);", i(c, "seed"), f(c, "frequency"), i(c, "octaves"),
+         case "Perlin" -> line("return ftf_perlin(x, z, %s, %s, %s, %s, %s, %d, %s, %s);", this.seed(c, "seed"), f(c, "frequency"), i(c, "octaves"),
             f(c, "lacunarity"), f(c, "gain"), ordinal(c, "interpolation"), f(c, "min"), f(c, "max"));
-         case "Perlin2" -> line("return ftf_perlin2(FTF_G24, x, z, %s, %s, %s, %s, %s, %d, %s, %s);", i(c, "seed"), f(c, "frequency"),
+         case "Perlin2" -> line("return ftf_perlin2(FTF_G24, x, z, %s, %s, %s, %s, %s, %d, %s, %s);", this.seed(c, "seed"), f(c, "frequency"),
             i(c, "octaves"), f(c, "lacunarity"), f(c, "gain"), ordinal(c, "interpolation"), f(c, "min"), f(c, "max"));
          case "PerlinRidge", "Billow" -> line("return ftf_ridge(x, z, seed, %s, %s, %s, %s, %d, %s, %s, %s, %d);", f(c, "frequency"),
             i(c, "octaves"), f(c, "lacunarity"), f(c, "gain"), ordinal(c, "interpolation"), this.constArray((float[])c.get("spectralWeights")),
@@ -230,11 +267,11 @@ public final class NoiseCodegen {
          case "Threshold" -> line("float v = %s;", this.call(c.get("input"))) + line("float t = %s;", this.call(c.get("threshold")))
             + line("return v > t ? %s : %s;", this.call(c.get("upper")), this.call(c.get("lower")));
          case "Power" -> line("return ftf_pow(%s, %s, u);", this.call(c.get("input")), f(c, "power"));
-         case "ShiftSeed" -> line("return %s;", this.call(c.get("input"), "x", "z", "ftf_add(seed, " + i(c, "shift") + ")"));
+         case "ShiftSeed" -> line("return %s;", this.call(c.get("input"), "x", "z", "ftf_add(seed, " + this.seed(c, "shift") + ")"));
          case "Cache2d" -> line("return %s;", this.call(c.get("noise")));
          case "Warp" -> {
             String[] domain = this.domain(c.get("domain"));
-            yield line("float wx = x + %s(x, z, seed, u);", domain[0]) + line("float wz = z + %s(x, z, seed, u);", domain[1])
+            yield line("float wx = x + %s(x, z, seed, u, ns);", domain[0]) + line("float wz = z + %s(x, z, seed, u, ns);", domain[1])
                + line("return %s;", this.call(c.get("input"), "wx", "wz", "seed"));
          }
          // Not one of FreeTerraForged's: 1.0.0083's climate warp (com.wgaccel.ftf.FtfClimateGpu.ClimateWarp).
@@ -333,7 +370,7 @@ public final class NoiseCodegen {
          default -> throw new Unsupported("Erosion blend " + c.get("blendMode"));
       };
       return line("float value = %s;", this.call(input)) + line("auto input = [&](float px, float pz) { return %s; };", this.call(input, "px", "pz", "0"))
-         + line("float erosion = ftf_erosion_value(input, %s, %s, %s, %s, %s, %s, x, z);", i(c, "seed"), i(c, "octaves"), f(c, "gridSize"),
+         + line("float erosion = ftf_erosion_value(input, %s, %s, %s, %s, %s, %s, x, z);", this.seed(c, "seed"), i(c, "octaves"), f(c, "gridSize"),
             f(c, "amplitude"), f(c, "lacunarity"), f(c, "distanceFallOff"))
          + line("return ftf_lerp(erosion, value, %s);", blend);
    }
@@ -459,15 +496,15 @@ public final class NoiseCodegen {
          case "AddWarp" -> {
             String[] a = this.domain(c.get("input1"));
             String[] b = this.domain(c.get("input2"));
-            offsetX = line("return %s(x, z, seed, u) + %s(x, z, seed, u);", a[0], b[0]);
-            offsetZ = line("return %s(x, z, seed, u) + %s(x, z, seed, u);", a[1], b[1]);
+            offsetX = line("return %s(x, z, seed, u, ns) + %s(x, z, seed, u, ns);", a[0], b[0]);
+            offsetZ = line("return %s(x, z, seed, u, ns) + %s(x, z, seed, u, ns);", a[1], b[1]);
          }
          case "CompoundWarp" -> {
             String[] a = this.domain(c.get("input1"));
             String[] b = this.domain(c.get("input2"));
-            String warped = line("float ax = x + %s(x, z, seed, u);", a[0]) + line("float az = z + %s(x, z, seed, u);", a[1]);
-            offsetX = warped + line("return %s(ax, az, seed, u);", b[0]);
-            offsetZ = warped + line("return %s(ax, az, seed, u);", b[1]);
+            String warped = line("float ax = x + %s(x, z, seed, u, ns);", a[0]) + line("float az = z + %s(x, z, seed, u, ns);", a[1]);
+            offsetX = warped + line("return %s(ax, az, seed, u, ns);", b[0]);
+            offsetZ = warped + line("return %s(ax, az, seed, u, ns);", b[1]);
          }
          case "DirectWarp" -> {
             offsetX = line("return 0.0f;");
@@ -478,8 +515,8 @@ public final class NoiseCodegen {
 
       int id = this.next++;
       String[] names = {"d" + id + "x", "d" + id + "z"};
-      this.code.append("__device__ __noinline__ float ").append(names[0]).append("(float x, float z, int seed, int& u) {\n").append(offsetX).append("}\n");
-      this.code.append("__device__ __noinline__ float ").append(names[1]).append("(float x, float z, int seed, int& u) {\n").append(offsetZ).append("}\n");
+      this.code.append("__device__ __noinline__ float ").append(names[0]).append("(float x, float z, int seed, int& u, const int* ns) {\n").append(offsetX).append("}\n");
+      this.code.append("__device__ __noinline__ float ").append(names[1]).append("(float x, float z, int seed, int& u, const int* ns) {\n").append(offsetZ).append("}\n");
       this.domains.put(domain, names);
       return names;
    }

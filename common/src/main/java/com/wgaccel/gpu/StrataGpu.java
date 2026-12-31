@@ -4,7 +4,9 @@ import com.wgaccel.platform.Names;
 import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
@@ -23,6 +25,8 @@ public final class StrataGpu {
    private final String source;
    private final String productionSource;
    private final int maxLayers;
+   private final int layers;
+   private final int[] table;
    private final boolean quarts;
 
    public StrataGpu(Object strataSource, SurfaceCodegen states) throws ReflectiveOperationException {
@@ -38,34 +42,76 @@ public final class StrataGpu {
          ? "float inv = sum > 0.0f ? 1.0f / sum : 0.0f;\n             float even = 1.0f / (float)n;\n             "
          : "";
       String part = this.quarts ? "(sum > 0.0f ? d[i] * inv : even)" : "d[i] / sum";
-      StringBuilder kernel = new StringBuilder();
+      // The layers are the world seed's (FreeTerraForged's default has some 2,170 of them, all one noise times a depth with
+      // a seed of its own): a table, not code. As code (until 0.76.8, 885 KB) every new world compiled them again, 25 to 30
+      // s on an RX 9070 XT.
       int max = 1;
-      StringBuilder cases = new StringBuilder();
-      StringBuilder counts = new StringBuilder();
-      StringBuilder layerCases = new StringBuilder();
+      List<String> bases = new ArrayList<>();
+      List<Integer> rows = new ArrayList<>();
+      int[] counts = new int[sets.size()];
+      int layerCount = 0;
       for (int s = 0; s < sets.size(); s++) {
          List<?> layers = (List<?>)sets.get(s);
          max = Math.max(max, layers.size());
-         cases.append("        case ").append(s).append(": n = ").append(layers.size()).append(";\n");
-         counts.append("        case ").append(s).append(": n = ").append(layers.size()).append("; break;\n");
-         layerCases.append("        case ").append(s).append(":\n            switch (l) {\n");
-         for (int l = 0; l < layers.size(); l++) {
-            Object layer = layers.get(l);
-            String depth = codegen.function(record(layer, "depth"));
+         counts[s] = layers.size();
+         layerCount += layers.size();
+         for (Object layer : layers) {
+            Object noise = record(layer, "depth");
             int seed = (Integer)record(layer, "seed");
-            int state = states.state((BlockState)record(layer, "material"));
-            cases.append("            d[").append(l).append("] = ").append(depth).append("(fx, fz, ").append(seed).append(", u); m[").append(l).append("] = ")
-               .append(state).append(";\n");
-            layerCases.append("                case ").append(l).append(": d = ").append(depth).append("(fx, fz, ").append(seed).append(", u); m = ").append(state)
-               .append("; break;\n");
-         }
+            Float factor = null;
+            // shiftSeed(mul(noise, depth), shift), as FreeTerraForged makes every layer; any other tree gets its own code.
+            if (NoiseCodegen.kind(noise).equals("ShiftSeed")) {
+               Map<String, Object> shifted = NoiseCodegen.components(noise);
+               Object product = shifted.get("input");
+               if (NoiseCodegen.kind(product).equals("Multiply")) {
+                  Map<String, Object> multiply = NoiseCodegen.components(product);
+                  if (NoiseCodegen.kind(multiply.get("input2")).equals("Constant")) {
+                     factor = (Float)NoiseCodegen.components(multiply.get("input2")).get("value");
+                     noise = multiply.get("input1");
+                     seed += (Integer)shifted.get("shift");
+                  }
+               }
+            }
 
-         cases.append("            break;\n");
-         layerCases.append("            }\n            break;\n");
+            String base = codegen.function(noise);
+            if (!bases.contains(base)) {
+               bases.add(base);
+            }
+
+            rows.add(bases.indexOf(base));
+            rows.add(factor == null ? 0 : 1);
+            rows.add(factor == null ? 0 : Float.floatToRawIntBits(factor));
+            rows.add(seed);
+            rows.add(states.state((BlockState)record(layer, "material")));
+         }
       }
 
       this.maxLayers = max;
-      kernel.append("""
+      this.layers = layerCount;
+      int[] seeds = codegen.seeds();
+      int head = 3 + 2 * sets.size();
+      this.table = new int[head + rows.size() + seeds.length];
+      this.table[0] = sets.size();
+      this.table[1] = max;
+      this.table[2] = head + rows.size();
+      for (int s = 0, at = head; s < sets.size(); at += 5 * counts[s++]) {
+         this.table[3 + 2 * s] = counts[s];
+         this.table[4 + 2 * s] = at;
+      }
+
+      for (int i = 0; i < rows.size(); i++) {
+         this.table[head + i] = rows.get(i);
+      }
+
+      System.arraycopy(seeds, 0, this.table, head + rows.size(), seeds.length);
+      StringBuilder cases = new StringBuilder();
+      for (int i = 0; i < bases.size(); i++) {
+         cases.append("        case ").append(i).append(": v = ").append(bases.get(i)).append("(fx, fz, row[3], u, ns); break;\n");
+      }
+
+      // table: the sets, the most layers, where the noises' seeds start; per set its layers and where they start; per
+      // layer its noise's number, 1 when times a depth, the depth's bits, its seed, its block.
+      String helpers = """
          // Java's Math.round(float) (round half up; exact as v - floor(v) has no rounding error) and (int) of a float.
          __device__ __forceinline__ int st_round(float v) {
              if (isnan(v)) return 0;
@@ -81,26 +127,44 @@ public final class StrataGpu {
              if (v <= -2147483648.0f) return (-2147483647 - 1);
              return (int)v;
          }
-         extern "C" __global__ void strataColumns(const int* heights, int minX, int minZ, float* depthOut, int* stateOut, int* countOut, int* unsureOut) {
+         __device__ __forceinline__ int st_index(float fx, float fz, int& u, const int* table) {
+             const int* ns = table + table[2];
+             float sel = %1$s(fx, fz, 0, u, ns);
+             int index = st_f2i(sel * (float)table[0]);
+             index = min(table[0] - 1, index);
+             %2$s
+             return index;
+         }
+         __device__ __forceinline__ int st_count(int index, const int* table) {
+             return index >= 0 && index < table[0] ? table[3 + 2 * index] : -1;
+         }
+         __device__ __forceinline__ float st_layer(int index, int l, float fx, float fz, int& u, const int* table) {
+             const int* ns = table + table[2];
+             const int* row = table + (table[4 + 2 * index] + 5 * l);
+             float v = 0.0f;
+             switch (row[0]) {
+         %3$s
+             }
+             return row[1] == 0 ? v : v != 0.0f ? v * __int_as_float(row[2]) : 0.0f;
+         }
+         """.formatted(selector, lowest, cases);
+      this.source = codegen.source(List.of()) + helpers + """
+         extern "C" __global__ void strataColumns(const int* heights, int minX, int minZ, float* depthOut, int* stateOut, int* countOut, int* unsureOut,
+                                                  const int* table) {
              int t = blockIdx.x * blockDim.x + threadIdx.x;
              if (t >= 256) return;
              int lx = t / 16;
              int lz = t - lx * 16;
-             float fx = %s;
-             float fz = %s;
+             float fx = %1$s;
+             float fz = %2$s;
              int u = 0;
-             float sel = %s(fx, fz, 0, u);
-             int index = st_f2i(sel * (float)%d);
-             index = min(%d, index);
-             %s
-             float d[%d];
-             int m[%d];
-             int n = 0;
-             switch (index) {
-         """.formatted(sampleX, sampleZ, selector, sets.size(), sets.size() - 1, lowest, max, max));
-      kernel.append(cases);
-      kernel.append("""
-                 default: n = -1;
+             int index = st_index(fx, fz, u, table);
+             int n = st_count(index, table);
+             int max = table[1];
+             float* d = depthOut + t * max;
+             for (int i = 0; i < n; i++) {
+                 d[i] = st_layer(index, i, fx, fz, u, table);
+                 stateOut[t * max + i] = table[table[4 + 2 * index] + 5 * i + 4];
              }
              countOut[t] = n;
              unsureOut[t] = u;
@@ -108,85 +172,84 @@ public final class StrataGpu {
              int height = heights[t];
              float sum = 0.0f;
              for (int i = 0; i < n; i++) sum += d[i];
-             %2$sint y = height;
+             %3$sint y = height;
              for (int i = 0; i < n; i++) {
-                 y -= st_round(%3$s * (float)height);
-                 depthOut[t * %1$d + i] = (float)y;
-                 stateOut[t * %1$d + i] = m[i];
+                 y -= st_round(%4$s * (float)height);
+                 d[i] = (float)y;
              }
          }
-         """.formatted(max, share, part));
-      this.source = codegen.source(List.of()) + kernel;
+         """.formatted(sampleX, sampleZ, share, part);
       // Production (G3.4): the same in three steps so the layers' depth noises (the bulk) run one thread per column and
       // layer instead of one per column: strataSelect (per column: the selector, the set, its layer count and the
       // selector's unsure flag), strataLayers (per column and layer: its depth and block), strataFinish (per column:
       // the unsure flags joined, then the sum and the depths from the top as initBuffer makes them, in place).
-      String helpers = kernel.substring(0, kernel.indexOf("extern \"C\""));
-      String production = helpers + """
-         extern "C" __global__ void strataSelect(int minX, int minZ, int* indexOut, int* countOut, int* unsureOut) {
+      this.productionSource = codegen.source(List.of()) + helpers + """
+         extern "C" __global__ void strataSelect(int minX, int minZ, int* indexOut, int* countOut, int* unsureOut, const int* table) {
              int t = blockIdx.x * blockDim.x + threadIdx.x;
              if (t >= 256) return;
              int lx = t / 16;
              int lz = t %% 16;
-             float fx = %7$s;
-             float fz = %8$s;
+             float fx = %1$s;
+             float fz = %2$s;
              int u = 0;
-             float sel = %1$s(fx, fz, 0, u);
-             int index = st_f2i(sel * (float)%2$d);
-             index = min(%3$d, index);
-             %9$s
-             int n = -1;
-             switch (index) {
-         %4$s
-             }
+             int index = st_index(fx, fz, u, table);
              indexOut[t] = index;
-             countOut[t] = n;
+             countOut[t] = st_count(index, table);
              unsureOut[t] = u;
          }
-         extern "C" __global__ void strataLayers(int minX, int minZ, const int* indexIn, const int* countIn, float* depthOut, int* stateOut, int* unsureLayer) {
+         extern "C" __global__ void strataLayers(int minX, int minZ, const int* indexIn, const int* countIn, float* depthOut, int* stateOut, int* unsureLayer,
+                                                 const int* table) {
              int i = blockIdx.x * blockDim.x + threadIdx.x;
-             if (i >= 256 * %5$d) return;
-             int t = i / %5$d;
-             int l = i - t * %5$d;
+             int max = table[1];
+             if (i >= 256 * max) return;
+             int t = i / max;
+             int l = i - t * max;
              if (l >= countIn[t]) {
                  unsureLayer[i] = 0;
                  return;
              }
              int lx = t / 16;
              int lz = t %% 16;
-             float fx = %7$s;
-             float fz = %8$s;
+             float fx = %1$s;
+             float fz = %2$s;
              int u = 0;
-             float d = 0.0f;
-             int m = 0;
-             switch (indexIn[t]) {
-         %6$s
-             }
-             depthOut[i] = d;
-             stateOut[i] = m;
+             int index = indexIn[t];
+             depthOut[i] = st_layer(index, l, fx, fz, u, table);
+             stateOut[i] = table[table[4 + 2 * index] + 5 * l + 4];
              unsureLayer[i] = u;
          }
-         extern "C" __global__ void strataFinish(const int* heights, float* depthOut, const int* countIn, int* unsureOut, const int* unsureLayer) {
+         extern "C" __global__ void strataFinish(const int* heights, float* depthOut, const int* countIn, int* unsureOut, const int* unsureLayer,
+                                                 const int* table) {
              int t = blockIdx.x * blockDim.x + threadIdx.x;
              if (t >= 256) return;
+             int max = table[1];
              int n = countIn[t];
              int u = unsureOut[t];
-             for (int l = 0; l < %5$d; l++) u |= unsureLayer[t * %5$d + l];
+             for (int l = 0; l < max; l++) u |= unsureLayer[t * max + l];
              unsureOut[t] = u;
              if (n <= 0) return;
              // SurfaceGpu.Job.putHeights: the column's height is its low 16 bits.
              int height = (int)(short)(heights[t] & 65535);
-             float* d = depthOut + t * %5$d;
+             float* d = depthOut + t * max;
              float sum = 0.0f;
              for (int i = 0; i < n; i++) sum += d[i];
-             %10$sint y = height;
+             %3$sint y = height;
              for (int i = 0; i < n; i++) {
-                 y -= st_round(%11$s * (float)height);
+                 y -= st_round(%4$s * (float)height);
                  d[i] = (float)y;
              }
          }
-         """.formatted(selector, sets.size(), sets.size() - 1, counts, max, layerCases, sampleX, sampleZ, lowest, share, part);
-      this.productionSource = codegen.source(List.of()) + production;
+         """.formatted(sampleX, sampleZ, share, part);
+   }
+
+   /** The layers, for every strata kernel's last argument. */
+   public int[] table() {
+      return this.table;
+   }
+
+   /** The layers in all sets, for the log. */
+   public int layers() {
+      return this.layers;
    }
 
    /** The production kernels strataSelect, strataLayers and strataFinish (the same results as strataColumns). */

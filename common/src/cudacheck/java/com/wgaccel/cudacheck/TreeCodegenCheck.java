@@ -310,7 +310,7 @@ public final class TreeCodegenCheck {
          long out = gpu.allocate(4L * points * rows);
          long unsure = gpu.allocate(4L * points * rows);
          long run = System.nanoTime();
-         gpu.run("treeCheck", (points + 255) / 256, rows, xs, zs, seeds, points, 0, 0, out, unsure);
+         gpu.run("treeCheck", (points + 255) / 256, rows, xs, zs, seeds, points, 0, 0, out, unsure, MemoryUtil.memAllocInt(codegen.seeds().length).put(0, codegen.seeds()));
          System.out.printf(Locale.ROOT, "%,d values in %.2f ms%n", (long)rows * points, (System.nanoTime() - run) / 1.0e6);
          FloatBuffer values = MemoryUtil.memAllocFloat(points * rows);
          IntBuffer flags = MemoryUtil.memAllocInt(points * rows);

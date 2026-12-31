@@ -236,8 +236,8 @@ final class OpenClSource {
 
    /**
     * C++'s function templates called with a lambda (NoiseCodegen: auto lookup = [&](float lx, float lz, int ls) { return
-    * n5(lx, lz, ls, u); }; then ftf_worley_lookup(lookup, ...)): for each lambda, a copy of each template it reaches with
-    * the lambda's expression in place of its calls, and the captured u passed as a parameter. The templates themselves go.
+    * n5(lx, lz, ls, u, ns); }; then ftf_worley_lookup(lookup, ...)): for each lambda, a copy of each template it reaches with
+    * the lambda's expression in place of its calls, and the captured u (and the seeds ns) passed as parameters. The templates themselves go.
     */
    private static String lambdas(String text) {
       Map<String, Template> templates = new LinkedHashMap<>();
@@ -314,10 +314,10 @@ final class OpenClSource {
                made.put(template.name(), copy);
                String body = specialize(template.body(), template.callable(), names, expression, templates, suffix, made, code);
                code.append(template.qualifiers()).append(template.type()).append(' ').append(copy).append('(').append(template.rest())
-                  .append(", int& u) {").append(body).append("}\n");
+                  .append(", int& u").append(expression.contains(", ns)") ? ", const int* ns" : "").append(") {").append(body).append("}\n");
             }
 
-            out.append(segment, from, call.start()).append(copy).append('(').append(segment, call.end(), close).append(", u)");
+            out.append(segment, from, call.start()).append(copy).append('(').append(segment, call.end(), close).append(expression.contains(", ns)") ? ", u, ns)" : ", u)");
             from = close + 1;
          }
 

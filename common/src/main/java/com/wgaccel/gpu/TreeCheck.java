@@ -101,6 +101,9 @@ final class TreeCheck {
          long dx = gpu.upload(xs);
          long dz = gpu.upload(zs);
          long dseeds = gpu.upload(seeds);
+         IntBuffer nodeSeeds = MemoryUtil.memAllocInt(codegen.seeds().length).put(0, codegen.seeds());
+         long dns = gpu.upload(nodeSeeds);
+         MemoryUtil.memFree(nodeSeeds);
          long dout = gpu.allocate(4L * points * rows);
          long dunsure = gpu.allocate(4L * points * rows);
          long gpuStart = System.nanoTime();
@@ -122,7 +125,7 @@ final class TreeCheck {
             int slice = count > 1 || samples <= LAUNCH_SAMPLES ? points : (int)Math.max(256, LAUNCH_SAMPLES / Math.max(1, samples / points) / 256 * 256);
             for (int offset = 0; offset < points; offset += slice) {
                int width = Math.min(slice, points - offset);
-               gpu.run("treeCheck", (width + 255) / 256, count, dx, dz, dseeds, points, first, offset, dout + 4L * points * first, dunsure + 4L * points * first);
+               gpu.run("treeCheck", (width + 255) / 256, count, dx, dz, dseeds, points, first, offset, dout + 4L * points * first, dunsure + 4L * points * first, dns);
                launches++;
             }
 

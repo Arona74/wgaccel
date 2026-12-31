@@ -333,16 +333,20 @@ public final class GpuSurface {
       SurfaceInputs inputs = new SurfaceInputs(system, biomes, zoomSeed);
       String strataSource;
       int strataMax;
+      int[] strataTable = {0, 1, 0};
       String strataSampled = "";
+      String strataLayers = "";
       Object strata = strataRule(rules);
       if (strata != null) {
          StrataGpu code = new StrataGpu(strataSourceOf(strata, system, random, biomes, context), codegen);
          strataSource = code.productionSource();
          strataMax = code.maxLayers();
+         strataTable = code.table();
+         strataLayers = " (" + code.layers() + " in all)";
          strataSampled = code.quarts() ? ", sampled per quart (FreeTerraForged 1.0.0013)" : ", sampled per column";
       } else {
          strataSource = """
-            extern "C" __global__ void strataSelect(int minX, int minZ, int* indexOut, int* countOut, int* unsureOut) {
+            extern "C" __global__ void strataSelect(int minX, int minZ, int* indexOut, int* countOut, int* unsureOut, const int* table) {
                 int t = blockIdx.x * blockDim.x + threadIdx.x;
                 if (t >= 256) return;
                 indexOut[t] = 0;
@@ -350,11 +354,11 @@ public final class GpuSurface {
                 unsureOut[t] = 0;
             }
             extern "C" __global__ void strataLayers(int minX, int minZ, const int* indexIn, const int* countIn, float* depthOut, int* stateOut,
-                                                    int* unsureLayer) {
+                                                    int* unsureLayer, const int* table) {
                 int i = blockIdx.x * blockDim.x + threadIdx.x;
                 if (i < 256) unsureLayer[i] = 0;
             }
-            extern "C" __global__ void strataFinish(const int* heights, float* depthOut, const int* countIn, int* unsureOut, const int* unsureLayer) {
+            extern "C" __global__ void strataFinish(const int* heights, float* depthOut, const int* countIn, int* unsureOut, const int* unsureLayer, const int* table) {
             }
             """;
          strataMax = 1;
@@ -391,6 +395,11 @@ public final class GpuSurface {
       } catch (Exception ignored) {
       }
 
+      try {
+         Files.writeString(Platform.logs().resolve("wgaccel-surface-strata.cu"), strataSource, StandardCharsets.UTF_8);
+      } catch (Exception ignored) {
+      }
+
       // Not the strata program: its layers are the seed's, and the preset that says them is in the horizon looks' key anyway.
       sourceDigest = digest(source);
       int states = codegen.stateCount();
@@ -405,10 +414,10 @@ public final class GpuSurface {
          table[i] = state;
          fluid[i] = state != null && !state.getFluidState().isEmpty();
       }
-      SurfaceGpu gpu = new SurfaceGpu(GpuService.context(), strataSource, strataMax, source, codegen.noiseData(), codegen.permutations(), inputs.noiseData(),
+      SurfaceGpu gpu = new SurfaceGpu(GpuService.context(), strataSource, strataMax, strataTable, source, codegen.noiseData(), codegen.permutations(), inputs.noiseData(),
          inputs.permutations(), inputs.simplexData(), inputs.simplexPermutations(), inputs.temperature(), inputs.modifier(), codegen.badlands60());
       WorldgenAccelerator.LOG.info(String.format(Locale.ROOT, "WGA GPU surface: rule tree of %s, %d block states, strata %s, CUDA source %,d KB", codegen.kinds(),
-         states, strata == null ? "none" : "up to " + strataMax + " layers" + strataSampled, source.length() / 1024));
+         states, strata == null ? "none" : "up to " + strataMax + " layers" + strataLayers + strataSampled, source.length() / 1024));
       int batch = Config.GPU_SURFACE_BATCH_CHUNKS.get();
       com.wgaccel.gpu.SurfaceBatcher batcher = batch > 0 ? new com.wgaccel.gpu.SurfaceBatcher(gpu, batch, Config.GPU_SURFACE_BATCH_THREADS.get(), 150L) : null;
       return new Program(random, system, rules, unoptimized, biomes, zoomSeed, defaultBlock, table, fluid, gpu, batcher, nsPillars, ftfLoop ? null : BiolithBuilders.of(biomes,

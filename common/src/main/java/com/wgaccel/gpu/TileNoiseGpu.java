@@ -52,12 +52,14 @@ public final class TileNoiseGpu {
       final Map<Object, Integer> numbers = new IdentityHashMap<>();
       final long[] costs;
       final Gpu gpu;
+      /** The noises' seeds on the card (NoiseCodegen.seeds). */
+      final long seeds;
       final long epoch;
       final ResourcePool<Evaluation> buffers;
       /** The climate's number (its four rows at raw block columns: {@link com.wgaccel.ftf.FtfClimateGpu}), or -1. */
       int climate = -1;
 
-      Program(float frequency, List<Object> populators, long[] costs, Gpu gpu) {
+      Program(float frequency, List<Object> populators, long[] costs, Gpu gpu, long seeds) {
          this.frequency = frequency;
          for (Object populator : populators) {
             this.numbers.put(populator, this.numbers.size());
@@ -65,6 +67,7 @@ public final class TileNoiseGpu {
 
          this.costs = costs;
          this.gpu = gpu;
+         this.seeds = seeds;
          this.epoch = EPOCH.get();
          this.buffers = gpu == null ? null : new ResourcePool<>(6, 65_536, n -> new Evaluation(gpu, n), gpu::close);
       }
@@ -447,7 +450,7 @@ public final class TileNoiseGpu {
             for (int offset = 0; offset < points; offset += slice) {
                int width = Math.min(slice, points - offset);
                b.gpu.enqueue("treeCheck", (width + 255) / 256, run, b.dx, b.dz, b.dseeds, points, first + i, offset,
-                  b.dout + 4L * points * i, b.dflags + 4L * points * i);
+                  b.dout + 4L * points * i, b.dflags + 4L * points * i, p.seeds);
             }
 
             i += run;
@@ -520,6 +523,19 @@ public final class TileNoiseGpu {
       // FreeTerraForged 1.0.0025 to 1.0.0053 never works the populators' erosion noise out (the climate sets a cell's
       // erosion): its row is a constant 0, not the mountains' costly Erosion module made for nothing.
       Object unusedErosion = com.wgaccel.ftf.FtfVersion.POPULATOR_EROSION ? null : etcodehome.freeterraforged.world.worldgen.noise.module.Noises.zero();
+      // The world seed shuffles the terrain types: in an order of their own, so the program's text is every seed's (it
+      // is kept compiled on disk by its text).
+      Map<Object, String> shapes = new IdentityHashMap<>();
+      for (Object populator : found) {
+         List<Object> noises = new ArrayList<>();
+         for (String part : parts) {
+            noises.add(part(populator, part, unusedErosion));
+         }
+
+         shapes.put(populator, codegen.shape(noises));
+      }
+
+      found.sort(java.util.Comparator.comparing(shapes::get));
       for (Object populator : found) {
          long[] cost = new long[4];
          try {
@@ -585,7 +601,7 @@ public final class TileNoiseGpu {
       if (chosen.isEmpty()) {
          WorldgenAccelerator.LOG.info("WGA GPU tile noise: none of the {} terrain populators found has a GPU version ({} unsupported; kinds without one: {})",
             found.size(), unsupported, missingKinds);
-         return new Program(frequency, List.of(), new long[0], null);
+         return new Program(frequency, List.of(), new long[0], null, 0L);
       }
 
       String source = codegen.source(names);
@@ -597,10 +613,21 @@ public final class TileNoiseGpu {
 
       long compileStart = System.nanoTime();
       Gpu gpu = new Gpu(GpuService.context(), source, "tile_noise.cu");
+      IntBuffer nodeSeeds = MemoryUtil.memAllocInt(codegen.seeds().length).put(0, codegen.seeds());
+      long seeds;
+      try {
+         seeds = gpu.upload(nodeSeeds);
+      } catch (Throwable failure) {
+         gpu.close();
+         throw failure;
+      } finally {
+         MemoryUtil.memFree(nodeSeeds);
+      }
+
       WorldgenAccelerator.LOG.info(String.format(Locale.ROOT,
          "WGA GPU tile noise: %d of %d terrain populators on the GPU (%d without a GPU version: %s; the rest cheap), costliest %,d noise samples per column; compiled in %.0f ms",
          chosen.size(), found.size(), unsupported, missingKinds, maxCost, (System.nanoTime() - compileStart) / 1.0e6));
-      Program made = new Program(frequency, chosen, rowCosts.stream().mapToLong(Long::longValue).toArray(), gpu);
+      Program made = new Program(frequency, chosen, rowCosts.stream().mapToLong(Long::longValue).toArray(), gpu, seeds);
       if (climateKey != null) {
          made.climate = made.numbers.get(climateKey);
          com.wgaccel.ftf.FtfClimateGpu.ready(climateKey);
