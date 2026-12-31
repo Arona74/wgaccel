@@ -256,9 +256,10 @@ public final class FillGpu {
 
    private final long context;
    private final long module;
-   private final long corners;
-   private final long states;
-   private final long columns;
+   /** One chunk at a time: only with the vein debug's buffer. */
+   private long corners;
+   private long states;
+   private long columns;
    private final long cornersBatch;
    private final long columnsBatch;
    private final long statesBatch;
@@ -310,14 +311,18 @@ public final class FillGpu {
     * blockIdx.x and threadIdx.x only and return early past their own chunk's work.
     */
    public static String batchSource(String source) {
+      source = VanillaKernels.called(VanillaKernels.withoutChecks(source), "mc_normal", "mc_blended", "mc_perlin");
+      // The standalone bench's vein debug (debugBuffer) has the single entries, the game only the batch ones.
+      boolean debug = debugBuffer != 0L;
       // C2: cornerColumns (prefilled corner column subtrees) only in sources that have it.
       boolean prefill = source.contains("extern \"C\" __global__ void cornerColumns(");
       if (prefill) {
-         source = source.replace("extern \"C\" __global__ void cornerColumns(", "__device__ __forceinline__ void cornerColumns_body(") + """
+         source = source.replace("extern \"C\" __global__ void cornerColumns(", "__device__ __forceinline__ void cornerColumns_body(") + (!debug ? "" : """
             extern "C" __global__ void cornerColumns(const double* cells, const double* nd, const int* np, int chunkX, int chunkZ, int cellMinY,
                                                      int cellCountY, int cellWidth, int cellHeight, int interpolators, int slots, double* corners) {
                 cornerColumns_body(cells, nd, np, chunkX, chunkZ, cellMinY, cellCountY, cellWidth, cellHeight, interpolators, slots, corners, 1);
             }
+            """) + """
             extern "C" __global__ void cornerColumnsBatch(const long long* jobs, const double* nd, const int* np, int interpolators, int slots) {
                 const long long* p = jobs + blockIdx.y * %1$d;
                 cornerColumns_body((const double*)p[0], nd, np, (int)p[10], (int)p[11], (int)p[12], (int)p[13], (int)p[14], (int)p[15], interpolators,
@@ -340,8 +345,6 @@ public final class FillGpu {
          source = source.substring(0, after) + ", int stride" + source.substring(after);
       }
 
-      // The standalone bench's vein debug (debugBuffer): its patched fillStates takes the buffer last, the batches none.
-      boolean debug = debugBuffer != 0L;
       String[] names = {"densityCorners", "fillColumns", "fillStates"};
       for (String name : names) {
          String entry = "extern \"C\" __global__ void " + name + "(";
@@ -364,7 +367,8 @@ public final class FillGpu {
             "\n    { int ci = col / nx; int cz = col - ci * nx; if (" + mask.replace("I", "ci").replace("Z", "cz") + ") return; }");
       }
 
-      return source + """
+      // The patched fillStates takes the debug buffer last, the batches none.
+      return source + (!debug ? "" : """
          extern "C" __global__ void densityCorners(const double* cells, const double* nd, const int* np, int chunkX, int chunkZ, int cellMinY, int cellCountY,
                                                    int cellWidth, int cellHeight, int interpolators, double* corners) {
              densityCorners_body(cells, nd, np, chunkX, chunkZ, cellMinY, cellCountY, cellWidth, cellHeight, interpolators, corners, 1);
@@ -376,10 +380,11 @@ public final class FillGpu {
          extern "C" __global__ void fillStates(const double* cells, const double* nd, const int* np, int chunkX, int chunkZ, int cellMinY, int cellCountY,
                                                int cellWidth, int cellHeight, const double* corners, int cornerStride, long long seedLo, long long seedHi,
                                                int veins, const int* grid, const int* loc, const int* status, const int* lava, int sea, int seaType,
-                                               int aquifer, unsigned char* codes, const double* columns, const int* beard, const float* beardKernel%2$s) {
+                                               int aquifer, unsigned char* codes, const double* columns, const int* beard, const float* beardKernel, double* dbgOut) {
              fillStates_body(cells, nd, np, chunkX, chunkZ, cellMinY, cellCountY, cellWidth, cellHeight, corners, cornerStride, seedLo, seedHi, veins, grid,
-                             loc, status, lava, sea, seaType, aquifer, codes, columns, beard, beardKernel, 1%3$s);
+                             loc, status, lava, sea, seaType, aquifer, codes, columns, beard, beardKernel, 1, dbgOut);
          }
+         """) + """
          extern "C" __global__ void densityCornersBatch(const long long* jobs, const double* nd, const int* np, int interpolators) {
              const long long* p = jobs + blockIdx.y * %1$d;
              densityCorners_body((const double*)p[0], nd, np, (int)p[10], (int)p[11], (int)p[12], (int)p[13], (int)p[14], (int)p[15], interpolators,
@@ -393,9 +398,9 @@ public final class FillGpu {
              const long long* p = jobs + blockIdx.y * %1$d;
              fillStates_body((const double*)p[0], nd, np, (int)p[10], (int)p[11], (int)p[12], (int)p[13], (int)p[14], (int)p[15], (const double*)p[1],
                              (int)p[16], p[8], p[9], (int)p[17], (const int*)p[3], (const int*)p[4], (const int*)p[5], (const int*)p[6], (int)p[18],
-                             (int)p[19], (int)p[20], (unsigned char*)p[7], (const double*)p[2], (const int*)p[21], beardKernel, (int)p[22]%4$s);
+                             (int)p[19], (int)p[20], (unsigned char*)p[7], (const double*)p[2], (const int*)p[21], beardKernel, (int)p[22]%2$s);
          }
-         """.formatted(PARAMS, debug ? ", double* dbgOut" : "", debug ? ", dbgOut" : "", debug ? ", (double*)0" : "");
+         """.formatted(PARAMS, debug ? ", (double*)0" : "");
    }
 
    /**
@@ -429,12 +434,19 @@ public final class FillGpu {
       this.module = Gpu.loadModule(batchSource(source), "noise_fill.cu");
       try (MemoryStack stack = MemoryStack.stackPush()) {
          PointerBuffer function = stack.mallocPointer(1);
-         GpuSelfTest.check(cuModuleGetFunction(function, this.module, stack.ASCII("densityCorners")), "cuModuleGetFunction densityCorners");
-         this.corners = function.get(0);
-         GpuSelfTest.check(cuModuleGetFunction(function, this.module, stack.ASCII("fillStates")), "cuModuleGetFunction fillStates");
-         this.states = function.get(0);
-         GpuSelfTest.check(cuModuleGetFunction(function, this.module, stack.ASCII("fillColumns")), "cuModuleGetFunction fillColumns");
-         this.columns = function.get(0);
+         if (debugBuffer != 0L) {
+            GpuSelfTest.check(cuModuleGetFunction(function, this.module, stack.ASCII("densityCorners")), "cuModuleGetFunction densityCorners");
+            this.corners = function.get(0);
+            GpuSelfTest.check(cuModuleGetFunction(function, this.module, stack.ASCII("fillStates")), "cuModuleGetFunction fillStates");
+            this.states = function.get(0);
+            GpuSelfTest.check(cuModuleGetFunction(function, this.module, stack.ASCII("fillColumns")), "cuModuleGetFunction fillColumns");
+            this.columns = function.get(0);
+            if (this.cornerSlots > 0) {
+               GpuSelfTest.check(cuModuleGetFunction(function, this.module, stack.ASCII("cornerColumns")), "cuModuleGetFunction cornerColumns");
+               this.cornerColumns = function.get(0);
+            }
+         }
+
          GpuSelfTest.check(cuModuleGetFunction(function, this.module, stack.ASCII("densityCornersBatch")), "cuModuleGetFunction densityCornersBatch");
          this.cornersBatch = function.get(0);
          GpuSelfTest.check(cuModuleGetFunction(function, this.module, stack.ASCII("fillColumnsBatch")), "cuModuleGetFunction fillColumnsBatch");
@@ -442,8 +454,6 @@ public final class FillGpu {
          GpuSelfTest.check(cuModuleGetFunction(function, this.module, stack.ASCII("fillStatesBatch")), "cuModuleGetFunction fillStatesBatch");
          this.statesBatch = function.get(0);
          if (this.cornerSlots > 0) {
-            GpuSelfTest.check(cuModuleGetFunction(function, this.module, stack.ASCII("cornerColumns")), "cuModuleGetFunction cornerColumns");
-            this.cornerColumns = function.get(0);
             GpuSelfTest.check(cuModuleGetFunction(function, this.module, stack.ASCII("cornerColumnsBatch")), "cuModuleGetFunction cornerColumnsBatch");
             this.cornerColumnsBatch = function.get(0);
          }
@@ -529,6 +539,12 @@ public final class FillGpu {
     * bits 0 to 3, the fluid update flag in bit 4), at (ly * 16 + lz) * 16 + lx, copied into codes.
     */
    public void fill(Job job, byte[] codes) {
+      if (debugBuffer == 0L) {
+         // A batch of one: kernels of its own had the driver compile all the density functions twice.
+         this.fillBatch(java.util.List.of(job), java.util.List.of(codes));
+         return;
+      }
+
       Lane lane = this.lanes.get();
       GpuSelfTest.check(cuCtxSetCurrent(this.context), "cuCtxSetCurrent");
       int nx = 16 / job.cellWidth + 1;

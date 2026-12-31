@@ -2386,9 +2386,7 @@ public final class GpuSurface {
       long checked = CHECKED.sum();
       long gpuChunks = Math.max(1, done + SKIP_SPECIAL.sum() + SKIP_TOP_AIR.sum());
       Program p = program;
-      double[] kernels = p == null ? null : p.gpu.kernelMillis();
-      String split = kernels == null ? "" : String.format(Locale.ROOT, " (on the GPU, sampled: strata %.2f, prepass %.2f, blocks %.2f, copy out %.2f)", kernels[0],
-         kernels[1], kernels[2], kernels[3]);
+      String split = "";
       double[] batchKernels = p == null ? null : p.gpu.batchKernelMillis();
       if (batchKernels != null) {
          split += String.format(Locale.ROOT, " (batches on the GPU per chunk, sampled: copy in %.2f, strata %.2f, prepass %.2f, blocks %.2f, copy out %.2f)", batchKernels[0],

@@ -26,7 +26,7 @@ import java.util.Map;
  */
 public final class FillProbe {
    private static final int BATCH = 8;
-   private static final int PASSES = 7;
+   private static final int PASSES = 5;
    private static final double PASS_SECONDS = Double.parseDouble(System.getProperty("probe.pass", "1.0"));
    private static final Map<String, List<String>> VARIANTS = new LinkedHashMap<>();
 
@@ -167,7 +167,8 @@ public final class FillProbe {
       for (String name : VARIANTS.get("every noise step a function")) {
          String plain = "__device__ double " + name + "(";
          String called = "__device__ __noinline__ double " + name + "(";
-         source = functions.contains(name) ? source.replace(plain, called) : source.replace(called, plain);
+         // Two spaces: FillGpu does not turn it into a function then.
+         source = functions.contains(name) ? source.replace(plain, called) : source.replace(called, "__device__  double " + name + "(").replace(plain, "__device__  double " + name + "(");
          if (functions.contains(name) && !source.contains(called)) {
             throw new IllegalStateException("no function " + name);
          }

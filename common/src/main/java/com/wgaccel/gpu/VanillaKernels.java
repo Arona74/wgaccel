@@ -450,4 +450,24 @@ public final class VanillaKernels {
 
    private VanillaKernels() {
    }
+
+   private static final java.util.regex.Pattern CHECK_KERNEL = java.util.regex.Pattern.compile("(?ms)^extern \"C\" __global__ void \\w*Check\\(.*?^\\}\\n");
+
+   /** The source without the kernels only the checks run (their names end in Check): a driver compiles every kernel, with all it calls. */
+   static String withoutChecks(String source) {
+      return CHECK_KERNEL.matcher(source).replaceAll("");
+   }
+
+   /**
+    * The source with these noise functions as real ones. NVIDIA's driver otherwise copies them into every place that asks for
+    * a noise and compiles each copy (RTX 5060 laptop, 31 Dec 2026: the surface of a big mod mix 40 s, 12 to 13 s so; the noise
+    * fill 9.9 s, 4.8 s so, at 1% more GPU time). No difference on AMD.
+    */
+   static String called(String source, String... functions) {
+      for (String name : functions) {
+         source = source.replace("__device__ double " + name + "(", "__device__ __noinline__ double " + name + "(");
+      }
+
+      return source;
+   }
 }
