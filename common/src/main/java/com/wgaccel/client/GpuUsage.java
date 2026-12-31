@@ -19,7 +19,7 @@ import java.util.Map;
  * <ul>
  *   <li>Windows: the "GPU Engine" performance counters (Utilization Percentage of every process's engines), summed per
  *   engine across processes; the busiest engine, as Task Manager's GPU column.
- *   <li>Linux: amdgpu's gpu_busy_percent (the busiest card); others not known.
+ *   <li>Linux: amdgpu's gpu_busy_percent and NVIDIA's NVML (its driver's libnvidia-ml.so.1), the busiest card; others not known.
  * </ul>
  */
 final class GpuUsage {
@@ -199,10 +199,56 @@ final class GpuUsage {
       }
    }
 
+   /** NVIDIA's management library, installed with its driver. */
+   private interface Nvml extends Library {
+      int nvmlInit_v2();
+
+      int nvmlShutdown();
+
+      int nvmlDeviceGetCount_v2(IntByReference count);
+
+      int nvmlDeviceGetHandleByIndex_v2(int index, PointerByReference device);
+
+      /** utilization: two unsigned ints, the GPU's and its memory's busy share in percent. */
+      int nvmlDeviceGetUtilizationRates(Pointer device, Pointer utilization);
+   }
+
    private static final class LinuxSampler implements Sampler {
+      /** Null: no NVIDIA driver, or its library does not start. */
+      private final Nvml nvml = nvml();
+
+      private static Nvml nvml() {
+         try {
+            Nvml library = Native.load("libnvidia-ml.so.1", Nvml.class);
+            return library.nvmlInit_v2() == 0 ? library : null;
+         } catch (LinkageError none) {
+            return null;
+         }
+      }
+
+      /** The busiest NVIDIA card, -1 when none says. */
+      private double nvidia() {
+         IntByReference count = new IntByReference();
+         if (this.nvml == null || this.nvml.nvmlDeviceGetCount_v2(count) != 0) {
+            return -1.0;
+         }
+
+         double busiest = -1.0;
+         Memory utilization = new Memory(8L);
+         for (int i = 0; i < count.getValue(); i++) {
+            PointerByReference device = new PointerByReference();
+            if (this.nvml.nvmlDeviceGetHandleByIndex_v2(i, device) == 0
+               && this.nvml.nvmlDeviceGetUtilizationRates(device.getValue(), utilization) == 0) {
+               busiest = Math.max(busiest, utilization.getInt(0L));
+            }
+         }
+
+         return busiest;
+      }
+
       @Override
       public double sample() {
-         double busiest = -1.0;
+         double busiest = this.nvidia();
          try (var cards = Files.newDirectoryStream(Path.of("/sys/class/drm"), "card*")) {
             for (Path card : cards) {
                Path busy = card.resolve("device/gpu_busy_percent");
@@ -211,11 +257,11 @@ final class GpuUsage {
                }
             }
          } catch (java.io.IOException | RuntimeException unreadable) {
-            return -1.0;
+            return busiest;
          }
 
          if (busiest < 0) {
-            // No card says (NVIDIA, Intel): not known.
+            // No card says (Intel, nouveau): not known.
             unavailable = true;
          }
 
@@ -224,6 +270,9 @@ final class GpuUsage {
 
       @Override
       public void close() {
+         if (this.nvml != null) {
+            this.nvml.nvmlShutdown();
+         }
       }
    }
 }

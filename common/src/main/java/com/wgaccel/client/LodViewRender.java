@@ -298,13 +298,14 @@ public final class LodViewRender {
       }
 
       if (id.equals("voxy:lod/gl46/quads3.vert")) {
-         String anchor = "    interData = quad.attributeData;";
+         // Without the line's indentation: Roxy's fog (0.5.0 and later) writes this line and quads.frag's again, unindented.
+         String anchor = "interData = quad.attributeData;";
          String main = "\nvoid main() {";
          if (once(source, anchor) && once(source, main)) {
             vertexPatched = true;
             said();
             String patched = source.replace(anchor, VERTEX_SET.substring(1) + "\n" + anchor).replace(main, "\n" + VERTEX_DECLARE + "void main() {");
-            return curved(seaLevelled(patched), "    interData = quad.attributeData;", BEND, "\nvoid main() {");
+            return curved(seaLevelled(patched), anchor, BEND, "\nvoid main() {");
          }
 
          WorldgenAccelerator.LOG.warn("WGA LOD view: Voxy's {} is not the one expected; the LOD view is off", id);
@@ -312,7 +313,7 @@ public final class LodViewRender {
       }
 
       if (id.equals("voxy:lod/gl46/quads.frag")) {
-         String anchor = "    outColour = colour;";
+         String anchor = "outColour = colour;";
          String main = "\nvoid main() {\n";
          if (once(source, anchor) && once(source, main)) {
             fragmentPatched = true;
@@ -325,7 +326,7 @@ public final class LodViewRender {
                WorldgenAccelerator.LOG.warn("WGA Voxy LODs: Voxy's {} is not the one expected; its textures may make waves far away", id);
             }
 
-            return flat.replace(anchor, "    outColour = wgaFarShade(wgaTint(wgaEvened(colour)));").replace(main, "\n" + FRAGMENT_DECLARE);
+            return flat.replace(anchor, "outColour = wgaFarShade(wgaTint(wgaEvened(colour)));").replace(main, "\n" + FRAGMENT_DECLARE);
          }
 
          WorldgenAccelerator.LOG.warn("WGA LOD view: Voxy's {} is not the one expected; the LOD view is off", id);
