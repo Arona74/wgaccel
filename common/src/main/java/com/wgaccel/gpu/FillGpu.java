@@ -311,7 +311,7 @@ public final class FillGpu {
     * blockIdx.x and threadIdx.x only and return early past their own chunk's work.
     */
    public static String batchSource(String source) {
-      source = VanillaKernels.called(VanillaKernels.withoutChecks(source), "mc_normal", "mc_blended", "mc_perlin");
+      source = VanillaKernels.called(VanillaKernels.withoutChecks(source), "mc_normal", "mc_blended");
       // The standalone bench's vein debug (debugBuffer) has the single entries, the game only the batch ones.
       boolean debug = debugBuffer != 0L;
       // C2: cornerColumns (prefilled corner column subtrees) only in sources that have it.
