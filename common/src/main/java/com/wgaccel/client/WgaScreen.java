@@ -316,7 +316,7 @@ public final class WgaScreen extends CanvasScreen {
             + " Conquest: 1,024 at most, in blocks of 8."
             + " As far as Voxy's render distance at most; its slider goes to 4,096 chunks once the game is restarted with both on. 0: off.", y);
       y += this.setting(widgets, Config.VOXY_HORIZON_FINE, "Finer horizon (chunks)",
-         "The horizon in blocks of 8 from the last ring out to here, so the step down from the rings shows less. 0: off.", y);
+         "The horizon in blocks of 8 out to here, made first; blocks of 16 only past it. The step down from the rings shows less. 0: off.", y);
       y += this.setting(widgets, Config.VOXY_SPYGLASS, "Spyglass detail",
          "The distant land you look at through a spyglass or a zoom mod is made next, in full detail out to 12,000 blocks, and stays that way.", y);
       y += this.setting(widgets, Config.VOXY_PERFORMANCE, "Performance",

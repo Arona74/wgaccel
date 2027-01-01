@@ -31,8 +31,8 @@ import net.minecraft.world.level.block.state.BlockState;
  *   worked out by the GPU for the first places met ({@link HorizonLand#asked}), and the commonest is used for all of them.
  * </ul>
  *
- * A second quality, voxyHorizonFine: the same twice as dense, each chunk at level 3 (a voxel of 8 blocks), just past the
- * rings (the only one where the land is slow: {@link HorizonLand#fine}).
+ * A second quality, voxyHorizonFine: the same twice as dense, each chunk at level 3 (a voxel of 8 blocks), made first
+ * out to there, the rough one only past it (the only one where the land is slow: {@link HorizonLand#fine}).
  *
  * <p>The rings, and the real chunks, replace it later as they do each other ({@link CoarseSections}).
  */
@@ -360,7 +360,7 @@ public final class VoxyHorizon {
       final Holder<Biome>[] biomes;
       final boolean[] wet;
       final Look[] looks;
-      final CoarseSections.Horizon voxels = new CoarseSections.Horizon();
+      final CoarseSections.Horizon voxels;
       final Map<Long, Integer> asking = new HashMap<>();
       CoarseSections.Columns columns;
       /** A chunk's leaves (by section y) for {@link CoarseSections.Tile}, and spare sections. */
@@ -371,6 +371,8 @@ public final class VoxyHorizon {
       @SuppressWarnings("unchecked")
       Buffers(int step) {
          this.step = step;
+         // A voxel's blocks: a quarter of the heights'.
+         this.voxels = new CoarseSections.Horizon(UNIT * 16 / (step / 4));
          this.side = UNIT * 16 / step + 1;
          this.places = UNIT * 8 / step + 1;
          this.heights = new int[this.side * this.side];
@@ -442,12 +444,30 @@ public final class VoxyHorizon {
       return written;
    }
 
-   /** Tile (sx, sz) at voxyHorizonFine's quality, over what is rougher there: the chunks the test takes. */
+   /**
+    * Tile (sx, sz) at voxyHorizonFine's quality: whole when Voxy has nothing in it yet, else over what is rougher there, the
+    * chunks the test takes one by one.
+    */
    int fineTile(LodBuilder.Worker worker, int sx, int sz, VoxyWriter.ChunkTest test) {
       Buffers b = this.fineBuffers.get();
       this.land.with(() -> this.sample(worker, b, sx * UNIT * 16, sz * UNIT * 16));
+      this.voxels(b, sx * UNIT * 16, sz * UNIT * 16);
       long start = System.nanoTime();
-      int written = this.fill(b, sx, sz, true, test);
+      this.writer.enter();
+      int written;
+      try {
+         written = CoarseSections.horizonFine(this.writer.target.coarse(), sx, sz, b.voxels, UNDER);
+      } finally {
+         this.writer.leave();
+      }
+
+      if (written < 0) {
+         written = this.fill(b, sx, sz, true, test);
+      } else {
+         this.writer.sections.add(written);
+         written = UNIT * UNIT;
+      }
+
       this.writeNanos.add(System.nanoTime() - start);
       this.fineTiles.increment();
       return written;
@@ -583,22 +603,25 @@ public final class VoxyHorizon {
       h.minY = this.writer.minY;
       h.maxY = this.writer.minY + this.writer.height;
       h.bottom = lowest - UNDER;
-      for (int vz = 0; vz < UNIT; vz++) {
-         for (int vx = 0; vx < UNIT; vx++) {
-            int x = vx * 16 + 8;
-            int z = vz * 16 + 8;
+      int size = UNIT * 16 / h.side;
+      boolean fine = size == 8;
+      for (int vz = 0; vz < h.side; vz++) {
+         for (int vx = 0; vx < h.side; vx++) {
+            int x = vx * size + size / 2;
+            int z = vz * size + size / 2;
             int ground = Math.clamp(height(b, x, z), h.minY, h.maxY - 1);
             boolean wet = ground < this.sea;
             int at = place(b, x, z, wet, VoxyWriter.random(x0 + x, z0 + z));
             Blocks3 blocks = this.blocks(b.looks[at]);
-            int col = vz << 5 | vx;
+            int col = vz * h.side + vx;
             h.ground[col] = ground;
             h.surface[col] = wet ? this.sea : ground;
             h.top[col] = wet ? blocks.top : this.writer.learnt.shown(b.biomes[at], ground, blocks.top, VoxyWriter.random(x0 + x + 0x1B873593, z0 + z));
             h.under[col] = blocks.under;
             h.fluid[col] = wet ? blocks.fluid : 0;
             h.biome[col] = this.writer.target.biome(b.biomes[at]);
-            int over = wet ? 0 : b.looks[at].forest.over(false, x0 + x, z0 + z);
+            // Of 8 blocks: each from its corner, as leaves() takes them chunk by chunk.
+            int over = wet ? 0 : fine ? b.looks[at].forest.over(true, x0 + x - 4, z0 + z - 4) : b.looks[at].forest.over(false, x0 + x, z0 + z);
             h.leaves[col] = over == 0 ? 0 : this.writer.target.block(b.looks[at].forest.leaves());
             h.leafTop[col] = Math.min(h.maxY - 1, ground + over);
          }

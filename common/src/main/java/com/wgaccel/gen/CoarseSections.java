@@ -407,23 +407,222 @@ public final class CoarseSections {
       return (any & BLOCK_BITS) != 0;
    }
 
-   /** A level-4 section's 32 x 32 columns for the horizon, index z << 5 | x: a voxel of 16 blocks each. */
+   /**
+    * A level-4 section's columns for the horizon, index z * side + x: 32 a side for a voxel of 16 blocks each, 64 for one of 8
+    * ({@link #horizonFine}).
+    */
    public static final class Horizon {
       public static final int SIDE = 32;
-      public final int[] ground = new int[SIDE * SIDE];
-      public final int[] surface = new int[SIDE * SIDE];
-      public final int[] biome = new int[SIDE * SIDE];
+      public final int side;
+      public final int[] ground;
+      public final int[] surface;
+      public final int[] biome;
       /** The block at the ground's top (snow when snowed on), what lies a voxel under it, the fluid over it (0 none). */
-      public final int[] top = new int[SIDE * SIDE];
-      public final int[] under = new int[SIDE * SIDE];
-      public final int[] fluid = new int[SIDE * SIDE];
+      public final int[] top;
+      public final int[] under;
+      public final int[] fluid;
       /** Leaves over the ground (0 none) and the y they reach. */
-      public final int[] leaves = new int[SIDE * SIDE];
-      public final int[] leafTop = new int[SIDE * SIDE];
+      public final int[] leaves;
+      public final int[] leafTop;
       /** Blocks to reach down to. */
       public int bottom;
       public int minY;
       public int maxY;
+
+      public Horizon(int side) {
+         this.side = side;
+         this.ground = new int[side * side];
+         this.surface = new int[side * side];
+         this.biome = new int[side * side];
+         this.top = new int[side * side];
+         this.under = new int[side * side];
+         this.fluid = new int[side * side];
+         this.leaves = new int[side * side];
+         this.leafTop = new int[side * side];
+      }
+
+      /** A column (its leaves apart) as the voxels of a level: block y of the level, from the floor up. */
+      private long voxel(int col, int lvl, int y) {
+         int ground = this.ground[col];
+         int surface = this.surface[col];
+         int top = surface >> lvl;
+         if (y > top) {
+            return AIR;
+         }
+
+         // Water thinner than a voxel still shows: the ground a voxel under it.
+         int groundTop = surface > ground ? Math.min(ground >> lvl, top - 1) : top;
+         return y > groundTop ? VoxyAccess.id(Math.max(0, 15 - Math.max(0, surface - ((y + 1 << lvl) - 1))), this.fluid[col], this.biome[col])
+            : VoxyAccess.id(Math.max(0, 15 - (surface - ground)), y == groundTop ? this.top[col] : this.under[col], this.biome[col]);
+      }
+   }
+
+   /**
+    * The world's level-4 section column (sx, sz), 32 x 32 chunks, made whole at level 3 (h: 64 columns a side) and the level
+    * over it, as {@link Tile#write} makes its chunks one by one, each down to the section {@code under} blocks under its lowest
+    * ground. Returns the sections written, -1 (nothing written) when Voxy has anything in it.
+    */
+   public static int horizonFine(Engine engine, int sx, int sz, Horizon h, int under) {
+      int chunks = Horizon.SIDE * Horizon.SIDE;
+      // Each chunk's lowest and highest section at level 3, and the one its air over the top goes up to, at both levels.
+      int[] low = new int[chunks];
+      int[] high = new int[chunks];
+      int[] air3 = new int[chunks];
+      int[] air4 = new int[chunks];
+      for (int chunk = 0; chunk < chunks; chunk++) {
+         int lowest = Integer.MAX_VALUE;
+         int highest = Integer.MIN_VALUE;
+         for (int q = 0; q < 4; q++) {
+            int col = column(chunk & 31, chunk >> 5, q);
+            lowest = Math.min(lowest, h.ground[col]);
+            highest = Math.max(highest, h.leaves[col] != 0 ? Math.max(h.surface[col], h.leafTop[col]) : h.surface[col]);
+         }
+
+         highest = Math.max(h.minY, Math.min(h.maxY - 1, highest));
+         low[chunk] = Math.max(h.minY, lowest - under) >> 8;
+         high[chunk] = highest >> 8;
+         air3[chunk] = Math.min(h.maxY - 1, highest + 8) >> 8;
+         air4[chunk] = Math.min(h.maxY - 1, highest + 16) >> 9;
+      }
+
+      int first = h.minY >> TOP + 5;
+      Object[] tops = new Object[(h.maxY - 1 >> TOP + 5) - first + 1];
+      java.util.List<Object> written = new java.util.ArrayList<>();
+      ReentrantLock lock = lock(sx << 5, sz << 5);
+      lock.lock();
+      try {
+         for (int i = 0; i < tops.length; i++) {
+            tops[i] = engine.acquire(TOP, sx, first + i, sz);
+            if (engine.children(tops[i]) != 0 || any(engine.read(tops[i]))) {
+               return -1;
+            }
+         }
+
+         int[] masks = new int[tops.length];
+         for (int sy = h.minY >> 8; sy <= h.maxY - 1 >> 8; sy++) {
+            for (int q = 0; q < 4; q++) {
+               Object section = null;
+               long[] data = null;
+               boolean changed = false;
+               for (int i = 0; i < 256; i++) {
+                  int cx = (q & 1) << 4 | i & 15;
+                  int cz = (q >> 1) << 4 | i >> 4;
+                  int chunk = cz << 5 | cx;
+                  if (sy < low[chunk] || sy > air3[chunk]) {
+                     continue;
+                  }
+
+                  if (section == null) {
+                     section = engine.acquire(3, sx << 1 | q & 1, sy, sz << 1 | q >> 1);
+                     written.add(section);
+                     data = engine.data(section);
+                  }
+
+                  if (sy <= high[chunk]) {
+                     masks[(sy >> 1) - first] |= 1 << (q | (sy & 1) << 2);
+                  }
+
+                  for (int c = 0; c < 4; c++) {
+                     int col = column(cx, cz, c);
+                     int leaves = h.leaves[col] != 0 ? h.leafTop[col] >> 3 : Integer.MIN_VALUE;
+                     int at = ((col >> 6) & 31) << 5 | col & 31;
+                     for (int y = Math.max(sy << 5, h.minY >> 3); y < sy + 1 << 5; y++) {
+                        long id = h.voxel(col, 3, y);
+                        if (y <= leaves && y > h.surface[col] >> 3) {
+                           id = VoxyAccess.id(15, h.leaves[col], h.biome[col]);
+                        }
+
+                        int to = (y & 31) << 10 | at;
+                        changed |= data[to] != id;
+                        data[to] = id;
+                     }
+                  }
+               }
+
+               if (section != null && !changed) {
+                  written.remove(written.size() - 1);
+                  engine.release(section);
+               }
+            }
+         }
+
+         int[] columns = new int[4];
+         boolean[] changed = new boolean[tops.length];
+         for (int s = 0; s < tops.length; s++) {
+            int sy = first + s;
+            long[] data = null;
+            for (int chunk = 0; chunk < chunks; chunk++) {
+               if (sy < low[chunk] >> 1 || sy > air4[chunk]) {
+                  continue;
+               }
+
+               data = data == null ? engine.data(tops[s]) : data;
+               // The highest of its four columns; the highest leaves of theirs.
+               int best = column(chunk & 31, chunk >> 5, 0);
+               boolean trees = false;
+               for (int q = 0; q < 4; q++) {
+                  int col = columns[q] = column(chunk & 31, chunk >> 5, q);
+                  best = h.surface[col] > h.surface[best] ? col : best;
+                  trees |= h.leaves[col] != 0;
+               }
+
+               for (int y = Math.max(sy << 5, Math.max(h.minY, low[chunk] << 8) >> TOP); y < sy + 1 << 5; y++) {
+                  long id = h.voxel(best, TOP, y);
+                  if (trees && y > h.surface[best] >> TOP) {
+                     int over = Integer.MIN_VALUE;
+                     for (int q = 3; q >= 0; q--) {
+                        int col = columns[q];
+                        int to = Math.min(h.leafTop[col], y << TOP | 15);
+                        if (h.leaves[col] != 0 && h.ground[col] < to && to >= y << TOP && to > over) {
+                           over = to;
+                           id = VoxyAccess.id(15, h.leaves[col], h.biome[best]);
+                        }
+                     }
+                  }
+
+                  int to = (y & 31) << 10 | chunk;
+                  changed[s] |= data[to] != id;
+                  data[to] = id;
+               }
+            }
+         }
+
+         // Finest first: a section's children are there when Voxy hears of them.
+         for (Object section : written) {
+            engine.changed(section, true, false);
+         }
+
+         int count = written.size();
+         for (int s = 0; s < tops.length; s++) {
+            if (masks[s] != 0) {
+               engine.children(tops[s], masks[s]);
+            }
+
+            if (changed[s] || masks[s] != 0) {
+               engine.changed(tops[s], changed[s], masks[s] != 0);
+               count++;
+            }
+         }
+
+         return count;
+      } finally {
+         for (Object section : written) {
+            engine.release(section);
+         }
+
+         for (Object section : tops) {
+            if (section != null) {
+               engine.release(section);
+            }
+         }
+
+         lock.unlock();
+      }
+   }
+
+   /** Column q (x | z << 1) of a tile's chunk, of 64 columns a side. */
+   private static int column(int cx, int cz, int q) {
+      return (cz << 1 | q >> 1) << 6 | cx << 1 | q & 1;
    }
 
    /**

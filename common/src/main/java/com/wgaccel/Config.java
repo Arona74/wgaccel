@@ -1025,15 +1025,15 @@ public final class Config {
          .define("voxyCoarseFar", false));
       VOXY_HORIZON = Setting.custom(builder
          .comment("With voxyCoarseFar, in a FreeTerraForged or Conquest ReTerraForged world: a very rough land (blocks of 16, heights",
-            "every 64 blocks, forests as blocks of leaves) made out to this many chunks before the rings, which then replace it from the player outwards. Never further than",
+            "every 64 blocks, forests as blocks of leaves; of 8 near you, voxyHorizonFine) made out to this many chunks before the rings, which then replace it from the player outwards. Never further than",
             "Voxy draws (its render distance; its slider goes to 4096 chunks instead of 2048 when the game starts with this and",
             "voxyCoarseFar on), nor than 1024 in Conquest's worlds (its far continents take it seconds each), in blocks of",
             "8 there. Needs the GPU surface. What it learns of each kind of place is kept in wgaccel-gpu-cache (horizon-*.txt) for",
             "the next worlds with the same mods, settings and packs. 0: off.")
          .defineInRange("voxyHorizon", 4096, 0, 4096));
       VOXY_HORIZON_FINE = Setting.custom(builder
-         .comment("The horizon in blocks of 8 instead of 16 from the last ring out to this many chunks (no further than voxyHorizon).",
-            "0: off. Conquest's worlds: all of it is, whatever this says.")
+         .comment("The horizon in blocks of 8 instead of 16 out to this many chunks (no further than voxyHorizon), made first; blocks of 16",
+            "only past it. 0, or no further than the last ring: off. Conquest's worlds: all of it is, whatever this says.")
          .defineInRange("voxyHorizonFine", 1024, 0, 4096));
       VOXY_SPYGLASS = Setting.custom(builder
          .comment("Looking through a spyglass, or zoomed in with a zoom mod (WI Zoom, Ok Zoomer...): the distant land in its view is made",

@@ -11,14 +11,14 @@ import java.util.Locale;
  * @param source "auto" or "command"
  * @param state what the generator is doing (RUNNING, PAUSED with why, WAITING for the GPU or Voxy, DONE)
  * @param why the pause's or wait's reason, or ""
- * @param rings the rings, nearest first (voxyHorizonFine's too)
- * @param horizon voxyHorizon's land as one more ring, or null when there is none
+ * @param rings the rings, nearest first
+ * @param horizon voxyHorizon's land as more rings: in blocks of 8 (voxyHorizonFine) and past it of 16, either or both; empty when there is none
  * @param chunksPerSecond the last seconds' rate of all the rings together (the horizon's rough land not counted)
  * @param threads the threads working
  * @param at when it was published (System.nanoTime)
  * @param extra one more line (the real chunks' Chunky task), or ""
  */
-public record VoxyProgress(String source, State state, String why, List<Ring> rings, Ring horizon, double chunksPerSecond, int threads, long at, String extra) {
+public record VoxyProgress(String source, State state, String why, List<Ring> rings, List<Ring> horizon, double chunksPerSecond, int threads, long at, String extra) {
    public enum State {
       RUNNING,
       PAUSED,
@@ -29,7 +29,7 @@ public record VoxyProgress(String source, State state, String why, List<Ring> ri
    }
 
    public VoxyProgress(String source, State state, String why, List<Ring> rings, double chunksPerSecond, int threads, long at) {
-      this(source, state, why, rings, null, chunksPerSecond, threads, at, "");
+      this(source, state, why, rings, List.of(), chunksPerSecond, threads, at, "");
    }
 
    /**
@@ -115,12 +115,12 @@ public record VoxyProgress(String source, State state, String why, List<Ring> ri
 
    /** The rings and then the horizon, as the panel lists them. */
    public List<Ring> lines() {
-      if (this.horizon == null) {
+      if (this.horizon.isEmpty()) {
          return this.rings;
       }
 
       List<Ring> lines = new java.util.ArrayList<>(this.rings);
-      lines.add(this.horizon);
+      lines.addAll(this.horizon);
       return lines;
    }
 
@@ -140,7 +140,8 @@ public record VoxyProgress(String source, State state, String why, List<Ring> ri
 
    /**
     * Seconds left: each ring's chunks left at its own rate (full detail is about 10x slower than one column per 4 x 4
-    * chunks, so one rate for all was far off), the current rate where a ring has none; -1 when unknown.
+    * chunks, so one rate for all was far off), the current rate where a ring has none; no less than the horizon's being made
+    * beside them; -1 when unknown.
     */
    public long etaSeconds() {
       double seconds = 0.0;
@@ -156,6 +157,12 @@ public record VoxyProgress(String source, State state, String why, List<Ring> ri
          }
 
          seconds += left / rate;
+      }
+
+      for (Ring land : this.horizon) {
+         if (land.active) {
+            seconds = Math.max(seconds, land.secondsLeft());
+         }
       }
 
       return (long)Math.ceil(seconds);
@@ -184,13 +191,15 @@ public record VoxyProgress(String source, State state, String why, List<Ring> ri
       for (Ring ring : this.rings) {
          text.append(String.format(Locale.ROOT, "; ring %d chunks, %s: %,d of %,d (%.0f%%)", ring.radius, ring.detail(), ring.done, ring.total,
             100.0 * ring.fraction()));
-         if (ring.active && !ring.horizon() && ring.now >= 1.0) {
+         if (ring.active && ring.now >= 1.0) {
             text.append(String.format(Locale.ROOT, " at %,.0f chunks/s", ring.now));
          }
       }
 
-      if (this.horizon != null && !this.horizon.finished()) {
-         text.append(String.format(Locale.ROOT, "; horizon to %,d chunks: %.0f%%", this.horizon.radius, 100.0 * this.horizon.fraction()));
+      for (Ring land : this.horizon) {
+         if (!land.finished()) {
+            text.append(String.format(Locale.ROOT, "; horizon to %,d chunks, %s: %.0f%%", land.radius, land.detail(), 100.0 * land.fraction()));
+         }
       }
 
       text.append("; time left ").append(duration(this.etaSeconds()));

@@ -1041,7 +1041,7 @@ public final class RemoteLodClient {
       boolean all = current < 0 && !list.isEmpty();
       VoxyProgress.State state = all ? VoxyProgress.State.DONE : asked.isEmpty() && rate < 1 ? VoxyProgress.State.WAITING : VoxyProgress.State.RUNNING;
       String why = state == VoxyProgress.State.WAITING ? "waiting for the server's tiles" : "";
-      VoxyProgress.publish(new VoxyProgress("server", state, why, list, null, rate, asked.size(), System.nanoTime(),
+      VoxyProgress.publish(new VoxyProgress("server", state, why, list, List.of(), rate, asked.size(), System.nanoTime(),
          String.format(java.util.Locale.ROOT, "From the server: %,d sections, %.1f MB received", sectionsWritten(), bytes.sum() / 1048576.0)));
    }
 

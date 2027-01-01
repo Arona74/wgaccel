@@ -159,10 +159,9 @@ public final class VoxyAuto {
    }
    /**
     * Each ring's chunks made this session, by its stride's power of two (the rates the panel shows per ring): written one by
-    * one as {@link VoxyWriter#written}, the horizon's by the tile; the last one voxyHorizon's.
+    * one as {@link VoxyWriter#written}, the horizon's two qualities by the tile.
     */
    private final LongAdder[] made = java.util.stream.Stream.generate(LongAdder::new).limit(12).toArray(LongAdder[]::new);
-   private static final int HORIZON_MADE = 11;
    /** The chunks/s of each of {@link #made} over the last 10 s (the scheduler's). */
    private final double[] madeRates = new double[12];
 
@@ -184,20 +183,32 @@ public final class VoxyAuto {
    /** The tiles to make, in order (the first {@code near} of them within {@link #NEAR}), and the rings' counts; with waves, the turn ({@link Job}) each ring starts at. */
    private record Plan(List<Job> jobs, AtomicInteger next, int[] radii, int[] strides, long[] totals, LongAdder[] done, List<int[]> centres, String rings,
       Far far, boolean waves, double[] starts, int near) {
-      /** The outermost of voxyRings' (voxyHorizonFine's comes after it). */
+      /** The outermost ring, -1: none. */
       int last() {
-         int last = this.radii.length - 1;
-         return last >= 0 && this.strides[last] == VoxyHorizon.FINE_STRIDE ? last - 1 : last;
+         return this.radii.length - 1;
       }
    }
 
    /**
     * voxyHorizon's tiles, the nearest in view first ({@link VoxyHorizon}): the first {@code inner} of them, where the rings go, before
-    * the rings (but the nearest tiles, on most threads: {@link Plan}); the others beside them, on half the threads.
+    * the rings (but the nearest tiles, on most threads: {@link Plan}); the others beside them, on half the threads. Those within
+    * {@code fineRadius} (voxyHorizonFine; 0: none) are made in blocks of 8 and all come first, those in blocks of 16 only past it.
     */
-   private record Far(int radius, List<Job> jobs, int inner, AtomicInteger next, int total, LongAdder done) {
+   private record Far(int radius, int fineRadius, List<Job> jobs, int inner, AtomicInteger next, int fineTotal, int roughTotal, LongAdder fineDone, LongAdder roughDone) {
+      int total() {
+         return this.fineTotal + this.roughTotal;
+      }
+
+      long done() {
+         return this.fineDone.sum() + this.roughDone.sum();
+      }
+
+      boolean fineFinished() {
+         return this.fineDone.sum() >= this.fineTotal;
+      }
+
       boolean finished() {
-         return this.done.sum() >= this.total;
+         return this.fineFinished() && this.roughDone.sum() >= this.roughTotal;
       }
    }
 
@@ -930,13 +941,16 @@ public final class VoxyAuto {
       return own == null || !own.enabled() || Config.VOXY_WITH_VWG.get() != Config.VoxyWithVwg.AFTER;
    }
 
-   private Far far(List<int[]> centres, int radius, int rings) {
+   private Far far(List<int[]> centres, int radius, int fineRadius, int rings) {
       int unit = VoxyHorizon.UNIT;
-      int stride = this.horizon == null ? HORIZON : this.horizon.stride();
       List<Job> jobs = new ArrayList<>();
       it.unimi.dsi.fastutil.longs.LongOpenHashSet seen = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
       long reach = (long)(radius + unit) * (radius + unit);
-      int total = 0;
+      long fineReach = fineRadius <= 0 ? -1L : (long)(fineRadius + unit) * (fineRadius + unit);
+      int fineTotal = 0;
+      int roughTotal = 0;
+      LongAdder fineDone = new LongAdder();
+      LongAdder roughDone = new LongAdder();
       for (int[] centre : radius > 0 ? centres : List.<int[]>of()) {
          for (int tx = Math.floorDiv(centre[0] - radius, unit); tx <= Math.floorDiv(centre[0] + radius, unit); tx++) {
             for (int tz = Math.floorDiv(centre[1] - radius, unit); tz <= Math.floorDiv(centre[1] + radius, unit); tz++) {
@@ -952,9 +966,18 @@ public final class VoxyAuto {
                   continue;
                }
 
-               total++;
-               if (!this.done.contains(key(stride, tx, tz))) {
-                  jobs.add(new Job(-1, stride, tx, tz, nearest, unit * unit, 0.0));
+               boolean fine = nearest <= fineReach;
+               if (fine) {
+                  fineTotal++;
+               } else {
+                  roughTotal++;
+               }
+
+               // Past the finer part, what was made in blocks of 8 before the player moved stays.
+               if (this.done.contains(key(VoxyHorizon.FINE_STRIDE, tx, tz)) || !fine && this.done.contains(key(HORIZON, tx, tz))) {
+                  (fine ? fineDone : roughDone).increment();
+               } else {
+                  jobs.add(new Job(-1, fine ? VoxyHorizon.FINE_STRIDE : HORIZON, tx, tz, nearest, unit * unit, 0.0));
                }
             }
          }
@@ -973,14 +996,12 @@ public final class VoxyAuto {
          jobs.subList(inner, jobs.size()).sort(this.horizonOrder(centres));
       }
 
-      LongAdder done = new LongAdder();
-      done.add(total - jobs.size());
-      return new Far(radius, jobs, inner, new AtomicInteger(), total, done);
+      return new Far(radius, fineRadius, jobs, inner, new AtomicInteger(), fineTotal, roughTotal, fineDone, roughDone);
    }
 
-   /** The horizon's tiles in its land's order ({@link VoxyHorizon#order}), from the player nearest to each. */
+   /** The horizon's tiles, those in blocks of 8 first, in its land's order ({@link VoxyHorizon#order}), from the player nearest to each. */
    private java.util.Comparator<Job> horizonOrder(List<int[]> centres) {
-      return java.util.Comparator.comparingDouble(job -> {
+      return java.util.Comparator.<Job>comparingInt(Job::stride).thenComparingDouble(job -> {
          long x = 0L;
          long z = 0L;
          long best = Long.MAX_VALUE;
@@ -1044,15 +1065,7 @@ public final class VoxyAuto {
       }
 
       // Sorted first (the threads go on meanwhile), then the old plan closed and what they took since left out.
-      List<List<Job>> rings = new ArrayList<>();
-      for (List<Job> ring : ViewOrder.sorted(old.jobs.subList(seen, size), old.radii.length, Job::ring, ringOrder)) {
-         if (!ring.isEmpty() && ring.get(0).stride == VoxyHorizon.FINE_STRIDE) {
-            ring.sort(this.horizonOrder(old.centres));
-         }
-
-         rings.add(ring);
-      }
-
+      List<List<Job>> rings = ViewOrder.sorted(old.jobs.subList(seen, size), old.radii.length, Job::ring, ringOrder);
       List<Job> inner = new ArrayList<>(old.far.jobs.subList(Math.min(farSeen, old.far.inner), old.far.inner));
       List<Job> outer = new ArrayList<>(old.far.jobs.subList(Math.max(farSeen, old.far.inner), farSize));
       inner.sort(horizonOrder);
@@ -1072,7 +1085,8 @@ public final class VoxyAuto {
       outer.removeIf(taken::contains);
       int within = inner.size();
       inner.addAll(outer);
-      Far far = new Far(old.far.radius, inner, within, new AtomicInteger(), old.far.total, old.far.done);
+      Far far = new Far(old.far.radius, old.far.fineRadius, inner, within, new AtomicInteger(), old.far.fineTotal, old.far.roughTotal, old.far.fineDone,
+         old.far.roughDone);
       Plan turned = new Plan(jobs, new AtomicInteger(), old.radii, old.strides, old.totals, old.done, old.centres, old.rings, far, old.waves, old.starts,
          near(jobs));
       // Not over a plan forgotten meanwhile (reset, no horizon): the next step makes a new one.
@@ -1106,8 +1120,8 @@ public final class VoxyAuto {
 
    private void farTile(LodBuilder.Worker worker, Plan plan, Job job) {
       this.makeFarTile(worker, job);
-      plan.far.done.increment();
-      this.made[HORIZON_MADE].add(job.chunks);
+      (job.stride == VoxyHorizon.FINE_STRIDE ? plan.far.fineDone : plan.far.roughDone).increment();
+      this.made[madeOf(job.stride)].add(job.chunks);
    }
 
    private void makeFarTile(LodBuilder.Worker worker, Job job) {
@@ -1150,7 +1164,7 @@ public final class VoxyAuto {
    /** The horizon's log line, once it is done. */
    private void logHorizon(Plan plan) {
       Far far = plan == null ? null : plan.far;
-      if (far == null || far.total == 0 || this.horizonLogged) {
+      if (far == null || far.total() == 0 || this.horizonLogged) {
          return;
       }
 
@@ -1162,7 +1176,7 @@ public final class VoxyAuto {
 
          this.horizonLogged = true;
          this.horizon.save();
-      } else if (this.horizonSince == 0L && far.done.sum() > 0) {
+      } else if (this.horizonSince == 0L && far.done() > 0) {
          this.horizonSince = System.nanoTime();
       }
    }
@@ -1174,8 +1188,11 @@ public final class VoxyAuto {
       int fineTo = Math.min(horizonTo, Integer.parseInt(settings[settings.length - 2]));
       boolean waves = Boolean.parseBoolean(settings[settings.length - 3]);
       int ringsTo = rings.isEmpty() ? 0 : rings.get(rings.size() - 1)[0];
-      if (fineTo > ringsTo && this.horizon != null && this.horizon.stride() != VoxyHorizon.FINE_STRIDE) {
-         rings.add(new int[]{fineTo, VoxyHorizon.FINE_STRIDE});
+      if (this.horizon != null && this.horizon.stride() == VoxyHorizon.FINE_STRIDE) {
+         fineTo = horizonTo;
+      } else if (fineTo <= ringsTo) {
+         // The rings replace all of it.
+         fineTo = 0;
       }
 
       int vwg = this.vwgRadius;
@@ -1243,7 +1260,7 @@ public final class VoxyAuto {
          }
 
          inner = radius;
-         ring.sort(stride == VoxyHorizon.FINE_STRIDE ? this.horizonOrder(centres) : this.ringOrder(centres));
+         ring.sort(this.ringOrder(centres));
          starts[r] = start;
          long before = 0L;
          for (Job job : ring) {
@@ -1262,7 +1279,7 @@ public final class VoxyAuto {
          jobs.sort((a, b) -> Double.compare(a.turn, b.turn));
       }
 
-      return new Plan(jobs, new AtomicInteger(), radii, strides, totals, doneByRing, centres, text, this.far(centres, horizonTo, ringsTo), waves, starts, near(jobs));
+      return new Plan(jobs, new AtomicInteger(), radii, strides, totals, doneByRing, centres, text, this.far(centres, horizonTo, fineTo, ringsTo), waves, starts, near(jobs));
    }
 
    /** How many of a tile's chunks are in the square of a radius around a player. */
@@ -1425,12 +1442,17 @@ public final class VoxyAuto {
 
       Far far = plan.far;
       all &= far.finished();
-      VoxyProgress.Ring horizon = null;
-      if (far.total > 0) {
-         long tile = (long)VoxyHorizon.UNIT * VoxyHorizon.UNIT;
-         long farDone = Math.min(far.total, far.done.sum());
-         horizon = new VoxyProgress.Ring(far.radius, this.horizon == null ? HORIZON : this.horizon.stride(), farDone * tile, far.total * tile, 0.0,
-            running ? this.madeRates[HORIZON_MADE] : 0.0, working && farDone < far.total);
+      List<VoxyProgress.Ring> horizon = new ArrayList<>();
+      long tile = (long)VoxyHorizon.UNIT * VoxyHorizon.UNIT;
+      if (far.fineTotal > 0) {
+         horizon.add(new VoxyProgress.Ring(far.fineRadius, VoxyHorizon.FINE_STRIDE, Math.min(far.fineTotal, far.fineDone.sum()) * tile, far.fineTotal * tile, 0.0,
+            running ? this.madeRates[madeOf(VoxyHorizon.FINE_STRIDE)] : 0.0, working && !far.fineFinished()));
+      }
+
+      if (far.roughTotal > 0) {
+         double now = running ? this.madeRates[madeOf(HORIZON)] : 0.0;
+         horizon.add(new VoxyProgress.Ring(far.radius, HORIZON, Math.min(far.roughTotal, far.roughDone.sum()) * tile, far.roughTotal * tile, 0.0, now,
+            working && far.roughDone.sum() < far.roughTotal && (now >= 1.0 || far.fineFinished())));
       }
 
       VoxyProgress.State state = all ? VoxyProgress.State.DONE : this.state;
@@ -1538,7 +1560,7 @@ public final class VoxyAuto {
             if (!finer && !this.isDone(job.stride, job.tx, job.tz) && this.running.add(key)) {
                VoxyWriter writer = this.writer;
                try {
-                  writer.writtenOf.set(job.stride == VoxyHorizon.FINE_STRIDE ? null : this.made[madeOf(job.stride)]);
+                  writer.writtenOf.set(this.made[madeOf(job.stride)]);
                   this.run(worker, job);
                   this.done.add(key);
                } finally {
@@ -1552,10 +1574,6 @@ public final class VoxyAuto {
             }
 
             plan.done[job.ring].add(job.chunks);
-            if (job.stride == VoxyHorizon.FINE_STRIDE) {
-               this.made[madeOf(job.stride)].add(job.chunks);
-            }
-
             this.covered.add(job.chunks);
          } catch (InterruptedException interrupted) {
             return;
@@ -1742,11 +1760,6 @@ public final class VoxyAuto {
    }
 
    private void run(LodBuilder.Worker worker, Job job) {
-      if (job.stride == VoxyHorizon.FINE_STRIDE) {
-         this.fineTile(worker, job);
-         return;
-      }
-
       RegionHeaders regions = new RegionHeaders(this.regionDir);
       this.writeAgain(job, regions);
       boolean far = job.stride > 16;
