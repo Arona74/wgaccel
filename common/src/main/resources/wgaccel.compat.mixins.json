@@ -28,7 +28,10 @@
     "VoxyRingTrackerMixin",
     "VoxyDistanceSliderMixin",
     "VoxyShaderLoaderMixin",
-    "VoxySectionRendererMixin"
+    "VoxySectionRendererMixin",
+    "AfaicsShadersMixin",
+    "AfaicsSurfaceMixin",
+    "AfaicsNearMixin"
   ],
   "injectors": {
     "defaultRequire": 0

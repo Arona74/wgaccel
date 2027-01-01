@@ -60,7 +60,35 @@ public final class LodViewLegend {
       }
    }
 
+   /** AFAICS's far land, in the words of its lines in the panel ({@link AfaicsView}). */
+   private static List<Row> afaicsRows() {
+      List<Row> rows = new ArrayList<>();
+      rows.add(new Row(Kind.HEADING, 0, "Full detail"));
+      rows.add(new Row(Kind.FILL, 0xC8C8C8, "Real chunk"));
+      rows.add(new Row(Kind.FILL, STRIDES[0], "Our LODs"));
+      rows.add(new Row(Kind.HEADING, 0, "Smooth detail"));
+      rows.add(new Row(Kind.FILL, STRIDES[2], "Made in full"));
+      rows.add(new Row(Kind.FILL, STRIDES[1], "Its 2x blocks (nearer, or zoomed)"));
+      rows.add(new Row(Kind.STRIPES, STRIDES[2], "Still the quick version"));
+      int levels = AfaicsView.levels();
+      if (levels != 1) {
+         rows.add(new Row(Kind.HEADING, 0, "Horizon"));
+      }
+
+      for (int level = 1; level < (levels == 0 ? STRIDES.length - 2 : levels); level++) {
+         rows.add(new Row(Kind.FILL, STRIDES[level + 2], "A point every " + (4 << level) + " blocks"));
+      }
+
+      rows.add(new Row(Kind.HEADING, 0, "Lines"));
+      rows.add(new Row(Kind.LINE, 0x404040, "Tile edges"));
+      return rows;
+   }
+
    private static List<Row> rows() {
+      if (AfaicsView.active()) {
+         return afaicsRows();
+      }
+
       List<Row> rows = new ArrayList<>();
       rows.add(new Row(Kind.HEADING, 0, "Not made by us"));
       rows.add(new Row(Kind.FILL, 0xC8C8C8, "Real chunk (Voxy's own)"));

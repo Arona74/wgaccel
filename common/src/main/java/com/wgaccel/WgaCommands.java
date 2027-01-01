@@ -176,7 +176,7 @@ public final class WgaCommands {
     * com.wgaccel.gen.VoxyLodGenerator}), one column every stride blocks (1-16; 32, 64, 128 or 256: one column every
     * stride / 16 chunks, the heights between interpolated); {@code /wgaccel lod voxy stop} stops it. With Voxy installed.
     */
-   /** {@code /wgaccel lod view [on|off]}: Voxy's terrain tinted by what made each LOD ({@link com.wgaccel.gen.LodView}). */
+   /** {@code /wgaccel lod view [on|off]}: Voxy's or AFAICS's terrain tinted by what made each LOD ({@link com.wgaccel.gen.LodView}). */
    private static int lodView(CommandContext<CommandSourceStack> context, boolean on) {
       java.util.function.Consumer<String> out = reporter(context);
       if (!context.getSource().getServer().isSingleplayer()) {
@@ -191,11 +191,11 @@ public final class WgaCommands {
       }
 
       if (!com.wgaccel.gen.LodView.patched()) {
-         out.accept("WGA LOD view: on, but Voxy's terrain shaders were not patched (not this Voxy, or Voxy not drawing yet; see the log)");
+         out.accept("WGA LOD view: on, but the terrain shaders of Voxy or AFAICS were not patched (not this version of it, or not drawing yet; see the log)");
          return 1;
       }
 
-      out.accept(com.wgaccel.gen.VoxyAuto.viewRadius() > 0 ? "WGA LOD view: on" : "WGA LOD view: on (the generator has no rings yet)");
+      out.accept(com.wgaccel.gen.VoxyAuto.viewRadius() > 0 || com.wgaccel.platform.Platform.get().isModLoaded("afaics") ? "WGA LOD view: on" : "WGA LOD view: on (the generator has no rings yet)");
       return 1;
    }
 

@@ -3,7 +3,7 @@ package com.wgaccel.gen;
 /**
  * The LOD view ({@code /wgaccel lod view}): Voxy's terrain tinted by what made each chunk's LOD, drawn by Voxy's own
  * terrain shader (patched, {@link com.wgaccel.client.LodViewRender}), so it shows at once and to the farthest LOD, and
- * nothing is written anywhere. Singleplayer only (it reads the integrated server's generator, {@link VoxyAuto#paintView}).
+ * nothing is written anywhere. AFAICS's far land is tinted the same way ({@code com.wgaccel.client.AfaicsView}). Singleplayer only (it reads the integrated server's generator, {@link VoxyAuto#paintView}).
  *
  * <p>One byte per chunk: the low 4 bits what made it (0: nothing we know of, not tinted), {@link #CPU} when its tile's
  * columns were made on the CPU (voxyCpu: stripes). This game's CPU tiles only (not kept in the world).
