@@ -64,7 +64,8 @@ public final class AfaicsLand implements FarLand, BlockLand {
       private float trees;
       private float tall;
       private int woods;
-      private BlockState leaves;
+      /** Each kind's leaves, by how much of the land they covered in the places asked. */
+      private final Map<BlockState, Float> leaves = new HashMap<>();
       private final Map<BlockState, Float> plants = new HashMap<>();
       private int fields;
 
@@ -84,8 +85,8 @@ public final class AfaicsLand implements FarLand, BlockLand {
          found.forEach((blocks, count) -> this.votes.merge(blocks, count, Integer::sum));
          if (forest != null) {
             this.trees = (this.trees * this.woods + forest.cover()) / ++this.woods;
-            this.tall = forest.leaves() == null ? this.tall : forest.tall();
-            this.leaves = forest.leaves() == null ? this.leaves : forest.leaves();
+            this.tall = forest.leaves().isEmpty() ? this.tall : forest.tall();
+            forest.leaves().forEach((state, share) -> this.leaves.merge(state, share * forest.cover(), Float::sum));
          }
 
          // (The wood was counted on soil only.)
@@ -96,7 +97,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
             soil += Mc.soil(vote.getKey().side) ? vote.getValue() : 0;
          }
 
-         float shade = this.leaves == null ? 0 : this.trees * soil / all;
+         float shade = this.leaves.isEmpty() ? 0 : this.trees * soil / all;
 
          List<GroundKind.Part> parts = new ArrayList<>();
          for (Map.Entry<Mixed, Integer> vote : this.votes.entrySet()) {
@@ -104,7 +105,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
          }
 
          if (shade > 0) {
-            parts.add(new GroundKind.Part(this.leaves, this.leaves, this.biome, shade, Math.max(1, this.tall)));
+            VoxyWriter.Forest.shares(this.leaves).forEach((state, share) -> parts.add(new GroundKind.Part(state, state, this.biome, shade * share, Math.max(1, this.tall))));
          }
 
          this.plants.forEach((plant, share) -> parts.add(new GroundKind.Part(plant, plant, this.biome, share / this.fields, GroundKind.PLANTS)));

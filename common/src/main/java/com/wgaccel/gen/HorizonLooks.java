@@ -27,7 +27,7 @@ import net.minecraft.world.level.storage.LevelResource;
  * most of the horizon's time. The file's name is a digest of all of those: another mod version or preset has its own file.
  */
 final class HorizonLooks {
-   private static final String VERSION = "1";
+   private static final String VERSION = "2";
    private static final int KEPT = 12;
    private static final long MOST_BYTES = 64L << 20;
    private static final Pattern CONFIGS = Pattern.compile(".*(terraforged|lifeforged|still_?life|lithos|arborea).*", Pattern.CASE_INSENSITIVE);

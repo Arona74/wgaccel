@@ -72,17 +72,20 @@ public final class VoxyHorizon {
       synchronized void vote(VoxyWriter.Forest found) {
          VoxyWriter.Forest old = this.forest;
          float n = ++this.forests;
-         if (old.leaves() == null && found.leaves() == null) {
+         if (old.leaves().isEmpty() && found.leaves().isEmpty()) {
             return;
          }
 
          // The shares over the places, the heights over their trees.
          float was8 = old.share8() * (n - 1);
          float was16 = old.share16() * (n - 1);
+         Map<BlockState, Float> leaves = new HashMap<>();
+         old.leaves().forEach((state, share) -> leaves.merge(state, share * was8, Float::sum));
+         found.leaves().forEach((state, share) -> leaves.merge(state, share * found.share8(), Float::sum));
          this.forest = new VoxyWriter.Forest((was8 + found.share8()) / n, (was16 + found.share16()) / n,
             (old.height8() * was8 + found.height8() * found.share8()) / (was8 + found.share8()),
             (old.height16() * was16 + found.height16() * found.share16()) / (was16 + found.share16()),
-            found.share8() > was8 || old.leaves() == null ? found.leaves() : old.leaves());
+            VoxyWriter.Forest.shares(leaves));
       }
 
       synchronized void vote(Blocks3 found, int weight) {
@@ -196,7 +199,7 @@ public final class VoxyHorizon {
                   look.forests = look.asked.get();
                   if (!part[11].isEmpty()) {
                      look.forest = new VoxyWriter.Forest(Float.parseFloat(part[7]), Float.parseFloat(part[8]), Float.parseFloat(part[9]), Float.parseFloat(part[10]),
-                        state(part[11]));
+                        leaves(part[11]));
                   }
 
                   look.known.countDown();
@@ -219,6 +222,23 @@ public final class VoxyHorizon {
       return net.minecraft.commands.arguments.blocks.BlockStateParser.parseForBlock(Mc.blocks(), text, false).blockState();
    }
 
+   /** A forest's leaves in the file: state*share;state*share... */
+   private static Map<BlockState, Float> leaves(String text) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+      Map<BlockState, Float> leaves = new HashMap<>();
+      for (String kind : text.split(";")) {
+         int star = kind.lastIndexOf('*');
+         leaves.put(state(kind.substring(0, star)), Float.parseFloat(kind.substring(star + 1)));
+      }
+
+      return VoxyWriter.Forest.shares(leaves);
+   }
+
+   private static String text(Map<BlockState, Float> leaves) {
+      return leaves.entrySet().stream()
+         .map(e -> net.minecraft.commands.arguments.blocks.BlockStateParser.serialize(e.getKey()) + "*" + e.getValue())
+         .collect(java.util.stream.Collectors.joining(";"));
+   }
+
    private String text(int id) {
       return net.minecraft.commands.arguments.blocks.BlockStateParser.serialize(this.states.getOrDefault(id, Blocks.AIR.defaultBlockState()));
    }
@@ -239,7 +259,7 @@ public final class VoxyHorizon {
                lines.add(String.join("|", look.biome.getRegisteredName(), String.valueOf(look.rest), String.valueOf(Math.min(look.asked.get(), this.land.asked())),
                   this.text(blocks.top), this.text(blocks.under), this.text(blocks.fluid), String.valueOf(look.votes.get(blocks)), String.valueOf(forest.share8()),
                   String.valueOf(forest.share16()), String.valueOf(forest.height8()), String.valueOf(forest.height16()),
-                  forest.leaves() == null ? "" : net.minecraft.commands.arguments.blocks.BlockStateParser.serialize(forest.leaves())));
+                  text(forest.leaves())));
             }
          }
       }
@@ -622,7 +642,7 @@ public final class VoxyHorizon {
             h.biome[col] = this.writer.target.biome(b.biomes[at]);
             // Of 8 blocks: each from its corner, as leaves() takes them chunk by chunk.
             int over = wet ? 0 : fine ? b.looks[at].forest.over(true, x0 + x - 4, z0 + z - 4) : b.looks[at].forest.over(false, x0 + x, z0 + z);
-            h.leaves[col] = over == 0 ? 0 : this.writer.target.block(b.looks[at].forest.leaves());
+            h.leaves[col] = over == 0 ? 0 : this.writer.target.block(b.looks[at].forest.leaves(x0 + x, z0 + z));
             h.leafTop[col] = Math.min(h.maxY - 1, ground + over);
          }
       }
@@ -732,7 +752,7 @@ public final class VoxyHorizon {
             continue;
          }
 
-         int id = this.writer.target.block(forest.leaves());
+         int id = this.writer.target.block(forest.leaves(cx * 16 + x, cz * 16 + z));
          int top = Math.min(c.maxY - 1, ground + over);
          for (int y = ground + 1; y <= top; y++) {
             int[] section = b.leaves.computeIfAbsent(y >> 4, key -> b.spare.isEmpty() ? new int[4096] : b.spare.poll());

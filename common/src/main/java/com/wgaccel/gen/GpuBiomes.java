@@ -196,6 +196,7 @@ public final class GpuBiomes {
       if (!selectionMods.isEmpty()) {
          WorldgenAccelerator.LOG.info("WGA GPU biomes: off in this world (FreeTerraForged's biome choice is changed by {}, which the GPU's biomes do not follow)",
             selectionMods);
+         com.wgaccel.gpu.GpuPrepare.notNeeded("biomes");
          return;
       }
 

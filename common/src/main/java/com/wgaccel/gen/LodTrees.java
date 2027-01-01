@@ -27,7 +27,10 @@ import net.minecraft.world.level.levelgen.feature.foliageplacers.PineFoliagePlac
 import net.minecraft.world.level.levelgen.feature.foliageplacers.SpruceFoliagePlacer;
 import net.minecraft.world.level.levelgen.feature.trunkplacers.DarkOakTrunkPlacer;
 import net.minecraft.world.level.levelgen.feature.trunkplacers.GiantTrunkPlacer;
+import net.minecraft.world.level.levelgen.placement.BlockPredicateFilter;
 import net.minecraft.world.level.levelgen.placement.CountPlacement;
+import net.minecraft.world.level.levelgen.placement.HeightRangePlacement;
+import net.minecraft.world.level.levelgen.placement.HeightmapPlacement;
 import net.minecraft.world.level.levelgen.placement.InSquarePlacement;
 import net.minecraft.world.level.levelgen.placement.NoiseBasedCountPlacement;
 import net.minecraft.world.level.levelgen.placement.NoiseThresholdCountPlacement;
@@ -84,8 +87,8 @@ final class LodTrees {
       /** Also grows on snow blocks and powder snow (FreeTerraForged 1.0.0068's grove spruces). */
       boolean onSnow;
       /**
-       * The counting and spreading modifiers of the placed features between the source and this tree (a selector's
-       * entry with its own count, a random patch's tries: Still Life's groups), run again from the source's spot; null
+       * The modifiers that count, spread, set a height or check the ground ({@link #level}) of the placed features between
+       * the source and this tree (a selector's entry with its own count, a random patch's tries: Still Life's groups), run again from the source's spot; null
        * when there are none (one tree at the spot).
        */
       List<PlacementModifier> inner;
@@ -136,11 +139,64 @@ final class LodTrees {
       }
    }
 
-   /** A tree to draw: trunk at (x, z) world, height blocks of trunk, the crown radius and height; seed: its growth's random. */
-   record Tree(int x, int z, Kind kind, int height, int radius, int crown, long seed, boolean exact) {
-      Tree(int x, int z, Kind kind, int height, int radius, int crown, long seed) {
-         this(x, z, kind, height, radius, crown, seed, false);
+   /**
+    * The height a nested tree is tried at: y as it is (absolute: a height range's), or y blocks over the ground of its
+    * parent's spot (fromX, fromZ), which the game looked up before the tries spread out. checked: it only grows where that
+    * is just over the ground (its survival check). group: the tries of the same parent, which find no leaves of each other.
+    */
+   record Stand(int fromX, int fromZ, int y, boolean absolute, boolean checked, long group) {
+   }
+
+   /**
+    * Lifeforged's terrain filters at a spot, asked once and only for a tree that would stand otherwise: they cost far more
+    * than everything else about a tree (95% of the horizon's tree time with Still Life, 1 Jan 2027). parent: the spot it
+    * was spread out from. One thread's only ({@link #recent}).
+    */
+   static final class Gate {
+      private final Gate parent;
+      private final List<PlacementModifier> filters;
+      private final int x;
+      private final int z;
+      private final long h;
+      /** 0 not asked, 1 passed, 2 not. */
+      private byte state;
+
+      Gate(Gate parent, List<PlacementModifier> filters, int x, int z, long h) {
+         this.parent = parent;
+         this.filters = filters;
+         this.x = x;
+         this.z = z;
+         this.h = h;
       }
+
+      static Gate of(Gate parent, List<PlacementModifier> filters, int x, int z, long h) {
+         return filters.isEmpty() ? parent : new Gate(parent, filters, x, z, h);
+      }
+
+      boolean passes(LodTrees trees) {
+         if (this.state == 0) {
+            this.state = (byte)((this.parent == null || this.parent.passes(trees)) && trees.allowed(this.filters, this.x, this.z, this.h) ? 1 : 2);
+         }
+
+         return this.state == 1;
+      }
+
+      @Override
+      public boolean equals(Object other) {
+         return other instanceof Gate gate && gate.x == this.x && gate.z == this.z && gate.h == this.h;
+      }
+
+      @Override
+      public int hashCode() {
+         return Long.hashCode(this.h) * 31 + this.x * 31 + this.z;
+      }
+   }
+
+   /**
+    * A tree to draw: trunk at (x, z) world, height blocks of trunk, the crown radius and height; seed: its growth's random;
+    * stand: null on its own column's ground; gate: Lifeforged's filters still to be asked, null: none.
+    */
+   record Tree(int x, int z, Kind kind, int height, int radius, int crown, long seed, boolean exact, Stand stand, Gate gate) {
 
       /** The random its blocks grow from: the game's own for an exact template tree (SeedBound: its mirror, rotation and template). */
       RandomSource growth() {
@@ -157,10 +213,10 @@ final class LodTrees {
     * are written (one after another by the same thread), and the spots' FreeTerraForged chances read its cells.
     */
    private final ThreadLocal<java.util.LinkedHashMap<Key, List<Tree>>> recent = ThreadLocal.withInitial(
-      () -> new java.util.LinkedHashMap<>(1024, 0.75F, true) {
+      () -> new java.util.LinkedHashMap<>(512, 0.75F, true) {
          @Override
          protected boolean removeEldestEntry(Map.Entry<Key, List<Tree>> eldest) {
-            return this.size() > 2048;
+            return this.size() > 512;
          }
       });
 
@@ -614,14 +670,13 @@ final class LodTrees {
          long h = mix(this.seed ^ mix(cx * 0x9E3779B97F4A7C15L + cz * 0xC2B2AE3D27D4EB4FL + source.index));
          RandomSource random = new LegacyRandomSource(h);
          List<BlockPos> spots = this.spots(source.placement, source.context, random, cx, cz);
+         long group = h;
          for (BlockPos spot : spots) {
+            group++;
             // Without a spread (FreeTerraForged's plains, savanna and badlands trees), the chunk's corner, as in the game.
             int x = spot.getX();
             int z = spot.getZ();
-            if (!this.allowed(source.filters, x, z, h)) {
-               continue;
-            }
-
+            Gate gate = Gate.of(null, source.filters, x, z, h);
             // The tree from the spot alone: the same whichever chunk is being written.
             RandomSource own = new LegacyRandomSource(mix(h ^ mix(x * 0x632BE59BD9B4E019L + z)));
             float[] chances = source.chances;
@@ -668,17 +723,14 @@ final class LodTrees {
             }
 
             if (kind.inner == null) {
-               if (this.allowed(kind.innerFilters, x, z, h)) {
-                  this.tree(kind, x, z, own, out);
-               }
+               this.tree(kind, x, z, own, null, Gate.of(gate, kind.innerFilters, x, z, h), out);
             } else {
                // The chosen entry's own counts and spread, from this spot (as the game runs a nested placed feature).
-               for (BlockPos at : this.spots(kind.inner, source.context, own, spot)) {
-                  if (!this.allowed(kind.innerFilters, at.getX(), at.getZ(), h)) {
-                     continue;
-                  }
-
-                  this.tree(kind, at.getX(), at.getZ(), new LegacyRandomSource(mix(own.nextLong() ^ mix(at.getX() * 0x632BE59BD9B4E019L + at.getZ()))), out);
+               for (Try one : this.tries(kind.inner, source.context, own, spot)) {
+                  BlockPos at = one.at;
+                  this.tree(kind, at.getX(), at.getZ(), new LegacyRandomSource(mix(own.nextLong() ^ mix(at.getX() * 0x632BE59BD9B4E019L + at.getZ()))),
+                     new Stand(one.fromX, one.fromZ, at.getY(), one.absolute, one.checked, group),
+                     Gate.of(gate, kind.innerFilters, at.getX(), at.getZ(), h), out);
                }
             }
          }
@@ -708,9 +760,9 @@ final class LodTrees {
 
             if (kind.templates != null) {
                // Nothing drawn before the template's own picks: it grows from the leaf's random as the game pastes it.
-               found.add(new Tree(pos.getX(), pos.getZ(), kind, 5, Math.min(kind.capRadius, REACH - 1), 3, key, true));
+               found.add(new Tree(pos.getX(), pos.getZ(), kind, 5, Math.min(kind.capRadius, REACH - 1), 3, key, true, null, null));
             } else {
-               this.tree(kind, pos.getX(), pos.getZ(), random, found);
+               this.tree(kind, pos.getX(), pos.getZ(), random, null, null, found);
             }
          });
       if (!walked) {
@@ -817,7 +869,7 @@ final class LodTrees {
    }
 
    /** A tree of this kind at (x, z): its height and crown from the random. */
-   private void tree(Kind kind, int x, int z, RandomSource own, List<Tree> out) {
+   private void tree(Kind kind, int x, int z, RandomSource own, Stand stand, Gate gate, List<Tree> out) {
       int height = 5;
       int radius = 2;
       int crown = 3;
@@ -839,7 +891,7 @@ final class LodTrees {
          }
       }
 
-      out.add(new Tree(x, z, kind, Math.min(height, 40), Math.min(radius, REACH - 1), Math.min(crown, 16), own.nextLong()));
+      out.add(new Tree(x, z, kind, Math.min(height, 40), Math.min(radius, REACH - 1), Math.min(crown, 16), own.nextLong(), false, stand, gate));
    }
 
    /**
@@ -904,6 +956,77 @@ final class LodTrees {
       return spots;
    }
 
+   /** A nested tree's try: at (y: {@link Stand#y}), and the rest as in {@link Stand}. */
+   private record Try(BlockPos at, int fromX, int fromZ, boolean absolute, boolean checked) {
+      static Try ground(int x, int z) {
+         return new Try(new BlockPos(x, 0, z), x, z, false, false);
+      }
+   }
+
+   /** The spots of {@link Kind#inner} from its parent's spot, with their heights. */
+   private List<Try> tries(List<PlacementModifier> inner, PlacementContext context, RandomSource random, BlockPos start) {
+      List<Try> tries = List.of(Try.ground(start.getX(), start.getZ()));
+      for (PlacementModifier modifier : inner) {
+         List<Try> next = new ArrayList<>();
+         if (this.ftf && com.wgaccel.ftf.FtfTrees.poisson(modifier)) {
+            // The whole chunk's, whatever the spots so far.
+            if (!tries.isEmpty()) {
+               this.spots(List.of(modifier), context, random, tries.get(0).at).forEach(at -> next.add(Try.ground(at.getX(), at.getZ())));
+            }
+
+            tries = next;
+            continue;
+         }
+
+         for (Try one : tries) {
+            if (modifier instanceof HeightmapPlacement) {
+               next.add(Try.ground(one.at.getX(), one.at.getZ()));
+            } else if (modifier instanceof BlockPredicateFilter) {
+               next.add(new Try(one.at, one.fromX, one.fromZ, one.absolute, true));
+            } else {
+               boolean absolute = one.absolute || modifier instanceof HeightRangePlacement;
+               for (BlockPos at : this.spots(List.of(modifier), context, random, one.at)) {
+                  // Moved after its check: not checked where it is now.
+                  next.add(new Try(at, one.fromX, one.fromZ, absolute, one.checked && at.equals(one.at)));
+               }
+            }
+         }
+
+         tries = next;
+      }
+
+      return tries;
+   }
+
+   /** What sets or checks a nested tree's height: a height range, a heightmap, a check of the ground under it. */
+   private boolean level(PlacementModifier modifier) {
+      if (modifier instanceof HeightRangePlacement || modifier instanceof HeightmapPlacement) {
+         return true;
+      }
+
+      if (!(modifier instanceof BlockPredicateFilter)) {
+         return false;
+      }
+
+      try {
+         // A sapling that would survive there, or a look at the block below.
+         String text = PlacementModifier.CODEC.encodeStart(this.level.registryAccess().createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE),
+            modifier).getOrThrow().toString();
+         return text.contains("would_survive") || text.contains("[0,-1,0]");
+      } catch (RuntimeException odd) {
+         return false;
+      }
+   }
+
+   /** Kinds whose inner modifiers neither count, spread nor set a height: one tree at the spot. */
+   private void single(List<Kind> kinds) {
+      for (Kind kind : kinds) {
+         if (kind.inner != null && kind.inner.stream().noneMatch(m -> this.counted(m) || m instanceof HeightRangePlacement)) {
+            kind.inner = null;
+         }
+      }
+   }
+
    /** The counting and spreading modifiers we run (the rest, which read the world, are left to the column checks). */
    private boolean counted(PlacementModifier modifier) {
       return modifier instanceof CountPlacement || modifier instanceof RarityFilter || modifier instanceof NoiseBasedCountPlacement
@@ -925,6 +1048,7 @@ final class LodTrees {
          List<float[]> chances = new ArrayList<>();
          List<Kind> kinds = new ArrayList<>();
          this.collect(features.get(i).value(), 1.0F, chances, kinds, 1);
+         this.single(kinds);
          float[] chance = new float[kinds.size()];
          for (int k = 0; k < chance.length; k++) {
             chance[k] = chances.get(k)[0];
@@ -1026,6 +1150,7 @@ final class LodTrees {
             List<float[]> chances = new ArrayList<>();
             List<Kind> kinds = new ArrayList<>();
             this.collect(placed.value(), 1.0F, chances, kinds, 0);
+            this.single(kinds);
             if (kinds.isEmpty()) {
                // Not trees: plants (flowers, grass, bushes, Conquest's patches), run as they are (voxyPlants).
                int vegetal = GenerationStep.Decoration.VEGETAL_DECORATION.ordinal();
@@ -1116,7 +1241,7 @@ final class LodTrees {
       List<PlacementModifier> mine = new ArrayList<>();
       List<PlacementModifier> mineFilters = new ArrayList<>();
       for (PlacementModifier modifier : placed.placement()) {
-         if (this.counted(modifier)) {
+         if (this.counted(modifier) || this.level(modifier)) {
             mine.add(modifier);
          } else if (this.ftf && com.wgaccel.ftf.LifeforgedLod.terrainFilter(modifier)) {
             mineFilters.add(modifier);
@@ -1136,8 +1261,9 @@ final class LodTrees {
          // as far (its offsets are a triangle, these even).
          int spread = (Integer)patch[1];
          mine.add(CountPlacement.of((Integer)patch[0]));
+         int up = Math.max(0, (Integer)patch[3]);
          mine.add(RandomOffsetPlacement.of(net.minecraft.util.valueproviders.UniformInt.of(-spread, spread),
-            net.minecraft.util.valueproviders.ConstantInt.of(0)));
+            net.minecraft.util.valueproviders.UniformInt.of(-up, up)));
       }
 
       if (mine.isEmpty()) {
@@ -1281,7 +1407,15 @@ final class LodTrees {
          this.collect(either.featureFalse.value(), weight / 2, chances, kinds, depth + 1);
       } else if (config instanceof net.minecraft.world.level.levelgen.feature.configurations.VegetationPatchConfiguration patch) {
          // A patch of ground with a tree on it (Still Life's baobabs, redwoods, kapoks, old oaks): the tree.
+         int before = kinds.size();
          this.collect(patch.vegetationFeature.value(), weight * Math.min(1.0F, patch.vegetationChance * 4), chances, kinds, depth + 1);
+         for (Kind kind : kinds.subList(before, kinds.size())) {
+            // The patch looks for the ground itself, whatever height it is tried at.
+            List<PlacementModifier> inner = new ArrayList<>();
+            inner.add(HeightmapPlacement.onHeightmap(net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR));
+            inner.addAll(kind.inner == null ? List.of() : kind.inner);
+            kind.inner = List.copyOf(inner);
+         }
       } else {
          Object[] patch = com.wgaccel.platform.Mc.patch(config);
          if (patch != null) {

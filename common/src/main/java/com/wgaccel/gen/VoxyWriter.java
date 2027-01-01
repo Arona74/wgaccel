@@ -911,6 +911,8 @@ public final class VoxyWriter {
        * order whichever of them is written): trunk x, z and crown radius.
        */
       final int[] standing = new int[3 * 2048];
+      /** Each one's {@link LodTrees.Stand#group}, 0: none. */
+      final long[] standingGroup = new long[2048];
       int standingCount;
       final int snowId;
       /** The snow blocks by depth (1-8; {@link LodBuilder#snow(int)}). */
@@ -1458,10 +1460,16 @@ public final class VoxyWriter {
                   int height = tree.height();
                   int radius = tree.radius();
                   int crown = tree.crown();
+                  LodTrees.Stand stand = tree.stand();
                   // Every tree of the 3 x 3 chunks is looked at (a far one can still stand over a near one's spot);
                   // only those within reach are drawn.
                   boolean near = x >= x0 - LodTrees.REACH && x < x0 + 16 + LodTrees.REACH && z >= z0 - LodTrees.REACH
                      && z < z0 + 16 + LodTrees.REACH;
+                  if (work.treesOnly && !near) {
+                     // A sample for the horizon: no neighbour has to agree with it.
+                     continue trees;
+                  }
+
                   boolean inside = x >= x0 && x < x0 + 16 && z >= z0 && z < z0 + 16;
                   // Its spot's checks, once per tree on this thread (each of the 3 x 3 chunks around asks): its base, or
                   // none when it does not grow.
@@ -1486,6 +1494,8 @@ public final class VoxyWriter {
                      boolean covered = kind.config != null && ci >= 0 && ci < 48 && ck >= 0 && ck < 48 && work.covered[ci * 48 + ck] == 2;
                      // Room to grow (TreeFeature's free height: the ground around the trunk, uphill on a slope, takes it).
                      if (at.biomes[col] == biome && (at.soil[col] || kind.onSnow && at.snowGround(col)) && at.surface[col] == at.ground[col] && !covered
+                        && (stand == null || !stand.checked() || at.ground[col] + 1 == stand.y()
+                           + (stand.absolute() ? 0 : groundAt(work, chunk, x0, z0, stand.fromX(), stand.fromZ()) + 1))
                         && this.trees.fits(kind, height, x, z, at.ground[col] + 1, (gx, gz) -> groundAt(work, chunk, x0, z0, gx, gz))) {
                         base = at.ground[col] + 1;
                      }
@@ -1500,19 +1510,30 @@ public final class VoxyWriter {
                   // A spot under an earlier tree's crown: the game's heightmap finds its leaves there, a sapling does
                   // not grow on them (dense forests lose a good share; cherry groves most: crowns 9 blocks across).
                   // Earlier: in this chunk, or in the chunks before it in x, z order.
-                  for (int t = 0; t < work.standingCount; t++) {
-                     int ex = x - work.standing[t * 3];
-                     int ez = z - work.standing[t * 3 + 1];
+                  // A nested tree: its parent's spot is the one the heightmap was asked at, before any of its tries grew; one
+                  // with a height of its own asks none.
+                  int tx = stand == null ? x : stand.fromX();
+                  int tz = stand == null ? z : stand.fromZ();
+                  for (int t = 0; t < work.standingCount && (stand == null || !stand.absolute()); t++) {
+                     int ex = tx - work.standing[t * 3];
+                     int ez = tz - work.standing[t * 3 + 1];
                      int er = work.standing[t * 3 + 2];
-                     if (ex * ex + ez * ez <= er * er) {
+                     if (ex * ex + ez * ez <= er * er && (stand == null || stand.group() != work.standingGroup[t])) {
                         continue trees;
                      }
+                  }
+
+                  // Last, the dear one: Lifeforged's filters.
+                  if (tree.gate() != null && !tree.gate().passes(this.trees)) {
+                     work.bases.put(tree, Integer.MIN_VALUE);
+                     continue trees;
                   }
 
                   if (work.standingCount < 2048) {
                      work.standing[work.standingCount * 3] = x;
                      work.standing[work.standingCount * 3 + 1] = z;
                      work.standing[work.standingCount * 3 + 2] = kind.mushroom != 0 ? radius : kind.footprint;
+                     work.standingGroup[work.standingCount] = stand == null ? 0 : stand.group();
                      work.standingCount++;
                   }
 
@@ -1856,19 +1877,56 @@ public final class VoxyWriter {
 
    /**
     * How a kind of place's trees show from afar, learnt from some of its chunks ({@link #forest}): the share of 8 and of 16
-    * block squares with leaves over them, how high over the ground these reach (blocks, on average), the commonest leaves,
+    * block squares with leaves over them, how high over the ground these reach (blocks, on average), the kinds of leaves and
+    * each one's share of them (commonest first, adding up to 1; empty: no trees),
     * the share of all columns under leaves (cover) and how high over the ground these leaves are on average (tall).
     */
-   record Forest(float share8, float share16, float height8, float height16, BlockState leaves, float cover, float tall) {
-      static final Forest NONE = new Forest(0, 0, 0, 0, null, 0, 0);
+   record Forest(float share8, float share16, float height8, float height16, Map<BlockState, Float> leaves, float cover, float tall) {
+      static final Forest NONE = new Forest(0, 0, 0, 0, Map.of(), 0, 0);
 
-      Forest(float share8, float share16, float height8, float height16, BlockState leaves) {
+      Forest(float share8, float share16, float height8, float height16, Map<BlockState, Float> leaves) {
          this(share8, share16, height8, height16, leaves, share8, height8);
+      }
+
+      /** These counts as shares, commonest first; kinds under 1 in 50 left out. */
+      static Map<BlockState, Float> shares(Map<BlockState, Float> counts) {
+         float all = 0;
+         for (float count : counts.values()) {
+            all += count;
+         }
+
+         float least = all / 50;
+         float kept = 0;
+         for (float count : counts.values()) {
+            kept += count >= least ? count : 0;
+         }
+
+         Map<BlockState, Float> shares = new java.util.LinkedHashMap<>();
+         float total = kept;
+         counts.entrySet().stream().filter(e -> e.getValue() >= least)
+            .sorted(Map.Entry.<BlockState, Float>comparingByValue().reversed().thenComparing(e -> e.getKey().toString()))
+            .forEach(e -> shares.put(e.getKey(), e.getValue() / total));
+         return java.util.Collections.unmodifiableMap(shares);
+      }
+
+      /** The leaves of the trees in the square at (x, z), each kind as often as its share; null: no trees. */
+      BlockState leaves(int x, int z) {
+         double at = random(x + 0x2545F491, z);
+         BlockState last = null;
+         for (Map.Entry<BlockState, Float> kind : this.leaves.entrySet()) {
+            last = kind.getKey();
+            at -= kind.getValue();
+            if (at < 0) {
+               break;
+            }
+         }
+
+         return last;
       }
 
       /** The leaves' top over the ground in the square of 8 or 16 blocks at (x, z), 0: none there. */
       int over(boolean eight, int x, int z) {
-         if (this.leaves == null) {
+         if (this.leaves.isEmpty()) {
             return 0;
          }
 
@@ -1992,9 +2050,23 @@ public final class VoxyWriter {
          return Forest.NONE;
       }
 
+      // By block: one tree's leaves may have several states (distances). Snow on them: all of it or none, as on the ground.
       int commonest = kinds.entrySet().stream().max(Map.Entry.comparingByValue()).get().getKey();
+      Map<BlockState, Float> leaves = new HashMap<>();
+      if (commonest == work.snowId) {
+         leaves.put(LodBuilder.snow(), 1.0F);
+      } else {
+         Map<net.minecraft.world.level.block.Block, BlockState> states = new HashMap<>();
+         kinds.entrySet().stream().sorted(Map.Entry.<Integer, Integer>comparingByValue().reversed()).forEach(e -> {
+            BlockState state = e.getKey() == work.snowId ? null : this.trees.state(e.getKey());
+            if (state != null && !state.isAir()) {
+               leaves.merge(states.computeIfAbsent(state.getBlock(), block -> state), (float)e.getValue(), Float::sum);
+            }
+         });
+      }
+
       return new Forest(eights / (4.0F * chunks), sixteens / (float)chunks, high8 / (float)eights, high16 / (float)sixteens,
-         commonest == work.snowId ? LodBuilder.snow() : this.trees.state(commonest), covered / (256.0F * chunks), tall / (float)covered);
+         Forest.shares(leaves), covered / (256.0F * chunks), tall / (float)covered);
    }
 
    /**
@@ -2126,7 +2198,7 @@ public final class VoxyWriter {
             continue;
          }
 
-         int leaves = this.target.block(forest.leaves());
+         int leaves = this.target.block(forest.leaves(cx * 16 + x, cz * 16 + z));
          for (int i = every / 2; i < 8; i += every) {
             for (int j = every / 2; j < 8; j += every) {
                int at = z + i << 4 | x + j;
