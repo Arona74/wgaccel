@@ -142,7 +142,7 @@ final class AfaicsProgress {
             } else {
                // Alone it would get the threads of all (the time left adds the lines up).
                rings.add(new VoxyProgress.Ring(part.blocks() >> 4, 1, part.done(), part.total(), rate * Math.max(1, busy), rate, active,
-                  String.format(Locale.ROOT, "%,d-%,d chunks  %s", chunks(inner), chunks(part.blocks()), part.kind() == FarProgress.Kind.BLOCKS ? "single blocks" : "exact detail")));
+                  String.format(Locale.ROOT, "%,d-%,d chunks  %s", chunks(inner), chunks(part.blocks()), part.kind() == FarProgress.Kind.BLOCKS ? "full detail" : "smooth detail")));
                inner = part.blocks();
             }
          }
