@@ -11,13 +11,14 @@ import java.util.Locale;
  * @param source "auto" or "command"
  * @param state what the generator is doing (RUNNING, PAUSED with why, WAITING for the GPU or Voxy, DONE)
  * @param why the pause's or wait's reason, or ""
- * @param rings the rings, nearest first
- * @param chunksPerSecond the last seconds' rate (chunks covered: written or found already generated)
+ * @param rings the rings, nearest first (voxyHorizonFine's too)
+ * @param horizon voxyHorizon's land as one more ring, or null when there is none
+ * @param chunksPerSecond the last seconds' rate of all the rings together (the horizon's rough land not counted)
  * @param threads the threads working
  * @param at when it was published (System.nanoTime)
  * @param extra one more line (the real chunks' Chunky task), or ""
  */
-public record VoxyProgress(String source, State state, String why, List<Ring> rings, double chunksPerSecond, int threads, long at, String extra) {
+public record VoxyProgress(String source, State state, String why, List<Ring> rings, Ring horizon, double chunksPerSecond, int threads, long at, String extra) {
    public enum State {
       RUNNING,
       PAUSED,
@@ -28,7 +29,7 @@ public record VoxyProgress(String source, State state, String why, List<Ring> ri
    }
 
    public VoxyProgress(String source, State state, String why, List<Ring> rings, double chunksPerSecond, int threads, long at) {
-      this(source, state, why, rings, chunksPerSecond, threads, at, "");
+      this(source, state, why, rings, null, chunksPerSecond, threads, at, "");
    }
 
    /**
@@ -36,9 +37,26 @@ public record VoxyProgress(String source, State state, String why, List<Ring> ri
     * @param stride blocks between the columns worked out (1-16 every chunk; 32-256 interpolated)
     * @param done chunks covered
     * @param total chunks in the ring's tiles
-    * @param rate chunks/s at this ring's detail (measured, or estimated from another ring's), 0 when unknown
+    * @param rate chunks/s at this ring's detail with all the threads (measured, or estimated from another ring's; for the time
+    *    left), 0 when unknown
+    * @param now the chunks/s it really gets now, beside the other rings
+    * @param active being made now
     */
-   public record Ring(int radius, int stride, long done, long total, double rate) {
+   public record Ring(int radius, int stride, long done, long total, double rate, double now, boolean active) {
+      public boolean finished() {
+         return this.done >= this.total;
+      }
+
+      /** voxyHorizon's rough land (voxyHorizonFine's too), made tile by tile so fast that its chunks/s say nothing beside a ring's. */
+      public boolean horizon() {
+         return this.stride >= VoxyHorizon.FINE_STRIDE;
+      }
+
+      /** Seconds left at the rate it gets now, -1 when unknown. */
+      public long secondsLeft() {
+         return this.now < 1.0 ? -1 : (long)Math.ceil((this.total - this.done) / this.now);
+      }
+
       public double fraction() {
          return this.total <= 0 ? 1.0 : Math.min(1.0, (double)this.done / this.total);
       }
@@ -55,6 +73,10 @@ public record VoxyProgress(String source, State state, String why, List<Ring> ri
 
          if (this.stride == VoxyHorizon.FINE_STRIDE) {
             return "blocks of 8";
+         }
+
+         if (this.stride == VoxyHorizon.STRIDE) {
+            return "blocks of 16";
          }
 
          int step = this.stride / 16;
@@ -91,15 +113,29 @@ public record VoxyProgress(String source, State state, String why, List<Ring> ri
       return total;
    }
 
-   /** The ring being worked on (the first not done), or the last. */
-   public int currentRing() {
-      for (int i = 0; i < this.rings.size(); i++) {
-         if (this.rings.get(i).done < this.rings.get(i).total) {
-            return i;
-         }
+   /** The rings and then the horizon, as the panel lists them. */
+   public List<Ring> lines() {
+      if (this.horizon == null) {
+         return this.rings;
       }
 
-      return this.rings.size() - 1;
+      List<Ring> lines = new java.util.ArrayList<>(this.rings);
+      lines.add(this.horizon);
+      return lines;
+   }
+
+   /** Whether only the horizon's land is being made: no ring's chunks to count. */
+   public boolean horizonOnly() {
+      boolean far = false;
+      for (Ring ring : this.lines()) {
+         if (ring.active && !ring.horizon()) {
+            return false;
+         }
+
+         far |= ring.active;
+      }
+
+      return far;
    }
 
    /**
@@ -148,6 +184,13 @@ public record VoxyProgress(String source, State state, String why, List<Ring> ri
       for (Ring ring : this.rings) {
          text.append(String.format(Locale.ROOT, "; ring %d chunks, %s: %,d of %,d (%.0f%%)", ring.radius, ring.detail(), ring.done, ring.total,
             100.0 * ring.fraction()));
+         if (ring.active && !ring.horizon() && ring.now >= 1.0) {
+            text.append(String.format(Locale.ROOT, " at %,.0f chunks/s", ring.now));
+         }
+      }
+
+      if (this.horizon != null && !this.horizon.finished()) {
+         text.append(String.format(Locale.ROOT, "; horizon to %,d chunks: %.0f%%", this.horizon.radius, 100.0 * this.horizon.fraction()));
       }
 
       text.append("; time left ").append(duration(this.etaSeconds()));

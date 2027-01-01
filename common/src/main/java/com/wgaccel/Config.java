@@ -91,7 +91,7 @@ public final class Config {
    public static final Setting<VoxyProgressDisplay> VOXY_PROGRESS;
    public static final Setting<VoxyOverlayCorner> VOXY_OVERLAY_CORNER;
    public static final Setting<Boolean> VOXY_OVERLAY_HIDE_WHEN_DONE;
-   public static final Setting<Boolean> VOXY_OVERLAY_ANIMATION;
+   public static final Setting<Boolean> VOXY_OVERLAY_CIRCLES;
    public static final Setting<Integer> VOXY_OVERLAY_SCALE;
    public static final Setting<LodViewLegendSide> VOXY_VIEW_LEGEND_SIDE;
    public static final Setting<Integer> DH_FAST_FROM;
@@ -1247,11 +1247,10 @@ public final class Config {
       VOXY_OVERLAY_HIDE_WHEN_DONE = Setting.custom(builder
          .comment("Hide the panel 10 seconds after the rings are done (it comes back when there is work again, as the player moves).")
          .define("voxyOverlayHideWhenDone", true));
-      VOXY_OVERLAY_ANIMATION = Setting.custom(builder
-         .comment("The little scene under the panel's title (a cheetah chasing a hare through the biomes), also on the world-loading",
-            "screen. In the panel it runs at the generator's speed (normal: 300 chunks/s at full detail, 1,500 at stride 32, 3,000",
-            "at 64) and stands still while it waits. Off by default.")
-         .define("voxyOverlayAnimation", false));
+      VOXY_OVERLAY_CIRCLES = Setting.custom(builder
+         .comment("Circles beside the panel's ring lines: you in the middle, one circle per ring around (the nearest innermost, the",
+            "horizon outermost; not to scale), each filling up as its ring is made, in its line's colour.")
+         .define("voxyOverlayCircles", true));
       VOXY_OVERLAY_SCALE = Setting.custom(builder
          .comment("The panel's size, as a GUI scale: each of its pixels drawn as this many screen pixels (its text stays sharp). 0: half",
             "the game's GUI scale, rounded up (4 -> 2, 3 -> 2, 6 -> 3). Never bigger than the game's GUI scale, so setting it to",

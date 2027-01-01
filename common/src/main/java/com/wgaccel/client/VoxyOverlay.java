@@ -13,13 +13,21 @@ import net.minecraft.client.gui.Font;
  * same game, so nothing shows when playing on a dedicated server).
  *
  * <p>The panel: a dark card with a stripe in the state's colour, the title and the rate, the game's CPU use, the GPU's
- * use and the GPU API the mod runs on, then one bar per ring (yellow while being made, green when done, grey until its
- * turn) with its radius, detail and percentage, and a last line with the time left, or why the generator waits.
+ * use and the GPU API the mod runs on, then one bar per ring (yellow while being made, several at once; green when done, grey
+ * until its turn) with its radius, detail, own rate and percentage, the horizon's the same in blue with its time left, and a
+ * last line with the rings' time left, or why the generator waits.
  */
 public final class VoxyOverlay {
    /** The panel's narrowest and widest (it is as wide as its longest line). */
    private static final int MIN_WIDTH = 200;
    private static final int MAX_WIDTH = 360;
+   /** The circles' size ({@link RingDial}), as high as the rings' lines within these, and the gap after them. */
+   private static final int DIAL_MIN = 44;
+   private static final int DIAL_MAX = 72;
+   private static final int DIAL_GAP = 8;
+   private static final RingDial DIAL = new RingDial();
+   /** Screen pixels per panel pixel, as last drawn (the render thread's). */
+   private static int panelScaleNow = 1;
    private static final int MARGIN = 6;
    private static final int PAD = 6;
    private static final int LINE = 10;
@@ -32,16 +40,13 @@ public final class VoxyOverlay {
    private static final int DIM = 0x8A9099;
    private static final int ACTIVE = 0xFFFFE629;
    private static final int DONE = 0xFF46A758;
+   /** The horizon's bars while being made. */
+   private static final int HORIZON = 0xFF0090FF;
    private static final int PAUSED = 0xFFF5A524;
    private static final int WAITING = 0xFF8A9099;
    /** How long the panel stays after the rings are done (config voxyOverlayHideWhenDone). */
    private static final long DONE_SHOWN_NANOS = 10_000_000_000L;
    private static final String TITLE_TEXT = "WGA Voxy LODs Generator";
-   /** The chase scene's height (config voxyOverlayAnimation), under the title row. */
-   private static final int SCENE = 40;
-   /** The scene's own time: it runs at the generator's speed against the normal one for the ring's detail. */
-   private static final ChaseScene.Clock CLOCK = new ChaseScene.Clock();
-   private static final ChaseScene.View VIEW = new ChaseScene.View();
    /** The usage colours: green (low) to yellow (80%), orange from 80%, red from 95%. */
    private static final int LOW = 0x46A758;
    private static final int HIGH = 0xFFE629;
@@ -106,6 +111,7 @@ public final class VoxyOverlay {
          int wanted = Config.VOXY_OVERLAY_SCALE.get();
          int panelScale = Math.min(guiScale, wanted <= 0 ? (guiScale + 1) / 2 : wanted);
          float scale = (float)panelScale / guiScale;
+         panelScaleNow = panelScale;
          screenWidth = (int)(screenWidth / scale);
          screenHeight = (int)(screenHeight / scale);
          canvas.pushScale(scale);
@@ -138,13 +144,23 @@ public final class VoxyOverlay {
          return;
       }
 
-      int rings = progress.rings().size();
-      int height = PAD + LINE + 2 + sceneRow() + LINE + 2 + rings * (LINE + BAR + 4) + LINE + PAD - 2 + (progress.extra().isEmpty() ? 0 : LINE);
+      int rings = progress.lines().size();
+      int height = PAD + LINE + 2 + LINE + 2 + ringsHeight(rings) + LINE + PAD - 2 + (progress.extra().isEmpty() ? 0 : LINE);
       int width = width(font, progress);
       int x = left ? MARGIN : screenWidth - width - MARGIN;
       int y = top ? MARGIN : screenHeight - height - MARGIN - hotbar;
       draw(canvas, font, progress, x, y, width, height);
       drawn(x, y, width, height);
+   }
+
+   /** The circles' size beside this many lines, 0 when they are off. */
+   private static int dial(int lines) {
+      return lines == 0 || !Config.VOXY_OVERLAY_CIRCLES.get() ? 0 : Math.max(DIAL_MIN, Math.min(DIAL_MAX, lines * (LINE + BAR + 4) - 4));
+   }
+
+   private static int ringsHeight(int lines) {
+      int dial = dial(lines);
+      return Math.max(lines * (LINE + BAR + 4), dial == 0 ? 0 : dial + 4);
    }
 
    private static void drawn(int x, int y, int width, int height) {
@@ -159,7 +175,7 @@ public final class VoxyOverlay {
 
    private static String rate(VoxyProgress progress) {
       return switch (progress.state()) {
-         case RUNNING -> String.format(Locale.ROOT, "%,.0f chunks/s", progress.chunksPerSecond());
+         case RUNNING -> running(progress);
          case PAUSED -> "paused";
          case WAITING -> "waiting";
          case DONE -> "done";
@@ -167,25 +183,9 @@ public final class VoxyOverlay {
       };
    }
 
-   /** The scene's row (and the gap under it), or none when the scene is off. */
-   private static int sceneRow() {
-      return Config.VOXY_OVERLAY_ANIMATION.get() ? SCENE + 2 : 0;
-   }
-
-   /**
-    * How fast the scene runs: chunks/s against the normal speed for the current ring's detail (300 chunks/s at full
-    * detail and strides up to 16, which cost the same per chunk; 1,500 at stride 32, 3,000 at 64, twice for each step
-    * after), within 0.25 - 4; standing still unless the generator runs.
-    */
-   private static double speed(VoxyProgress progress) {
-      if (progress.state() != VoxyProgress.State.RUNNING) {
-         return 0.0;
-      }
-
-      int current = progress.currentRing();
-      int stride = current >= 0 && current < progress.rings().size() ? progress.rings().get(current).stride() : 1;
-      double normal = stride <= 16 ? 300.0 : 1500.0 * stride / 32.0;
-      return Math.max(0.25, Math.min(4.0, progress.chunksPerSecond() / normal));
+   /** The rings' rate together, said so: each ring's own is on its line. */
+   private static String running(VoxyProgress progress) {
+      return progress.horizonOnly() ? "horizon" : String.format(Locale.ROOT, "%,.0f chunks/s%s", progress.chunksPerSecond(), progress.rings().size() > 1 ? " total" : "");
    }
 
    private static volatile long cpuSampledAt;
@@ -255,7 +255,26 @@ public final class VoxyOverlay {
    }
 
    private static String label(int inner, VoxyProgress.Ring ring) {
-      return String.format(Locale.ROOT, "%d-%d chunks  %s", inner, ring.radius(), ring.detail());
+      return ring.horizon() ? String.format(Locale.ROOT, "Horizon to %,d chunks  %s", ring.radius(), ring.detail())
+         : String.format(Locale.ROOT, "%d-%d chunks  %s", inner, ring.radius(), ring.detail());
+   }
+
+   /** Beside the percentage while a ring is being made: its own chunks/s; the horizon's time left ({@link VoxyProgress.Ring#horizon}). */
+   private static String pace(VoxyProgress progress, VoxyProgress.Ring ring) {
+      if (!ring.active() || progress.state() != VoxyProgress.State.RUNNING) {
+         return "";
+      }
+
+      if (ring.horizon()) {
+         return ring.secondsLeft() < 0 ? "" : VoxyProgress.duration(ring.secondsLeft()) + " left";
+      }
+
+      return String.format(Locale.ROOT, "%,.0f/s", ring.now());
+   }
+
+   /** A line's bar: green when done, grey until its turn, yellow for a ring being made, blue for the horizon. */
+   static int barColor(VoxyProgress.Ring ring) {
+      return ring.finished() ? DONE : !ring.active() ? WAITING : ring.horizon() ? HORIZON : ACTIVE;
    }
 
    private static String percent(VoxyProgress.Ring ring) {
@@ -291,8 +310,11 @@ public final class VoxyOverlay {
       int widest = font.width(TITLE_TEXT) + 12 + font.width(rate(progress));
       widest = Math.max(widest, font.width(usageLine()) + 12 + font.width(api()));
       int inner = 0;
-      for (VoxyProgress.Ring ring : progress.rings()) {
-         widest = Math.max(widest, font.width(label(inner, ring)) + 12 + font.width(percent(ring)));
+      int dial = dial(progress.lines().size());
+      int shift = dial == 0 ? 0 : dial + DIAL_GAP;
+      for (VoxyProgress.Ring ring : progress.lines()) {
+         String pace = pace(progress, ring);
+         widest = Math.max(widest, shift + font.width(label(inner, ring)) + 12 + (pace.isEmpty() ? 0 : font.width(pace) + 6) + font.width("100%"));
          inner = ring.radius();
       }
 
@@ -301,7 +323,7 @@ public final class VoxyOverlay {
          widest = Math.max(widest, font.width(progress.extra()));
       }
 
-      return Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, widest + 2 * PAD + 2));
+      return Math.max(MIN_WIDTH, Math.min(MAX_WIDTH + shift, widest + 2 * PAD + 2));
    }
 
    private static void draw(Canvas canvas, Font font, VoxyProgress progress, int x, int y, int width, int height) {
@@ -323,14 +345,9 @@ public final class VoxyOverlay {
       int line = y + PAD;
       canvas.text(font, TITLE_TEXT, left, line, TITLE);
       String rate = rate(progress);
-      canvas.text(font, rate, right - font.width(rate), line, accent & 0xFFFFFF);
+      // White while running: in a ring's yellow the rings' total read as that ring's own.
+      canvas.text(font, rate, right - font.width(rate), line, progress.state() == VoxyProgress.State.RUNNING ? TITLE : accent & 0xFFFFFF);
       line += LINE + 2;
-      if (Config.VOXY_OVERLAY_ANIMATION.get()) {
-         // The chase, as wide as the panel's lines.
-         VIEW.draw(canvas, left, line, right - left, SCENE, CLOCK.advance(speed(progress)));
-         line += SCENE + 2;
-      }
-
       // CPU and GPU use, each value in its colour; the GPU API on the right.
       double cpu = cpuPercent();
       double gpu = GpuUsage.percent();
@@ -345,16 +362,32 @@ public final class VoxyOverlay {
       String api = api();
       canvas.text(font, api, right - font.width(api), line, DIM);
       line += LINE + 2;
-      int current = progress.currentRing();
       int inner = 0;
-      for (int i = 0; i < progress.rings().size(); i++) {
-         VoxyProgress.Ring ring = progress.rings().get(i);
-         boolean ringDone = ring.done() >= ring.total();
-         int color = ringDone ? DONE : i == current && progress.state() != VoxyProgress.State.WAITING ? ACTIVE : WAITING;
-         String label = label(inner, ring);
+      int percentRoom = font.width("100%");
+      List<VoxyProgress.Ring> rings = progress.lines();
+      int ringsEnd = line + ringsHeight(rings.size());
+      int dial = dial(rings.size());
+      int panelLeft = left;
+      if (dial > 0) {
+         int linesHigh = rings.size() * (LINE + BAR + 4) - 4;
+         int high = Math.max(dial, linesHigh);
+         DIAL.draw(canvas, left, line + (high - dial) / 2, dial, panelScaleNow, rings);
+         left += dial + DIAL_GAP;
+         line += (high - linesHigh) / 2;
+      }
+
+      for (VoxyProgress.Ring ring : rings) {
+         int color = barColor(ring);
+         int text = ring.active() ? TEXT : DIM;
          String percent = percent(ring);
-         canvas.text(font, label, left, line, i == current ? TEXT : DIM);
-         canvas.text(font, percent, right - font.width(percent), line, i == current ? TEXT : DIM);
+         String pace = pace(progress, ring);
+         int paceAt = right - percentRoom - 6 - font.width(pace);
+         canvas.text(font, trim(font, label(inner, ring), (pace.isEmpty() ? right - percentRoom : paceAt) - 6 - left), left, line, text);
+         canvas.text(font, percent, right - font.width(percent), line, text);
+         if (!pace.isEmpty()) {
+            canvas.text(font, pace, paceAt, line, color & 0xFFFFFF);
+         }
+
          line += LINE;
          int barWidth = right - left;
          canvas.fill(left, line, right, line + BAR, TRACK);
@@ -367,6 +400,8 @@ public final class VoxyOverlay {
          inner = ring.radius();
       }
 
+      line = ringsEnd;
+      left = panelLeft;
       canvas.text(font, trim(font, footer(progress), right - left), left, line, progress.state() == VoxyProgress.State.STOPPED ? TEXT : DIM);
       if (!progress.extra().isEmpty()) {
          line += LINE;
@@ -601,10 +636,10 @@ public final class VoxyOverlay {
             return lines;
          }
 
-         // White text; the rate white, a paused state gold, waiting grey, done green; a ring's percentage yellow until done
-         // (green), the time left aqua.
+         // White text; the rate white, a paused state gold, waiting grey, done green; a ring's percentage and rate yellow while
+         // being made (the horizon's blue), green when done, grey until its turn; the time left aqua.
          String state = switch (progress.state()) {
-            case RUNNING -> "\u00a7f" + String.format(Locale.ROOT, "%,.0f chunks/s", progress.chunksPerSecond());
+            case RUNNING -> "\u00a7f" + running(progress);
             case PAUSED -> "\u00a76paused" + (progress.why().isEmpty() ? "" : " \u00a7f(" + progress.why() + ")");
             case WAITING -> "\u00a77waiting" + (progress.why().isEmpty() ? "" : " (" + progress.why() + ")");
             case DONE -> "\u00a7adone";
@@ -615,9 +650,10 @@ public final class VoxyOverlay {
          double gpu = GpuUsage.percent();
          lines.add("\u00a7fCPU " + usageCode(cpu) + usage(cpu) + "\u00a7f, GPU " + usageCode(gpu) + usage(gpu) + "\u00a7f, " + api());
          int inner = 0;
-         for (VoxyProgress.Ring ring : progress.rings()) {
-            String color = ring.done() >= ring.total() ? "\u00a7a" : "\u00a7e";
-            lines.add(String.format(Locale.ROOT, "\u00a7f%d-%d chunks, %s: %s%.0f%%", inner, ring.radius(), ring.detail(), color, 100.0 * ring.fraction()));
+         for (VoxyProgress.Ring ring : progress.lines()) {
+            String color = ring.finished() ? "\u00a7a" : !ring.active() ? "\u00a77" : ring.horizon() ? "\u00a79" : "\u00a7e";
+            String pace = pace(progress, ring);
+            lines.add("\u00a7f" + label(inner, ring).replace("  ", ", ") + ": " + color + percent(ring) + (pace.isEmpty() ? "" : ", " + pace));
             inner = ring.radius();
          }
 

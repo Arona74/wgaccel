@@ -71,6 +71,17 @@ public final class VoxyWriter {
     * takes a thread many seconds, so counting whole tiles made it jump between 0 and several times the real rate).
     */
    public final LongAdder written = new LongAdder();
+   /** The ring's own count this thread's chunks go into as well ({@link VoxyAuto}: each ring's rate), or none. */
+   final ThreadLocal<LongAdder> writtenOf = new ThreadLocal<>();
+
+   private void countWritten() {
+      this.written.increment();
+      LongAdder ring = this.writtenOf.get();
+      if (ring != null) {
+         ring.increment();
+      }
+   }
+
    public final LongAdder sections = new LongAdder();
    /** voxyPregen: saved chunks written as they are, their sections and thread time (apart from the GPU columns' numbers). */
    public final LongAdder realChunks = new LongAdder();
@@ -682,7 +693,7 @@ public final class VoxyWriter {
                long coarse = this.writeCoarse(work, out, lowest);
                if (coarse >= 0) {
                   insertNanos += coarse;
-                  this.written.increment();
+                  this.countWritten();
                   written++;
                   continue;
                }
@@ -1102,7 +1113,7 @@ public final class VoxyWriter {
 
    /** The chunk's sections from under lowest up to one whole air section over the one holding highest; returns the insert time. */
    private long writeChunk(Work work, ChunkColumns chunk, int lowest, int highest) {
-      this.written.increment();
+      this.countWritten();
       int cx = Mc.x(chunk.pos);
       int cz = Mc.z(chunk.pos);
       shape(chunk, work);
@@ -1254,7 +1265,7 @@ public final class VoxyWriter {
                this.leave();
             }
 
-            this.written.increment();
+            this.countWritten();
             RealChunks.READ.increment();
          }
       } finally {

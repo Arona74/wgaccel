@@ -177,6 +177,10 @@ public final class RemoteLodClient {
    private static long lastPublish;
    private static long lastChunks;
    private static double rate;
+   /** Each ring's own rate, and its chunks when last looked at (a new plan starts them again). */
+   private static double[] ringRates = new double[0];
+   private static long[] ringLast = new long[0];
+   private static LongAdder[] ringFrom;
 
    private RemoteLodClient() {
    }
@@ -477,6 +481,21 @@ public final class RemoteLodClient {
          rate = rate * 0.6 + 0.4 * (chunksNow - lastChunks) / seconds;
          lastChunks = chunksNow;
          lastPublish = now;
+         if (ringRates.length != done.length) {
+            ringRates = new double[done.length];
+            ringLast = new long[done.length];
+         }
+
+         for (int r = 0; r < done.length; r++) {
+            long ringNow = done[r] == null ? 0L : done[r].sum();
+            if (ringFrom == done) {
+               ringRates[r] = ringRates[r] * 0.6 + 0.4 * (ringNow - ringLast[r]) / seconds;
+            }
+
+            ringLast[r] = ringNow;
+         }
+
+         ringFrom = done;
          publish();
       }
 
@@ -1005,9 +1024,15 @@ public final class RemoteLodClient {
    private static void publish() {
       List<VoxyProgress.Ring> list = new ArrayList<>();
       int current = -1;
+      java.util.Set<Integer> going = new java.util.HashSet<>();
+      for (Job job : asked.values()) {
+         going.add(job.ring);
+      }
+
       for (int r = 0; r < rings.size() && r < totals.length; r++) {
          long d = Math.min(done[r].sum(), totals[r]);
-         list.add(new VoxyProgress.Ring(rings.get(r)[0], rings.get(r)[1], d, totals[r], r == current ? rate : 0));
+         double now = r < ringRates.length ? ringRates[r] : 0.0;
+         list.add(new VoxyProgress.Ring(rings.get(r)[0], rings.get(r)[1], d, totals[r], 0, now, d < totals[r] && (going.contains(r) || now >= 1.0)));
          if (current < 0 && d < totals[r]) {
             current = r;
          }
@@ -1016,7 +1041,7 @@ public final class RemoteLodClient {
       boolean all = current < 0 && !list.isEmpty();
       VoxyProgress.State state = all ? VoxyProgress.State.DONE : asked.isEmpty() && rate < 1 ? VoxyProgress.State.WAITING : VoxyProgress.State.RUNNING;
       String why = state == VoxyProgress.State.WAITING ? "waiting for the server's tiles" : "";
-      VoxyProgress.publish(new VoxyProgress("server", state, why, list, rate, asked.size(), System.nanoTime(),
+      VoxyProgress.publish(new VoxyProgress("server", state, why, list, null, rate, asked.size(), System.nanoTime(),
          String.format(java.util.Locale.ROOT, "From the server: %,d sections, %.1f MB received", sectionsWritten(), bytes.sum() / 1048576.0)));
    }
 

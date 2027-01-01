@@ -157,6 +157,19 @@ public final class VoxyAuto {
          return this.weight > 0.2;
       }
    }
+   /**
+    * Each ring's chunks made this session, by its stride's power of two (the rates the panel shows per ring): written one by
+    * one as {@link VoxyWriter#written}, the horizon's by the tile; the last one voxyHorizon's.
+    */
+   private final LongAdder[] made = java.util.stream.Stream.generate(LongAdder::new).limit(12).toArray(LongAdder[]::new);
+   private static final int HORIZON_MADE = 11;
+   /** The chunks/s of each of {@link #made} over the last 10 s (the scheduler's). */
+   private final double[] madeRates = new double[12];
+
+   private static int madeOf(int stride) {
+      return Integer.numberOfTrailingZeros(stride);
+   }
+
    /** The plan and its rings' counts at the last scheduler step (for the rates). */
    private Plan ratePlan;
    private long[] rateDone;
@@ -390,6 +403,7 @@ public final class VoxyAuto {
       long nextSave = System.nanoTime() + 30_000_000_000L;
       long[] times = new long[21];
       long[] counts = new long[21];
+      long[][] ringCounts = new long[21][this.made.length];
       int sample = 0;
       boolean wasOn = false;
       while (!this.stopping()) {
@@ -437,10 +451,18 @@ public final class VoxyAuto {
          VoxyWriter counting = this.writer;
          times[sample % times.length] = now;
          counts[sample % counts.length] = counting != null ? counting.written.sum() : 0L;
+         for (int i = 0; i < this.made.length; i++) {
+            ringCounts[sample % times.length][i] = this.made[i].sum();
+         }
+
          int oldest = sample >= times.length - 1 ? (sample + 1) % times.length : 0;
          sample++;
          double seconds = (now - times[oldest]) / 1.0e9;
          double rate = seconds > 0.4 ? Math.max(0L, counts[(sample - 1) % counts.length] - counts[oldest]) / seconds : 0.0;
+         for (int i = 0; i < this.made.length; i++) {
+            this.madeRates[i] = seconds > 0.4 ? (ringCounts[(sample - 1) % times.length][i] - ringCounts[oldest][i]) / seconds : 0.0;
+         }
+
          this.measureRings(now);
          this.logHorizon(this.plan);
          VoxyProgress progress = this.progress(this.state == VoxyProgress.State.RUNNING ? rate : 0.0);
@@ -1083,6 +1105,12 @@ public final class VoxyAuto {
    }
 
    private void farTile(LodBuilder.Worker worker, Plan plan, Job job) {
+      this.makeFarTile(worker, job);
+      plan.far.done.increment();
+      this.made[HORIZON_MADE].add(job.chunks);
+   }
+
+   private void makeFarTile(LodBuilder.Worker worker, Job job) {
       if (job.stride == VoxyHorizon.FINE_STRIDE) {
          long fine = key(job.stride, job.tx, job.tz);
          if (!this.done.contains(fine) && this.running.add(fine)) {
@@ -1096,7 +1124,6 @@ public final class VoxyAuto {
             this.dirty = true;
          }
 
-         plan.far.done.increment();
          return;
       }
 
@@ -1113,8 +1140,6 @@ public final class VoxyAuto {
 
          this.dirty = true;
       }
-
-      plan.far.done.increment();
    }
 
    private void fineTile(LodBuilder.Worker worker, Job job) {
@@ -1303,13 +1328,10 @@ public final class VoxyAuto {
     */
    private void measureWaves(Plan plan, long now) {
       long[] done = new long[plan.done.length];
-      boolean[] going = new boolean[done.length];
-      int next = plan.next.get();
-      double turn = next < plan.jobs.size() ? plan.jobs.get(next).turn : Double.MAX_VALUE;
+      boolean[] going = going(plan);
       int busy = 0;
       for (int r = 0; r < done.length; r++) {
          done[r] = plan.done[r].sum();
-         going[r] = done[r] < plan.totals[r] && plan.starts[r] <= turn;
          busy += going[r] ? 1 : 0;
       }
 
@@ -1327,6 +1349,21 @@ public final class VoxyAuto {
       this.ratePlan = plan;
       this.rateDone = done;
       this.rateTime = now;
+   }
+
+   /** The plan's rings being made now: with waves those whose turn has come, else the first not done. */
+   private static boolean[] going(Plan plan) {
+      boolean[] going = new boolean[plan.done.length];
+      int next = plan.next.get();
+      double turn = next < plan.jobs.size() ? plan.jobs.get(next).turn : Double.MAX_VALUE;
+      boolean first = true;
+      for (int r = 0; r < going.length; r++) {
+         boolean left = plan.done[r].sum() < plan.totals[r];
+         going[r] = left && (plan.waves ? plan.starts[r] <= turn : first);
+         first &= !left;
+      }
+
+      return going;
    }
 
    private void addRate(int stride, double instant, double weight) {
@@ -1371,13 +1408,30 @@ public final class VoxyAuto {
 
       List<VoxyProgress.Ring> rings = new ArrayList<>();
       boolean all = true;
+      boolean[] going = going(plan);
+      boolean running = this.state == VoxyProgress.State.RUNNING;
+      // Waiting for the GPU or Voxy, nothing is being made.
+      boolean working = this.state != VoxyProgress.State.WAITING;
       for (int r = 0; r < plan.radii.length; r++) {
          long ringDone = Math.min(plan.totals[r], plan.done[r].sum());
-         rings.add(new VoxyProgress.Ring(plan.radii[r], plan.strides[r], ringDone, plan.totals[r], this.ringRate(plan.strides[r])));
+         double now = running ? this.madeRates[madeOf(plan.strides[r])] : 0.0;
+         // A ring some threads are already in without its turn (the one before it ending) too; not one whose turn it is while
+         // every thread is still on the horizon.
+         boolean active = working && ringDone < plan.totals[r] && (now >= 1.0 || going[r] && plan.far.finished());
+         rings.add(new VoxyProgress.Ring(plan.radii[r], plan.strides[r], ringDone, plan.totals[r], this.ringRate(plan.strides[r]), now, active));
          all &= ringDone >= plan.totals[r];
       }
 
-      all &= plan.far.finished();
+      Far far = plan.far;
+      all &= far.finished();
+      VoxyProgress.Ring horizon = null;
+      if (far.total > 0) {
+         long tile = (long)VoxyHorizon.UNIT * VoxyHorizon.UNIT;
+         long farDone = Math.min(far.total, far.done.sum());
+         horizon = new VoxyProgress.Ring(far.radius, this.horizon == null ? HORIZON : this.horizon.stride(), farDone * tile, far.total * tile, 0.0,
+            running ? this.madeRates[HORIZON_MADE] : 0.0, working && farDone < far.total);
+      }
+
       VoxyProgress.State state = all ? VoxyProgress.State.DONE : this.state;
       if (state == VoxyProgress.State.DONE) {
          rate = 0.0;
@@ -1388,17 +1442,12 @@ public final class VoxyAuto {
          real = real + String.format(Locale.ROOT, " (%,d to Voxy)", this.realIngested.sum());
       }
 
-      if (!plan.far.finished()) {
-         String line = String.format(Locale.ROOT, "Horizon to %,d chunks: %.0f%%", plan.far.radius, 100.0 * plan.far.done.sum() / plan.far.total);
-         real = real.isEmpty() ? line : line + "; " + real;
-      }
-
       String vwgLine = this.vwgLine;
       if (!vwgLine.isEmpty()) {
          real = real.isEmpty() ? vwgLine : real + "; " + vwgLine;
       }
 
-      return new VoxyProgress("auto", state, state == VoxyProgress.State.DONE || state == VoxyProgress.State.RUNNING ? "" : this.why, rings, rate,
+      return new VoxyProgress("auto", state, state == VoxyProgress.State.DONE || state == VoxyProgress.State.RUNNING ? "" : this.why, rings, horizon, rate,
          this.threads, System.nanoTime(), real);
    }
 
@@ -1486,17 +1535,26 @@ public final class VoxyAuto {
             // Nor one being made now, for the spyglass or by a thread still on the plan before.
             boolean finer = job.stride > 1 && job.stride <= 16 && this.finerDone(job.stride, job.tx * VoxyWriter.TILE, job.tz * VoxyWriter.TILE);
             if (!finer && !this.isDone(job.stride, job.tx, job.tz) && this.running.add(key)) {
+               VoxyWriter writer = this.writer;
                try {
+                  writer.writtenOf.set(job.stride == VoxyHorizon.FINE_STRIDE ? null : this.made[madeOf(job.stride)]);
                   this.run(worker, job);
                   this.done.add(key);
                } finally {
                   this.running.remove(key);
+                  if (writer != null) {
+                     writer.writtenOf.remove();
+                  }
                }
 
                this.dirty = true;
             }
 
             plan.done[job.ring].add(job.chunks);
+            if (job.stride == VoxyHorizon.FINE_STRIDE) {
+               this.made[madeOf(job.stride)].add(job.chunks);
+            }
+
             this.covered.add(job.chunks);
          } catch (InterruptedException interrupted) {
             return;

@@ -230,7 +230,8 @@ public final class VoxyLodGenerator {
 
    private void publish(VoxyProgress.State state, double rate, int threads) {
       long covered = Math.min(this.totalChunks, this.writer.chunks.sum() + this.skipped.sum());
-      VoxyProgress.publish(new VoxyProgress("command", state, "", List.of(new VoxyProgress.Ring(this.radius, this.stride, covered, this.totalChunks, rate)), rate,
+      VoxyProgress.publish(new VoxyProgress("command", state, "", List.of(new VoxyProgress.Ring(this.radius, this.stride, covered, this.totalChunks, rate, rate,
+            state == VoxyProgress.State.RUNNING && covered < this.totalChunks)), rate,
          threads, System.nanoTime()));
    }
 

@@ -106,6 +106,9 @@ public final class Canvas {
          texture.version = pixels.version;
       }
 
+      // The picture's clear parts (the LOD panel's circles) let what is under it show.
+      com.mojang.blaze3d.systems.RenderSystem.enableBlend();
+      com.mojang.blaze3d.systems.RenderSystem.defaultBlendFunc();
       this.graphics.blit(texture.id, x, y, 0.0F, 0.0F, pixels.width, pixels.height, pixels.width, pixels.height);
    }
 
