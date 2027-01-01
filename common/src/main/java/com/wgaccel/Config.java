@@ -92,6 +92,7 @@ public final class Config {
    public static final Setting<VoxyOverlayCorner> VOXY_OVERLAY_CORNER;
    public static final Setting<Boolean> VOXY_OVERLAY_HIDE_WHEN_DONE;
    public static final Setting<Boolean> VOXY_OVERLAY_CIRCLES;
+   public static final Setting<Boolean> VOXY_OVERLAY_COMPACT;
    public static final Setting<Integer> VOXY_OVERLAY_SCALE;
    public static final Setting<LodViewLegendSide> VOXY_VIEW_LEGEND_SIDE;
    public static final Setting<Integer> DH_FAST_FROM;
@@ -1251,6 +1252,10 @@ public final class Config {
          .comment("Circles beside the panel's ring lines: you in the middle, one circle per ring around (the nearest innermost, the",
             "horizon outermost; not to scale), each filling up as its ring is made, in its line's colour.")
          .define("voxyOverlayCircles", true));
+      VOXY_OVERLAY_COMPACT = Setting.custom(builder
+         .comment("A small panel: only the circles (voxyOverlayCircles on or off), the chunks/s, the time left (or why the generator",
+            "is paused or waits) and the CPU and GPU use.")
+         .define("voxyOverlayCompact", false));
       VOXY_OVERLAY_SCALE = Setting.custom(builder
          .comment("The panel's size, as a GUI scale: each of its pixels drawn as this many screen pixels (its text stays sharp). 0: half",
             "the game's GUI scale, rounded up (4 -> 2, 3 -> 2, 6 -> 3). Never bigger than the game's GUI scale, so setting it to",

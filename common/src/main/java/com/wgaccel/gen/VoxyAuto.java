@@ -1412,12 +1412,13 @@ public final class VoxyAuto {
       boolean running = this.state == VoxyProgress.State.RUNNING;
       // Waiting for the GPU or Voxy, nothing is being made.
       boolean working = this.state != VoxyProgress.State.WAITING;
+      boolean paused = this.state == VoxyProgress.State.PAUSED;
       for (int r = 0; r < plan.radii.length; r++) {
          long ringDone = Math.min(plan.totals[r], plan.done[r].sum());
          double now = running ? this.madeRates[madeOf(plan.strides[r])] : 0.0;
          // A ring some threads are already in without its turn (the one before it ending) too; not one whose turn it is while
-         // every thread is still on the horizon.
-         boolean active = working && ringDone < plan.totals[r] && (now >= 1.0 || going[r] && plan.far.finished());
+         // every thread is still on the horizon. Paused, no ring has a rate: the begun ones whose turn it is.
+         boolean active = working && ringDone < plan.totals[r] && (now >= 1.0 || going[r] && (plan.far.finished() || paused && ringDone > 0));
          rings.add(new VoxyProgress.Ring(plan.radii[r], plan.strides[r], ringDone, plan.totals[r], this.ringRate(plan.strides[r]), now, active));
          all &= ringDone >= plan.totals[r];
       }
@@ -1466,7 +1467,7 @@ public final class VoxyAuto {
             double mspt = Math.max(this.server.getAverageTickTimeNanos() / 1.0e6, this.recentMspt);
             if (limit > 0 && mspt > limit) {
                this.state = VoxyProgress.State.PAUSED;
-               this.why = String.format(Locale.ROOT, "server busy: %.0f ms a tick", mspt);
+               this.why = String.format(Locale.ROOT, "server busy: %.0f ms a tick, limit %d", mspt, limit);
                Thread.sleep(250L);
                continue;
             }

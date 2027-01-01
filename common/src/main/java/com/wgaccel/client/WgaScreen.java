@@ -286,7 +286,7 @@ public final class WgaScreen extends CanvasScreen {
    /** The tab's settings (its Defaults button resets them). */
    private static final List<Setting<?>> LOD_SETTINGS = List.of(Config.VOXY_GENERATOR, Config.VOXY_RINGS, Config.VOXY_COARSE_FAR, Config.VOXY_HORIZON, Config.VOXY_HORIZON_FINE, Config.VOXY_SPYGLASS, Config.VOXY_PERFORMANCE, Config.VOXY_THREADS,
       Config.VOXY_PAUSE_ABOVE_MSPT, Config.VOXY_CPU, Config.VOXY_HEIGHT_DITHER, Config.VOXY_STEP_SIDES, Config.VOXY_HAZE, Config.VOXY_CURVATURE, Config.VOXY_SMOOTH, Config.VOXY_TREES, Config.VOXY_LITHOS, Config.VOXY_LITHOS_STRATA, Config.VOXY_LITHOS_LAYERED_STONE, Config.VOXY_LITHOS_CLIFF_STONE, Config.VOXY_LITHOS_GROUND_COVER, Config.VOXY_LITHOS_VEGETATION_FILL, Config.VOXY_ARBOREA_FORESTS, Config.VOXY_PLANTS, Config.VOXY_ARONA_LAYERS, Config.VOXY_STRUCTURES, Config.VOXY_TERRAIN_FEATURES, Config.VOXY_TERRAIN_COST_LIMIT, Config.VOXY_SNOW_DEPTH, Config.VOXY_KEEP_SNOW, Config.VOXY_WITH_VWG, Config.VOXY_VWG_TASKS, Config.VOXY_VWG_AFTER_RADIUS, Config.VOXY_REAL_CHUNKS, Config.VOXY_REAL_CHUNKS_RADIUS, Config.VOXY_PROGRESS, Config.VOXY_OVERLAY_CORNER,
-      Config.VOXY_OVERLAY_HIDE_WHEN_DONE, Config.VOXY_OVERLAY_CIRCLES, Config.VOXY_OVERLAY_SCALE, Config.VOXY_VIEW_LEGEND_SIDE);
+      Config.VOXY_OVERLAY_HIDE_WHEN_DONE, Config.VOXY_OVERLAY_CIRCLES, Config.VOXY_OVERLAY_COMPACT, Config.VOXY_OVERLAY_SCALE, Config.VOXY_VIEW_LEGEND_SIDE);
 
    private int lods(List<Placed> widgets) {
       int left = this.left();
@@ -340,6 +340,7 @@ public final class WgaScreen extends CanvasScreen {
       y += this.text(Component.literal("Progress").withStyle(ChatFormatting.BOLD), left, y, this.width - left - 8, WHITE) + 4;
       y += this.setting(widgets, Config.VOXY_PROGRESS, "Show progress", "OVERLAY: a panel in a corner of the screen; F3: lines in the debug screen; BOTH; OFF.", y);
       y += this.setting(widgets, Config.VOXY_OVERLAY_CORNER, "Panel corner", "Which corner of the screen the panel sits in.", y);
+      y += this.setting(widgets, Config.VOXY_OVERLAY_COMPACT, "Compact panel", "Only the circles, the total chunks/s, the time left (or why it is paused) and the CPU and GPU use, in a small panel.", y);
       y += this.setting(widgets, Config.VOXY_OVERLAY_SCALE, "Panel size",
          "As a GUI scale: each of the panel's pixels is this many screen pixels. 0: half the game's GUI scale (rounded up). Never bigger than"
             + " the game's GUI scale: set it to that for the old size.", y);

@@ -20,14 +20,14 @@ final class RingDial {
    private int[] drawn;
 
    /** At x, y of the panel, size a side in its pixels; scale: screen pixels per panel pixel (drawn in those, so its edges stay fine). */
-   void draw(Canvas canvas, int x, int y, int size, int scale, List<VoxyProgress.Ring> rings) {
+   void draw(Canvas canvas, int x, int y, int size, int scale, List<VoxyProgress.Ring> rings, boolean paused) {
       int side = size * scale;
       int[] state = new int[2 + 2 * rings.size()];
       state[0] = side;
       for (int i = 0; i < rings.size(); i++) {
          // Steps no finer than a pixel of the outer edge.
          state[2 + 2 * i] = (int)(rings.get(i).fraction() * 4.0 * side);
-         state[3 + 2 * i] = VoxyOverlay.barColor(rings.get(i));
+         state[3 + 2 * i] = VoxyOverlay.barColor(rings.get(i), paused);
       }
 
       if (this.pixels == null || this.pixels.width() != side) {
@@ -36,7 +36,7 @@ final class RingDial {
 
       if (!Arrays.equals(state, this.drawn)) {
          this.drawn = state;
-         this.paint(side, rings);
+         this.paint(side, rings, paused);
       }
 
       canvas.pushScale(1.0F / scale);
@@ -69,7 +69,7 @@ final class RingDial {
       return this.pixels;
    }
 
-   private void paint(int side, List<VoxyProgress.Ring> rings) {
+   private void paint(int side, List<VoxyProgress.Ring> rings, boolean paused) {
       double outer = side / 2.0;
       double middle = Math.max(2.0, outer * 0.14);
       double band = (outer - middle) / rings.size();
@@ -87,7 +87,7 @@ final class RingDial {
             double edge = Math.min(r - from, to - r);
             double done = rings.get(ring).fraction();
             double filled = done >= 1.0 ? 1.0 : done <= 0.0 ? 0.0 : Math.max(0.0, Math.min(1.0, (done * TURN - this.angle[i]) * r + 0.5));
-            color = faded(mixed(TRACK, VoxyOverlay.barColor(rings.get(ring)), filled), edge);
+            color = faded(mixed(TRACK, VoxyOverlay.barColor(rings.get(ring), paused), filled), edge);
          }
 
          argb[i] = color;
