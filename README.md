@@ -6,7 +6,7 @@
 Faster chunk generation for **Minecraft 1.21.1 and 26.1.2 (NeoForge and Fabric)** — built primarily for **FreeTerraForged** (and **Conquest ReTerraForged** on Fabric 26.1.2) and popular worldgen/biome mods, plus GPU-made distant terrain for **Voxy**. Worlds generate **block-for-block identical** to vanilla/FreeTerraForged: every acceleration runs periodic live checks against the standard path and automatically disables any component that differs.
 
 > [!WARNING]
-> **AI-generated mod & authorship:** Worldgen Accelerator was originally created by **`agneht26-dotcom`** with **Claude** (`v0.9.78`–`v0.11.5`), later expanded by **Arona** up through **`0.63.3` / `0.63.4`**, continued by **`agneht26-dotcom`** from **`0.63.4-lab.1`** through **`0.64.1`** using **Claude and Gemini**, and by **Arona** from **`0.64.2`** to the current **`0.74.6`** using **Claude**.
+> **AI-generated mod & authorship:** Worldgen Accelerator was originally created by **`agneht26-dotcom`** with **Claude** (`v0.9.78`–`v0.11.5`), later expanded by **Arona** up through **`0.63.3` / `0.63.4`**, continued by **`agneht26-dotcom`** from **`0.63.4-lab.1`** through **`0.64.1`** using **Claude and Gemini**, and by **Arona** from **`0.64.2`** to the current **`0.77.4`** using **Claude**.
 >
 > **What it is and does:** An OpenCL-default build for **Minecraft 1.21.1 and 26.1.2 (NeoForge and Fabric)**, for **FreeTerraForged** (`1.0.0010`–`1.0.0101`) and **Conquest ReTerraForged** with **C2ME**. It accelerates biome selection, 3D noise fill, surface rules, ores/disks/carvers, and Chunky pregeneration on GPU and CPU while staying block-for-block identical via live self-checks, and builds **Voxy** LODs (and **Voxy Server Side** LODs on dedicated servers) from its GPU columns instead of generated chunks. Always **back up your worlds** before testing, try it on a copy first, and include `logs/latest.log` with any bug reports.
 
@@ -121,6 +121,18 @@ Generating a chunk runs through several stages: biomes, 3D noise fill (stone, aq
 - **`0.76.6`:** Minecraft 26.1.2: distant land in normal Minecraft worlds has its trees.
 - **`0.76.6`:** FreeTerraForged `1.0.0095` and `1.0.0096` supported (structures kept off rivers, snow on trees across chunk borders).
 - **`0.76.6`:** A GPU the mod can't use (every Apple Silicon Mac) gives one short line in chat instead of several long errors.
+- **`0.76.7`:** Voxy LODs: the visual fixes (line in the sea, flicker on far land), `voxyHaze`, `voxyCurvature` and `/wgaccel lod view` work again with Roxy `0.5.x`.
+- **`0.76.7`:** The LOD panel shows GPU usage on Linux with an NVIDIA card.
+- **`0.76.8`:** The GPU surface no longer turns itself off while Distant Horizons generates distant land.
+- **`0.76.8`:** The GPU erosion filter no longer turns itself off when the first GPU compile takes more than 30 seconds.
+- **`0.77.0`:** No more GPU compile for every new world: the GPU programs are reused for every seed (about 30 s to under 1 s on an RX 9070 XT).
+- **`0.77.0`:** Lithostitched's `sample_density` surface condition runs on the GPU, so the GPU surface stays on.
+- **`0.77.1`:** Much shorter first GPU compile, mostly on NVIDIA (RTX 5060 Laptop, big biome mod mix: surface 80 s to about 13 s, terrain noise 32 s to 6-11 s).
+- **`0.77.1`:** The world loading screen shows whether each GPU program was compiled, loaded from the cache or disabled.
+- **`0.77.2`:** First GPU compile shorter again on NVIDIA (same laptop: surface 7 s, terrain noise 6 s, noise fill about 10 s to 4 s).
+- **`0.77.2`:** The loading screen shows biomes as "not needed (FTF)" when FreeTerraForged fills them itself.
+- **`0.77.3`:** Seamless Ores no longer switches the GPU noise fill off, and its ore veins keep the right blocks.
+- **`0.77.3`:** Voxy horizon with Lifeforged made about 4x faster (256 chunks: about 25 s to 5-6 s).
 - **`0.77.4`:** FreeTerraForged `1.0.0097` to `1.0.0101` supported (its new caves, ravines kept underground, faster rivers and waterfalls).
 - **`0.74.15`:** Voxy LODs: floating mountain tops fixed. The far rings no longer write over the finer rings' chunks, and lower terrain clears the taller LOD terrain left above it. LODs made before keep them until `/wgaccel lod voxy reset`.
 - **`0.74.15`:** Voxy LODs: `voxyCoarseFar` (experimental, off by default) writes the far rings straight at Voxy's coarse levels. Measured on one world (FreeTerraForged `1.0.0081`, default rings, one run each): 3 min 28 s to 1 min 33 s, Voxy folder 3,014 MB to 320 MB.
