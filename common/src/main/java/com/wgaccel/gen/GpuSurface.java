@@ -196,7 +196,7 @@ public final class GpuSurface {
    }
 
    /** Whether the program is still being made (so {@link #programForLods} may give one later). */
-   static boolean compilingForLods() {
+   public static boolean compilingForLods() {
       return compiling;
    }
 

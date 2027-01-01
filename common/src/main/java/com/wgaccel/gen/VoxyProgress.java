@@ -8,7 +8,7 @@ import java.util.Locale;
  * for the client's panel and F3 lines (the integrated server runs in the same game) and the log. Immutable; null when
  * nothing runs.
  *
- * @param source "auto" or "command"
+ * @param source "auto", "command", "server" or {@link #AFAICS}
  * @param state what the generator is doing (RUNNING, PAUSED with why, WAITING for the GPU or Voxy, DONE)
  * @param why the pause's or wait's reason, or ""
  * @param rings the rings, nearest first
@@ -19,6 +19,9 @@ import java.util.Locale;
  * @param extra one more line (the real chunks' Chunky task), or ""
  */
 public record VoxyProgress(String source, State state, String why, List<Ring> rings, List<Ring> horizon, double chunksPerSecond, int threads, long at, String extra) {
+   /** The source when it is AFAICS's far land, not Voxy's LODs. */
+   public static final String AFAICS = "afaics";
+
    public enum State {
       RUNNING,
       PAUSED,
@@ -41,8 +44,13 @@ public record VoxyProgress(String source, State state, String why, List<Ring> ri
     *    left), 0 when unknown
     * @param now the chunks/s it really gets now, beside the other rings
     * @param active being made now
+    * @param name how the panel calls it, "": by its radius and detail
     */
-   public record Ring(int radius, int stride, long done, long total, double rate, double now, boolean active) {
+   public record Ring(int radius, int stride, long done, long total, double rate, double now, boolean active, String name) {
+      public Ring(int radius, int stride, long done, long total, double rate, double now, boolean active) {
+         this(radius, stride, done, total, rate, now, active, "");
+      }
+
       public boolean finished() {
          return this.done >= this.total;
       }

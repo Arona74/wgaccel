@@ -16,7 +16,7 @@ import net.minecraft.client.gui.Font;
  * use and the GPU API the mod runs on, then one bar per ring (yellow while being made, several at once; green when done, grey
  * until its turn) with its radius, detail, own rate and percentage, the horizon's the same in blue with its time left, and a
  * last line with the rings' time left, or why the generator waits. While it is paused the lines being made are orange, as
- * is the reason. voxyOverlayCompact: only the circles, the rate, the time left and the CPU and GPU use.
+ * is the reason. With AFAICS in Voxy's place, its far land instead ({@link AfaicsProgress}). voxyOverlayCompact: only the circles, the rate, the time left and the CPU and GPU use.
  */
 public final class VoxyOverlay {
    /** The panel's narrowest and widest (it is as wide as its longest line). */
@@ -50,6 +50,7 @@ public final class VoxyOverlay {
    /** How long the panel stays after the rings are done (config voxyOverlayHideWhenDone). */
    private static final long DONE_SHOWN_NANOS = 10_000_000_000L;
    private static final String TITLE_TEXT = "WGA Voxy LODs Generator";
+   private static final String AFAICS_TITLE = "AFAICS Far Land";
    /** The usage colours: green (low) to yellow (80%), orange from 80%, red from 95%. */
    private static final int LOW = 0x46A758;
    private static final int HIGH = 0xFFE629;
@@ -73,9 +74,19 @@ public final class VoxyOverlay {
       return display == Config.VoxyProgressDisplay.F3 || display == Config.VoxyProgressDisplay.BOTH;
    }
 
+   /** What was last published, else AFAICS's far land. */
+   private static VoxyProgress current() {
+      VoxyProgress progress = VoxyProgress.current();
+      return progress != null ? progress : AfaicsProgress.current();
+   }
+
+   private static String title(VoxyProgress progress) {
+      return progress.source().equals(VoxyProgress.AFAICS) ? AFAICS_TITLE : TITLE_TEXT;
+   }
+
    /** The progress to show, or null (none, or done long enough ago). */
    private static VoxyProgress shown() {
-      VoxyProgress progress = VoxyProgress.current();
+      VoxyProgress progress = current();
       if (progress == null) {
          doneSince = 0;
          return null;
@@ -283,7 +294,7 @@ public final class VoxyOverlay {
 
    /** The rings' rate together, said so: each ring's own is on its line. */
    private static String running(VoxyProgress progress) {
-      return progress.horizonOnly() ? "horizon" : String.format(Locale.ROOT, "%,.0f chunks/s%s", progress.chunksPerSecond(), progress.rings().size() > 1 ? " total" : "");
+      return progress.horizonOnly() ? progress.source().equals(VoxyProgress.AFAICS) ? "far land" : "horizon" : String.format(Locale.ROOT, "%,.0f chunks/s%s", progress.chunksPerSecond(), progress.rings().size() > 1 ? " total" : "");
    }
 
    private static volatile long cpuSampledAt;
@@ -353,7 +364,7 @@ public final class VoxyOverlay {
    }
 
    private static String label(int inner, VoxyProgress.Ring ring) {
-      return ring.horizon() ? String.format(Locale.ROOT, "Horizon to %,d chunks  %s", ring.radius(), ring.detail())
+      return !ring.name().isEmpty() ? ring.name() : ring.horizon() ? String.format(Locale.ROOT, "Horizon to %,d chunks  %s", ring.radius(), ring.detail())
          : String.format(Locale.ROOT, "%d-%d chunks  %s", inner, ring.radius(), ring.detail());
    }
 
@@ -405,7 +416,7 @@ public final class VoxyOverlay {
    }
 
    private static int measure(Font font, VoxyProgress progress) {
-      int widest = font.width(TITLE_TEXT) + 12 + font.width(rate(progress)) + (progress.state() == VoxyProgress.State.PAUSED ? PAUSE_MARK : 0);
+      int widest = font.width(title(progress)) + 12 + font.width(rate(progress)) + (progress.state() == VoxyProgress.State.PAUSED ? PAUSE_MARK : 0);
       widest = Math.max(widest, font.width(usageLine()) + 12 + font.width(api()));
       int inner = 0;
       int dial = dial(progress.lines().size());
@@ -431,7 +442,7 @@ public final class VoxyOverlay {
       int left = x + PAD + 2;
       int right = x + width - PAD;
       int line = y + PAD;
-      canvas.text(font, TITLE_TEXT, left, line, TITLE);
+      canvas.text(font, title(progress), left, line, TITLE);
       String rate = rate(progress);
       // White while running: in a ring's yellow the rings' total read as that ring's own.
       canvas.text(font, rate, right - font.width(rate), line, progress.state() == VoxyProgress.State.RUNNING ? TITLE : accent & 0xFFFFFF);
@@ -710,7 +721,7 @@ public final class VoxyOverlay {
             return lines;
          }
 
-         VoxyProgress progress = VoxyProgress.current();
+         VoxyProgress progress = current();
          if (progress == null) {
             vssDebugLines(lines);
             return lines;
@@ -725,7 +736,7 @@ public final class VoxyOverlay {
             case DONE -> "\u00a7adone";
             case STOPPED -> "\u00a76stopped" + (progress.why().isEmpty() ? "" : " \u00a7f(" + progress.why() + ")");
          };
-         lines.add("\u00a76WGA Voxy LODs Generator\u00a7r " + state);
+         lines.add("\u00a76" + title(progress) + "\u00a7r " + state);
          double cpu = cpuPercent();
          double gpu = GpuUsage.percent();
          lines.add("\u00a7fCPU " + usageCode(cpu) + usage(cpu) + "\u00a7f, GPU " + usageCode(gpu) + usage(gpu) + "\u00a7f, " + api());
@@ -738,8 +749,8 @@ public final class VoxyOverlay {
          }
 
          if (progress.state() == VoxyProgress.State.RUNNING) {
-            lines.add(String.format(Locale.ROOT, "\u00a7f%,d / %,d chunks, \u00a7bETA %s\u00a7f, %d threads", progress.done(), progress.total(),
-               VoxyProgress.duration(progress.etaSeconds()), progress.threads()));
+            lines.add(String.format(Locale.ROOT, "\u00a7f%,d / %,d chunks, \u00a7bETA %s%s", progress.done(), progress.total(),
+               VoxyProgress.duration(progress.etaSeconds()), progress.threads() == 0 ? "" : "\u00a7f, " + progress.threads() + " threads"));
          }
 
          if (!progress.extra().isEmpty()) {

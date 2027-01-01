@@ -41,7 +41,7 @@ public final class VoxyHorizon {
    static final int UNIT = 32;
    /** The two qualities among the rings' strides (theirs go to 256). */
    static final int FINE_STRIDE = 512;
-   static final int STRIDE = 1024;
+   public static final int STRIDE = 1024;
    /** Blocks between the heights (the biomes: twice that). */
    private static final int ROUGH = 64;
    private static final int FINE = 32;

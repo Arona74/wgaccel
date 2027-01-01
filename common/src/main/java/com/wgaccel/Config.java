@@ -1240,7 +1240,8 @@ public final class Config {
          .define("voxyFromServer", true));
       VOXY_PROGRESS = Setting.custom(builder
          .comment("Where the generator's progress shows in the game: OVERLAY a panel in a corner of the screen (rings, chunks/s, time",
-            "left), F3 lines in the debug screen, BOTH, or OFF. In the game only (on a dedicated server, the log).")
+            "left), F3 lines in the debug screen, BOTH, or OFF. In the game only (on a dedicated server, the log). With AFAICS (0.2.2",
+            "and later) instead of Voxy, its far land.")
          .defineEnum("voxyProgress", VoxyProgressDisplay.BOTH));
       VOXY_OVERLAY_CORNER = Setting.custom(builder
          .comment("The panel's corner: TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT or BOTTOM_RIGHT.")
