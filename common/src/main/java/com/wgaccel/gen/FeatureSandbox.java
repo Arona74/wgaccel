@@ -196,7 +196,16 @@ final class FeatureSandbox {
             }
 
             net.minecraft.world.level.levelgen.feature.ConfiguredFeature<?, ?> feature = placed.feature().value();
-            positions.forEach(pos -> feature.place(fake, this.generator, random, pos));
+            DiskPatches.Run patch = DiskPatches.begin(feature, fake, context);
+            if (patch == null) {
+               positions.forEach(pos -> feature.place(fake, this.generator, random, pos));
+            } else {
+               try {
+                  positions.forEach(pos -> patch.place(random, pos.getX(), pos.getY(), pos.getZ()));
+               } finally {
+                  patch.close();
+               }
+            }
          } catch (RuntimeException | LinkageError failure) {
             if (!last && failure instanceof java.util.ConcurrentModificationException race) {
                if (SAID.add("race " + placed.feature().value().feature().getClass().getName())) {

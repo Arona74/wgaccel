@@ -20,9 +20,21 @@ import org.spongepowered.asm.mixin.injection.Redirect;
  * {@link BlockPos#betweenClosed} iterators, and shares one {@link FastPredicates.EvalContext} across the disk.
  */
 @Mixin(DiskFeature.class)
-public abstract class DiskFeatureMixin {
+public abstract class DiskFeatureMixin implements com.wgaccel.gen.DiskPlacer {
    @Shadow
    protected abstract boolean placeColumn(DiskConfiguration config, WorldGenLevel level, RandomSource random, int top, int bottom, BlockPos.MutableBlockPos pos);
+
+   @Override
+   public boolean wgaccel$placeColumn(DiskConfiguration config, WorldGenLevel level, RandomSource random, int top, int bottom, BlockPos.MutableBlockPos pos) {
+      FastPredicates.EvalContext ctx = FastPredicates.on() ? FastPredicates.begin(level) : null;
+      try {
+         return this.placeColumn(config, level, random, top, bottom, pos);
+      } finally {
+         if (ctx != null) {
+            ctx.end();
+         }
+      }
+   }
 
    @WrapMethod(method = "place", require = 0)
    private boolean wgaccel$place(FeaturePlaceContext<DiskConfiguration> context, Operation<Boolean> original) {

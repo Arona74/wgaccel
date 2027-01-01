@@ -559,7 +559,7 @@ public final class DiskColumns {
       }
    }
 
-   private static Object field(Object owner, String name) throws ReflectiveOperationException {
+   static Object field(Object owner, String name) throws ReflectiveOperationException {
       Field known = switch (name) {
          case "offset" -> offsetField;
          case "blocks" -> blocksField;

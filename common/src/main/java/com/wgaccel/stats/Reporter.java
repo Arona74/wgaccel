@@ -303,6 +303,10 @@ public final class Reporter {
          lines.add("WGA   " + com.wgaccel.gen.DiskColumns.summary().substring("WGA ".length()));
       }
 
+      if (com.wgaccel.gen.DiskPatches.used()) {
+         lines.add("WGA   " + com.wgaccel.gen.DiskPatches.summary().substring("WGA ".length()));
+      }
+
       if (com.wgaccel.gen.ClimateSearch.asked() > 0) {
          lines.add("WGA   " + com.wgaccel.gen.ClimateSearch.summary().substring("WGA ".length()));
       }

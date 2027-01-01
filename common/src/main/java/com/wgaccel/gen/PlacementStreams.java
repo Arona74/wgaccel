@@ -202,6 +202,17 @@ public final class PlacementStreams {
       }
    }
 
+   /** Whether FreeTerraForged places feature its own way (or that cannot be told). */
+   static boolean ftfHooks(PlacedFeature feature, PlacementContext context) {
+      return FTF_LOADED && FtfHooks.isHooked(feature, new PlacementContext(context.getLevel(), context.generator(), Optional.empty()));
+   }
+
+   static BlockPredicate predicate(BlockPredicateFilter filter) throws ReflectiveOperationException {
+      Field f = field(predicateField, BlockPredicateFilter.class, "predicate");
+      predicateField = f;
+      return (BlockPredicate)f.get(filter);
+   }
+
    private static boolean detectFtf() {
       try {
          return com.wgaccel.platform.Platform.get().isModLoaded("freeterraforged");
@@ -435,6 +446,8 @@ public final class PlacementStreams {
       boolean predChecked;
       BlockPos.MutableBlockPos mpos;
       boolean placed;
+      /** The feature is a patch of disks run here ({@link DiskPatches}), or null. */
+      final DiskPatches.Run patch;
 
       RunnerBase(Step[] steps, PlacementContext context, RandomSource random, ConfiguredFeature<?, ?> feature) {
          this.steps = steps;
@@ -444,6 +457,7 @@ public final class PlacementStreams {
          this.random = random;
          this.feature = feature;
          this.minY = Mc.minY(context.getLevel());
+         this.patch = DiskPatches.begin(feature, this.level, context);
       }
 
       FastPredicates.EvalContext predCtx() {
@@ -464,6 +478,9 @@ public final class PlacementStreams {
       }
 
       void close() {
+         if (this.patch != null) {
+            this.patch.close();
+         }
          if (this.predCtx != null) {
             this.predCtx.end();
          }
@@ -477,7 +494,7 @@ public final class PlacementStreams {
 
       void dispatch(int index, int x, int y, int z) {
          if (index == this.steps.length) {
-            if (this.feature.place(this.level, this.generator, this.random, new BlockPos(x, y, z))) {
+            if (this.patch != null ? this.patch.place(this.random, x, y, z) : this.feature.place(this.level, this.generator, this.random, new BlockPos(x, y, z))) {
                this.placed = true;
             }
             return;
@@ -501,7 +518,8 @@ public final class PlacementStreams {
 
       void dispatch(int index, BlockPos pos) {
          if (index == this.steps.length) {
-            if (this.feature.place(this.level, this.generator, this.random, pos)) {
+            if (this.patch != null ? this.patch.place(this.random, pos.getX(), pos.getY(), pos.getZ())
+                  : this.feature.place(this.level, this.generator, this.random, pos)) {
                this.placed = true;
             }
             return;
