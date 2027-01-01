@@ -23,6 +23,8 @@ import net.minecraft.util.FormattedCharSequence;
  * settings (preset, Chunky, memory report, the GPU chat line) and the debug info level.</li>
  * <li>GPU improvements and CPU improvements: each improvement with a switch and what it does, its section's switch on
  * top. A switch is saved in config overrides (it wins over the preset); Defaults takes the tab's out.</li>
+ * <li>Distant land: what the land past the game's chunks shows, for Voxy and AFAICS. Voxy: its generator and looks (greyed
+ * without it). Panel: the progress panel, for both.</li>
  * <li>Advanced: the GPU's checks and tuning in groups ({@link Advanced}), each with the control its value takes.</li>
  * <li>System info: the hardware and the software the mod runs with, which Copy puts on the clipboard.</li>
  * <li>Benchmark: performance tests, to come; its button is greyed for now.</li>
@@ -43,30 +45,41 @@ public final class WgaScreen extends CanvasScreen {
 
    enum Tab {
       CONFIG("Config"),
-      GPU("GPU improvements"),
-      CPU("CPU improvements"),
-      LODS("Voxy LODs"),
+      GPU("GPU improvements", "GPU"),
+      CPU("CPU improvements", "CPU"),
+      LAND("Distant land"),
+      VOXY("Voxy"),
+      PANEL("Panel"),
       ADVANCED("Advanced"),
-      SYSTEM("System info"),
+      SYSTEM("System info", "System"),
       /** Performance tests run from the screen: shown, not open yet. */
-      BENCHMARK("Benchmark", false);
+      BENCHMARK("Benchmark", "Benchmark", false);
 
       final String title;
+      /** Where the titles do not all fit. */
+      final String brief;
       /** Whether the tab can be opened (false: its button stays greyed, with a tooltip saying it comes later). */
       final boolean ready;
 
       Tab(String title) {
-         this(title, true);
+         this(title, title);
       }
 
-      Tab(String title, boolean ready) {
+      Tab(String title, String brief) {
+         this(title, brief, true);
+      }
+
+      Tab(String title, String brief, boolean ready) {
          this.title = title;
+         this.brief = brief;
          this.ready = ready;
       }
    }
 
    /** The tab last open, kept while the game runs. */
    private static Tab lastTab = Tab.CONFIG;
+   /** Whether the Distant land tab shows its seldom needed settings, kept while the game runs. */
+   private static boolean more;
    private final Screen parent;
    private Tab tab = lastTab;
    private int scroll;
@@ -76,6 +89,9 @@ public final class WgaScreen extends CanvasScreen {
    /** Whether the widgets were made with the inventory (it is listed in the background at first). */
    private boolean listed;
    private int ticks;
+   /** Where the open tab's button is. */
+   private int openX;
+   private int openWidth;
 
    private record Text(int x, int y, FormattedCharSequence line, int color) {
    }
@@ -90,14 +106,34 @@ public final class WgaScreen extends CanvasScreen {
       this.texts.clear();
       this.listed = GpuInventory.get() != null;
       int tabs = Tab.values().length;
-      int tabWidth = Math.min(120, (this.width - 16 - 4 * (tabs - 1)) / tabs);
-      int tabLeft = this.width / 2 - (tabWidth * tabs + 4 * (tabs - 1)) / 2;
+      // As wide as their titles, the short ones in a small window; the room left shared out.
+      int gaps = 16 + 4 * (tabs - 1);
+      boolean brief = java.util.Arrays.stream(Tab.values()).mapToInt(each -> this.font.width(each.title) + 8).sum() + gaps > this.width;
+      int words = java.util.Arrays.stream(Tab.values()).mapToInt(each -> this.font.width(brief ? each.brief : each.title)).sum();
+      int pad = Math.max(4, Math.min(24, (this.width - gaps - words) / tabs));
+      int x = Math.max(8, (this.width - words - pad * tabs - 4 * (tabs - 1)) / 2);
       for (Tab each : Tab.values()) {
-         Button button = Button.builder(Component.literal(each.title), pressed -> this.open(each))
-            .bounds(tabLeft + each.ordinal() * (tabWidth + 4), 22, tabWidth, 20).build();
-         button.active = each.ready && each != this.tab;
+         int width = this.font.width(brief ? each.brief : each.title) + pad;
+         boolean useful = each != Tab.VOXY || installed("voxy");
+         boolean open = each == this.tab;
+         // The open one: bright, its name and a frame in green; greyed are only those that cannot be opened.
+         Component name = Component.literal(brief ? each.brief : each.title);
+         Button button = Button.builder(open ? name.copy().withStyle(ChatFormatting.GREEN) : name, pressed -> {
+            if (each != this.tab) {
+               this.open(each);
+            }
+         }).bounds(x, 22, width, 20).build();
+         if (open) {
+            this.openX = x;
+            this.openWidth = width;
+         }
+
+         x += width + 4;
+         button.active = open || each.ready && useful;
          if (!each.ready) {
             button.setTooltip(Tooltip.create(Component.literal("Coming in a later version: performance tests run from here.")));
+         } else if (!useful) {
+            button.setTooltip(Tooltip.create(Component.literal("Voxy is not installed." + (installed("afaics") ? " AFAICS has its own settings: see the Distant land tab." : ""))));
          }
 
          this.addRenderableWidget(button);
@@ -110,7 +146,9 @@ public final class WgaScreen extends CanvasScreen {
             "Off: the GPU is never used; the CPU improvements still apply.", Improvements.GPU);
          case CPU -> this.improvements(widgets, Config.CPU_IMPROVEMENTS, "All CPU improvements",
             "Off: none of the improvements below; the GPU ones still apply.", Improvements.CPU);
-         case LODS -> this.lods(widgets);
+         case LAND -> this.land(widgets);
+         case VOXY -> this.voxy(widgets);
+         case PANEL -> this.panel(widgets);
          case ADVANCED -> this.advanced(widgets);
          case SYSTEM -> this.system();
          case BENCHMARK -> this.text(Component.literal("Coming in a later version."), this.left(), 0, this.width - this.left() - 8, GREY);
@@ -139,12 +177,16 @@ public final class WgaScreen extends CanvasScreen {
          defaults.setTooltip(Tooltip.create(Component.literal("Every improvement of this tab back to the preset's value (Config: preset).")));
          this.addRenderableWidget(defaults);
          this.addRenderableWidget(Button.builder(Component.literal("Done"), pressed -> this.onClose()).bounds(this.width / 2 + 4, buttons, 150, 20).build());
-      } else if (this.tab == Tab.ADVANCED || this.tab == Tab.LODS) {
-         boolean lods = this.tab == Tab.LODS;
+      } else if (this.tab == Tab.ADVANCED || this.tab == Tab.LAND || this.tab == Tab.VOXY || this.tab == Tab.PANEL) {
+         Tab shown = this.tab;
          Button defaults = Button.builder(Component.literal("Defaults"), pressed -> {
-            if (lods) {
-               for (Setting<?> setting : LOD_SETTINGS) {
+            if (shown != Tab.ADVANCED) {
+               for (Setting<?> setting : shown == Tab.VOXY ? VOXY_SETTINGS : shown == Tab.PANEL ? PANEL_SETTINGS : LAND_SETTINGS) {
                   reset(setting);
+               }
+
+               if (shown == Tab.LAND) {
+                  LAND_MORE.forEach(WgaScreen::reset);
                }
             } else {
                for (Advanced.Group group : Advanced.GROUPS) {
@@ -281,28 +323,142 @@ public final class WgaScreen extends CanvasScreen {
       return this.debugInfoLevel(widgets, y + 8);
    }
 
-   // The Voxy LODs tab.
+   // The Distant land, Voxy and Panel tabs: each its settings (its Defaults button resets them) and its rows.
 
-   /** The tab's settings (its Defaults button resets them). */
-   private static final List<Setting<?>> LOD_SETTINGS = List.of(Config.VOXY_GENERATOR, Config.VOXY_RINGS, Config.VOXY_COARSE_FAR, Config.VOXY_HORIZON, Config.VOXY_HORIZON_FINE, Config.VOXY_SPYGLASS, Config.VOXY_PERFORMANCE, Config.VOXY_THREADS,
-      Config.VOXY_PAUSE_ABOVE_MSPT, Config.VOXY_CPU, Config.VOXY_HEIGHT_DITHER, Config.VOXY_STEP_SIDES, Config.VOXY_HAZE, Config.VOXY_CURVATURE, Config.VOXY_SMOOTH, Config.VOXY_TREES, Config.VOXY_LITHOS, Config.VOXY_LITHOS_STRATA, Config.VOXY_LITHOS_LAYERED_STONE, Config.VOXY_LITHOS_CLIFF_STONE, Config.VOXY_LITHOS_GROUND_COVER, Config.VOXY_LITHOS_VEGETATION_FILL, Config.VOXY_ARBOREA_FORESTS, Config.VOXY_PLANTS, Config.VOXY_ARONA_LAYERS, Config.VOXY_STRUCTURES, Config.VOXY_TERRAIN_FEATURES, Config.VOXY_TERRAIN_COST_LIMIT, Config.VOXY_SNOW_DEPTH, Config.VOXY_KEEP_SNOW, Config.VOXY_WITH_VWG, Config.VOXY_VWG_TASKS, Config.VOXY_VWG_AFTER_RADIUS, Config.VOXY_REAL_CHUNKS, Config.VOXY_REAL_CHUNKS_RADIUS, Config.VOXY_PROGRESS, Config.VOXY_OVERLAY_CORNER,
-      Config.VOXY_OVERLAY_HIDE_WHEN_DONE, Config.VOXY_OVERLAY_CIRCLES, Config.VOXY_OVERLAY_COMPACT, Config.VOXY_OVERLAY_SCALE, Config.VOXY_VIEW_LEGEND_SIDE);
+   /** Seldom needed: folded under More. */
+   private static final List<Setting<?>> LAND_MORE = List.of(
+      Config.VOXY_TERRAIN_COST_LIMIT, Config.VOXY_HEIGHT_DITHER, Config.VOXY_STEP_SIDES, Config.VOXY_LITHOS_STRATA, Config.VOXY_LITHOS_LAYERED_STONE,
+      Config.VOXY_LITHOS_CLIFF_STONE, Config.VOXY_LITHOS_GROUND_COVER, Config.VOXY_LITHOS_VEGETATION_FILL);
 
-   private int lods(List<Placed> widgets) {
+   /** What the land shows, for Voxy and AFAICS ({@code AfaicsLand.SETTINGS}). */
+   private static final List<Setting<?>> LAND_SETTINGS = List.of(
+      Config.VOXY_TREES, Config.VOXY_PLANTS, Config.VOXY_TERRAIN_FEATURES, Config.VOXY_STRUCTURES, Config.VOXY_SNOW_DEPTH, Config.VOXY_ARONA_LAYERS,
+      Config.VOXY_LITHOS, Config.VOXY_ARBOREA_FORESTS, Config.VOXY_CPU);
+
+   /** For Voxy only. */
+   private static final List<Setting<?>> VOXY_SETTINGS = List.of(
+      Config.VOXY_GENERATOR, Config.VOXY_RINGS, Config.VOXY_COARSE_FAR, Config.VOXY_HORIZON, Config.VOXY_HORIZON_FINE, Config.VOXY_SPYGLASS,
+      Config.VOXY_PERFORMANCE, Config.VOXY_THREADS, Config.VOXY_PAUSE_ABOVE_MSPT, Config.VOXY_HAZE, Config.VOXY_CURVATURE, Config.VOXY_SMOOTH,
+      Config.VOXY_KEEP_SNOW, Config.VOXY_VIEW_LEGEND_SIDE, Config.VOXY_REAL_CHUNKS, Config.VOXY_REAL_CHUNKS_RADIUS, Config.VOXY_WITH_VWG,
+      Config.VOXY_VWG_TASKS, Config.VOXY_VWG_AFTER_RADIUS);
+
+   /** The progress panel, for both. */
+   private static final List<Setting<?>> PANEL_SETTINGS = List.of(
+      Config.VOXY_PROGRESS, Config.VOXY_OVERLAY_CORNER, Config.VOXY_OVERLAY_COMPACT, Config.VOXY_OVERLAY_SCALE, Config.VOXY_OVERLAY_CIRCLES,
+      Config.VOXY_OVERLAY_HIDE_WHEN_DONE);
+
+   private static boolean installed(String mod) {
+      return com.wgaccel.platform.Platform.get().isModLoaded(mod);
+   }
+
+   private int heading(String title, int y) {
+      return this.text(Component.literal(title).withStyle(ChatFormatting.BOLD), this.left(), y, this.width - this.left() - 8, WHITE) + 4;
+   }
+
+   private static boolean changed(Setting<?> setting) {
+      return setting.normal() == null ? !java.util.Objects.equals(setting.chosen(), setting.fileDefault()) : setting.overriddenNow();
+   }
+
+   private int land(List<Placed> widgets) {
       int left = this.left();
       int y = 0;
-      y += this.text(Component.literal("Voxy's distant terrain made on the GPU instead of generated chunks, in rings around you, nearest first: the ground,"
-         + " its surface blocks, water, snow and ice, plus the trees, structures, terrain features and plants set in the config's [voxy.features]"
-         + " (the chunks you really generate replace it in Voxy)."
-         + " Chunks already generated are never written over. Overworld only."), left, y, this.width - left - 8, GREY) + 6;
-      if (!com.wgaccel.platform.Platform.get().isModLoaded("voxy")) {
-         y += this.text(Component.literal("Voxy is not installed: these settings do nothing until it is. With AFAICS, those under Progress are for its far land."), left, y, this.width - left - 8, YELLOW) + 6;
-      } else if (com.wgaccel.gen.VoxyAuto.farland()) {
+      boolean voxy = installed("voxy");
+      boolean afaics = installed("afaics");
+      y += this.text(Component.literal("What the land beyond the game's own chunks shows, made on the GPU instead of generated chunks, for Voxy and for AFAICS."
+         + " Overworld only; chunks already generated show as they are."), left, y, this.width - left - 8, GREY) + 2;
+      if (voxy) {
+         y += this.text(Component.literal("Changes count for land made from now on: /wgaccel lod voxy reset makes it again."), left, y, this.width - left - 8, GREY) + 2;
+      } else if (afaics) {
+         y += this.text(Component.literal("Changes count from the next time you open the world: AFAICS then makes its land again. NEAR, FAR and ALL are the same for it, but Trees at NEAR leaves out the far forests."), left, y, this.width - left - 8, GREY) + 2;
+      } else {
+         y += this.text(Component.literal("Neither Voxy nor AFAICS is installed: these settings do nothing in this game until one is."), left, y, this.width - left - 8, YELLOW) + 2;
+      }
+
+      y += 4;
+      if (!voxy && afaics && AfaicsProgress.settingsPage()) {
+         Button page = Button.builder(Component.literal("AFAICS settings..."), pressed -> AfaicsProgress.openSettings()).bounds(left, 0, 130, 20).build();
+         page.setTooltip(Tooltip.create(Component.literal("How far its land goes, its quality, haze and world curve.")));
+         widgets.add(new Placed(page, y));
+         y += ROW;
+      }
+
+      y += this.setting(widgets, Config.VOXY_TREES, "Trees",
+         "Each biome's own trees and huge mushrooms, shaped as the game grows them, about as many as it makes. ALL: every ring; FAR: all but the outermost ring (blocks of leaves there when there is a horizon); NEAR: the full-detail rings; OFF.", y);
+      y += this.setting(widgets, Config.VOXY_PLANTS, "Plants",
+         "Each biome's own plants (flowers, grass, bushes, Conquest's ground cover), run as the game places them, into the empty cells over the"
+            + " ground. FAR: all rings but the outermost; ALL: every ring (far rings once per sample).", y);
+      y += this.setting(widgets, Config.VOXY_TERRAIN_FEATURES, "Terrain features",
+         "Ice spikes, icebergs, mossy boulders, desert wells, mods' snow cover such as Still Life's (each biome's own, run as the game places them). FAR: all rings but the"
+            + " outermost; ALL: every ring.", y);
+      y += this.setting(widgets, Config.VOXY_STRUCTURES, "Structures (in progress)",
+         "Villages, temples, outposts and ruins in the LODs: found from the seed and placed by their own code (underground ones left out)."
+            + " Full-detail rings for now.", y);
+      y += this.setting(widgets, Config.VOXY_SNOW_DEPTH, "Deep snow (FreeTerraForged)",
+         "FreeTerraForged's smoothed snow: 1 to 8 layers or a snow block from its terrain's height, instead of one layer; small plants under deep snow covered. Cheap."
+            + " FAR: all rings but the outermost; ALL: every ring.", y);
+
+      if (installed("aronalayers")) {
+         y += this.setting(widgets, Config.VOXY_ARONA_LAYERS, "AronaLayers layers",
+            "AronaLayers' layers on the LODs' ground, placed by AronaLayers itself (needs its LayersApi version 2). With Layer Supported LOD they"
+               + " show at their real height. FAR: all rings but the outermost; ALL: every ring.", y);
+      }
+
+      if (installed("lithos")) {
+         y += this.setting(widgets, Config.VOXY_LITHOS, "Lithos rock",
+            "Lithos's own rock strata, cliff stone and ground cover on the LODs' ground (its features run as they are; slow: about 3 times"
+               + " slower near rings). FAR: all rings but the outermost; ALL: every ring (far rings one run per sample).", y);
+      }
+
+      if (installed("conquest-of-arborea")) {
+         y += this.setting(widgets, Config.VOXY_ARBOREA_FORESTS, "Arborea forests",
+            "Conquest of Arborea's own forests (its tree feature run as it is), with Trees on.", y);
+      }
+
+      y += this.setting(widgets, Config.VOXY_CPU, "CPU mode",
+         "The LODs made on the CPU by the game's own steps (real ground and surface blocks), several times slower than the GPU. AUTO: when the"
+            + " GPU cannot make them (no GPU; Intel graphics, whose GPU surface is off); ALWAYS; OFF: the GPU only (bare ground without its surface).", y);
+      y += 6;
+      long changed = LAND_MORE.stream().filter(WgaScreen::changed).count();
+      widgets.add(new Placed(Button.builder(Component.literal((more ? "Less" : "More...") + (changed > 0 ? " (" + changed + " changed)" : "")), pressed -> {
+         more = !more;
+         this.rebuildWidgets();
+      }).bounds(left, 0, 130, 20).build(), y));
+      y += ROW;
+      if (!more) {
+         return y;
+      }
+
+      y += this.setting(widgets, Config.VOXY_TERRAIN_COST_LIMIT, "Terrain feature cost limit (ms)",
+         "A terrain feature costing more than this a chunk is left out (Still Life's cliff rock costs about 20 ms). 0: no limit.", y);
+      y += this.setting(widgets, Config.VOXY_HEIGHT_DITHER, "Height dither",
+         "Against moire far away: a random +-1 block on each column's height breaks regular steps. FAR: the interpolated rings; ALL: every ring (AFAICS: ALL only).", y);
+      y += this.setting(widgets, Config.VOXY_STEP_SIDES, "Step sides like the surface",
+         "Against moire far away: the side of each step shows the surface block (grass, snow) instead of dirt.", y);
+      if (installed("lithos")) {
+         y += this.setting(widgets, Config.VOXY_LITHOS_STRATA, "Lithos: Strata",
+            "Lithos's rock layers. No top block changes, only the sides of steps and slopes; its costliest feature (about 20 ms a chunk).", y);
+         y += this.setting(widgets, Config.VOXY_LITHOS_LAYERED_STONE, "Lithos: Layered stone",
+            "Lithos's stone bands, mostly under the surface the LODs show (about 5 ms a chunk).", y);
+         y += this.setting(widgets, Config.VOXY_LITHOS_CLIFF_STONE, "Lithos: Cliff stone", "Lithos's stone on steep ground.", y);
+         y += this.setting(widgets, Config.VOXY_LITHOS_GROUND_COVER, "Lithos: Ground cover",
+            "Lithos's surface blocks and what lies on them.", y);
+         y += this.setting(widgets, Config.VOXY_LITHOS_VEGETATION_FILL, "Lithos: Vegetation fill", "The plants Lithos adds.", y);
+      }
+
+      return y;
+   }
+
+   private int voxy(List<Placed> widgets) {
+      int left = this.left();
+      int y = 0;
+      y += this.text(Component.literal("Voxy's distant terrain, made in rings around you, nearest first; the chunks you really generate replace it."
+         + " What it shows (trees, plants...) is in the Distant land tab."), left, y, this.width - left - 8, GREY) + 6;
+      if (com.wgaccel.gen.VoxyAuto.farland()) {
          y += this.text(Component.literal("Farland is installed and draws Voxy's distant land: this generator stays off, whatever is set here."),
             left, y, this.width - left - 8, YELLOW) + 6;
       }
 
-      y += this.text(Component.literal("Generator").withStyle(ChatFormatting.BOLD), left, y, this.width - left - 8, WHITE) + 4;
+      y += this.heading("Generator", y);
       y += this.setting(widgets, Config.VOXY_GENERATOR, "Voxy LOD generator", "Makes Voxy's distant terrain around you by itself, as you play.", y);
       y += this.setting(widgets, Config.VOXY_RINGS, "Rings",
          "Nearest first, as radius:stride (radius in chunks; stride the blocks between the columns worked out). 1 is full detail (about 1,000"
@@ -325,92 +481,50 @@ public final class WgaScreen extends CanvasScreen {
       y += this.setting(widgets, Config.VOXY_THREADS, "Threads", "How many threads it works on. 0: from the performance setting.", y);
       y += this.setting(widgets, Config.VOXY_PAUSE_ABOVE_MSPT, "Pause above (ms a tick)",
          "It waits while the server's average tick takes longer than this, so the game stays smooth. 0: never waits.", y);
-      y += this.setting(widgets, Config.VOXY_CPU, "CPU mode",
-         "The LODs made on the CPU by the game's own steps (real ground and surface blocks), several times slower than the GPU. AUTO: when the"
-            + " GPU cannot make them (no GPU; Intel graphics, whose GPU surface is off); ALWAYS; OFF: the GPU only (bare ground without its surface).", y);
+      y += 6;
+      y += this.heading("Visuals", y);
+      y += this.setting(widgets, Config.VOXY_HAZE, "Haze (chunks)",
+         "Distant land turns bluer, then fades into the sky, as real land does: the distance at which it is all but gone."
+            + " Try 2000 with FreeTerraForged, 1500 with Conquest. 0: off. Not with a shader pack. Applies at once.", y);
+      y += this.setting(widgets, Config.VOXY_CURVATURE, "World curve (% of Earth's)",
+         "Distant land sinks as on a round planet. The real 100 hardly shows: try 2000 with FreeTerraForged, 3000 with Conquest. 0: off. Applies after F3+A. Neo-Voxy has its own.", y);
+      y += this.setting(widgets, Config.VOXY_SMOOTH, "Fade far block shadows (%)",
+         "Against moire far away: the dark sides and corners of blocks fade with distance, so slopes flicker less; far relief looks flatter."
+            + " 0: off. Applies at once. Not with a shader pack.", y);
+      y += this.setting(widgets, Config.VOXY_KEEP_SNOW, "Keep thin snow far away",
+         "Voxy drops thin snow from its coarser levels, so snowy land turns green far away. On: it stays white, for real chunks too."
+            + " Land written from now on only (/wgaccel lod voxy reset for ours).", y);
+      y += this.setting(widgets, Config.VOXY_VIEW_LEGEND_SIDE, "LOD view legend", "Which side of the screen the LOD view's legend sits on (/wgaccel lod view).", y);
+      y += 6;
+      y += this.heading("Real chunks", y);
+      y += this.setting(widgets, Config.VOXY_REAL_CHUNKS, "Real chunks after LODs",
+         "When the rings around you are done, generate the real chunks near you with Chunky (needs Chunky); they replace the LODs in Voxy.", y);
+      y += this.setting(widgets, Config.VOXY_REAL_CHUNKS_RADIUS, "Real chunks radius", "In chunks around you. 0: the first ring's radius.", y);
       y += this.setting(widgets, Config.VOXY_WITH_VWG, "With Voxy World Gen V2",
          "AFTER: our LODs first, then Voxy World Gen V2 runs and replaces them with real chunks. AVOID: its circle is left to it. IGNORE: no link.", y);
       y += this.setting(widgets, Config.VOXY_VWG_TASKS, "Voxy World Gen V2 tasks", "AFTER: its chunks at once once it runs. 0: its own setting.", y);
       y += this.setting(widgets, Config.VOXY_VWG_AFTER_RADIUS, "Voxy World Gen V2 starts after",
          "AFTER: it starts once our LODs within this many chunks are done (e.g. 128). 0: its own radius.", y);
-      y += this.setting(widgets, Config.VOXY_REAL_CHUNKS, "Real chunks after LODs",
-         "When the rings around you are done, generate the real chunks near you with Chunky (needs Chunky); they replace the LODs in Voxy.", y);
-      y += this.setting(widgets, Config.VOXY_REAL_CHUNKS_RADIUS, "Real chunks radius", "In chunks around you. 0: the first ring's radius.", y);
-      y += 6;
-      y += this.text(Component.literal("Progress").withStyle(ChatFormatting.BOLD), left, y, this.width - left - 8, WHITE) + 4;
+      return y;
+   }
+
+   private int panel(List<Placed> widgets) {
+      int left = this.left();
+      int y = 0;
+      y += this.text(Component.literal("How far the distant land is, while it is being made: Voxy's rings or AFAICS's far land (0.2.2 and later)."), left, y,
+         this.width - left - 8, GREY) + 6;
+      if (!installed("voxy") && !installed("afaics")) {
+         y += this.text(Component.literal("Neither Voxy nor AFAICS is installed: there is nothing to show until one is."), left, y, this.width - left - 8, YELLOW) + 6;
+      }
+
       y += this.setting(widgets, Config.VOXY_PROGRESS, "Show progress", "OVERLAY: a panel in a corner of the screen; F3: lines in the debug screen; BOTH; OFF.", y);
       y += this.setting(widgets, Config.VOXY_OVERLAY_CORNER, "Panel corner", "Which corner of the screen the panel sits in.", y);
       y += this.setting(widgets, Config.VOXY_OVERLAY_COMPACT, "Compact panel", "Only the circles, the total chunks/s, the time left (or why it is paused) and the CPU and GPU use, in a small panel.", y);
       y += this.setting(widgets, Config.VOXY_OVERLAY_SCALE, "Panel size",
          "As a GUI scale: each of the panel's pixels is this many screen pixels. 0: half the game's GUI scale (rounded up). Never bigger than"
             + " the game's GUI scale: set it to that for the old size.", y);
-      y += this.setting(widgets, Config.VOXY_OVERLAY_HIDE_WHEN_DONE, "Hide when done", "The panel goes 10 seconds after the rings are done; it comes back when you move on.", y);
-      y += this.setting(widgets, Config.VOXY_VIEW_LEGEND_SIDE, "LOD view legend", "Which side of the screen the LOD view's legend sits on (/wgaccel lod view).", y);
       y += this.setting(widgets, Config.VOXY_OVERLAY_CIRCLES, "Ring circles", "You in the middle, one circle per ring around (the horizon outermost), each filling up in its line's colour as it is made.", y);
-      y += 6;
-      y += this.text(Component.literal("Visuals").withStyle(ChatFormatting.BOLD), left, y, this.width - left - 8, WHITE) + 4;
-      y += this.setting(widgets, Config.VOXY_HEIGHT_DITHER, "Height dither",
-         "Against moire far away: a random +-1 block on each column's height breaks regular steps. FAR: the interpolated rings; ALL: every ring."
-            + " New LODs only (/wgaccel lod voxy reset).", y);
-      y += this.setting(widgets, Config.VOXY_STEP_SIDES, "Step sides like the surface",
-         "Against moire far away: the side of each step shows the surface block (grass, snow) instead of dirt. New LODs only.", y);
-      y += this.setting(widgets, Config.VOXY_SMOOTH, "Fade far block shadows (%)",
-         "Against moire far away: the dark sides and corners of blocks fade with distance, so slopes flicker less; far relief looks flatter."
-            + " 0: off. Applies at once. Not with a shader pack.", y);
-      y += this.setting(widgets, Config.VOXY_HAZE, "Haze (chunks)",
-         "Distant land turns bluer, then fades into the sky, as real land does: the distance at which it is all but gone."
-            + " Try 2000 with FreeTerraForged, 1500 with Conquest. 0: off. Not with a shader pack. Applies at once.", y);
-      y += this.setting(widgets, Config.VOXY_CURVATURE, "World curve (% of Earth's)",
-         "Distant land sinks as on a round planet. The real 100 hardly shows: try 2000 with FreeTerraForged, 3000 with Conquest. 0: off. Applies after F3+A. Neo-Voxy has its own.", y);
-      y += 6;
-      y += this.text(Component.literal("Features").withStyle(ChatFormatting.BOLD), left, y, this.width - left - 8, WHITE) + 4;
-      y += this.setting(widgets, Config.VOXY_TREES, "Trees",
-         "Each biome's own trees and huge mushrooms, shaped as the game grows them, about as many as it makes. ALL: every ring; FAR: all but the outermost ring (blocks of leaves there when there is a horizon); NEAR: the full-detail rings; OFF."
-            + " New LODs only (/wgaccel lod voxy reset).", y);
-      y += this.setting(widgets, Config.VOXY_PLANTS, "Plants",
-         "Each biome's own plants (flowers, grass, bushes, Conquest's ground cover), run as the game places them, into the empty cells over the"
-            + " ground. FAR: all rings but the outermost; ALL: every ring (far rings once per sample). New LODs only (/wgaccel lod voxy reset).", y);
-      y += this.setting(widgets, Config.VOXY_TERRAIN_FEATURES, "Terrain features",
-         "Ice spikes, icebergs, mossy boulders, desert wells, mods' snow cover such as Still Life's (each biome's own, run as the game places them). FAR: all rings but the"
-            + " outermost; ALL: every ring. New LODs only (/wgaccel lod voxy reset).", y);
-      y += this.setting(widgets, Config.VOXY_TERRAIN_COST_LIMIT, "Terrain feature cost limit (ms)",
-         "A terrain feature costing more than this a chunk is left out (Still Life's cliff rock costs about 20 ms). 0: no limit."
-            + " New LODs only (/wgaccel lod voxy reset).", y);
-      y += this.setting(widgets, Config.VOXY_SNOW_DEPTH, "Deep snow (FreeTerraForged)",
-         "FreeTerraForged's smoothed snow: 1 to 8 layers or a snow block from its terrain's height, instead of one layer; small plants under deep snow covered. Cheap."
-            + " FAR: all rings but the outermost; ALL: every ring. New LODs only (/wgaccel lod voxy reset).", y);
-      y += this.setting(widgets, Config.VOXY_KEEP_SNOW, "Keep thin snow far away",
-         "Voxy drops thin snow from its coarser levels, so snowy land turns green far away. On: it stays white, for real chunks too."
-            + " Land written from now on only (/wgaccel lod voxy reset for ours).", y);
-      y += this.setting(widgets, Config.VOXY_STRUCTURES, "Structures (in progress)",
-         "Villages, temples, outposts and ruins in the LODs: found from the seed and placed by their own code (underground ones left out)."
-            + " Full-detail rings for now. New LODs only (/wgaccel lod voxy reset).", y);
-      if (com.wgaccel.platform.Platform.get().isModLoaded("aronalayers")) {
-         y += this.setting(widgets, Config.VOXY_ARONA_LAYERS, "AronaLayers layers",
-            "AronaLayers' layers on the LODs' ground, placed by AronaLayers itself (needs its LayersApi version 2). With Layer Supported LOD they"
-               + " show at their real height. FAR: all rings but the outermost; ALL: every ring. New LODs only (/wgaccel lod voxy reset).", y);
-      }
-
-      if (com.wgaccel.platform.Platform.get().isModLoaded("lithos")) {
-         y += this.setting(widgets, Config.VOXY_LITHOS, "Lithos rock",
-            "Lithos's own rock strata, cliff stone and ground cover on the LODs' ground (its features run as they are; slow: about 3 times"
-               + " slower near rings). FAR: all rings but the outermost; ALL: every ring (far rings one run per sample). New LODs only (/wgaccel lod voxy reset).", y);
-         y += this.setting(widgets, Config.VOXY_LITHOS_STRATA, "  Strata",
-            "Lithos's rock layers. No top block changes, only the sides of steps and slopes; its costliest feature (about 20 ms a chunk)."
-               + " New LODs only.", y);
-         y += this.setting(widgets, Config.VOXY_LITHOS_LAYERED_STONE, "  Layered stone",
-            "Lithos's stone bands, mostly under the surface the LODs show (about 5 ms a chunk). New LODs only.", y);
-         y += this.setting(widgets, Config.VOXY_LITHOS_CLIFF_STONE, "  Cliff stone", "Lithos's stone on steep ground. New LODs only.", y);
-         y += this.setting(widgets, Config.VOXY_LITHOS_GROUND_COVER, "  Ground cover",
-            "Lithos's surface blocks and what lies on them. New LODs only.", y);
-         y += this.setting(widgets, Config.VOXY_LITHOS_VEGETATION_FILL, "  Vegetation fill", "The plants Lithos adds. New LODs only.", y);
-      }
-
-      if (com.wgaccel.platform.Platform.get().isModLoaded("conquest-of-arborea")) {
-         y += this.setting(widgets, Config.VOXY_ARBOREA_FORESTS, "Arborea forests",
-            "Conquest of Arborea's own forests (its tree feature run as it is), with Trees on. New LODs only (/wgaccel lod voxy reset).", y);
-      }
-
+      y += this.setting(widgets, Config.VOXY_OVERLAY_HIDE_WHEN_DONE, "Hide when done", "The panel goes 10 seconds after the rings are done; it comes back when you move on.", y);
       return y;
    }
 
@@ -443,7 +557,7 @@ public final class WgaScreen extends CanvasScreen {
    private int setting(List<Placed> widgets, Setting<?> setting, String name, String description, int y) {
       int left = this.left();
       Object value = setting.chosen();
-      boolean changed = setting.normal() == null ? !java.util.Objects.equals(value, setting.fileDefault()) : setting.overriddenNow();
+      boolean changed = changed(setting);
       Tooltip tooltip = Tooltip.create(Component.literal("Config " + setting.key() + (changed ? " (changed from its default)" : "")));
       String label = name + (changed ? "  (changed)" : "");
       int nameColor = changed ? YELLOW : WHITE;
@@ -870,6 +984,8 @@ public final class WgaScreen extends CanvasScreen {
    @Override
    protected void draw(Canvas canvas, int mouseX, int mouseY, float partialTick) {
       canvas.centeredText(this.font, this.title, this.width / 2, 8, WHITE);
+      canvas.outline(this.openX - 1, 21, this.openWidth + 2, 22, GREEN);
+      canvas.fill(this.openX - 1, 43, this.openX + this.openWidth + 1, 45, GREEN);
       canvas.scissor(0, TOP, this.width, this.bottom());
       for (Text text : this.texts) {
          int y = TOP + text.y() - this.scroll;

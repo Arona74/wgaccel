@@ -558,6 +558,12 @@ public final class AfaicsLand implements FarLand, BlockLand {
       return this;
    }
 
+   /** The settings that change the land's blocks: another value of one, and AFAICS makes what it kept again. */
+   private static final List<com.wgaccel.Setting<?>> SETTINGS = List.of(Config.VOXY_TREES, Config.VOXY_LITHOS, Config.VOXY_PLANTS, Config.VOXY_ARONA_LAYERS,
+      Config.VOXY_STRUCTURES, Config.VOXY_TERRAIN_FEATURES, Config.VOXY_SNOW_DEPTH, Config.VOXY_CPU, Config.VOXY_TERRAIN_COST_LIMIT, Config.VOXY_HEIGHT_DITHER,
+      Config.VOXY_STEP_SIDES, Config.VOXY_ARBOREA_FORESTS, Config.VOXY_LITHOS_STRATA, Config.VOXY_LITHOS_LAYERED_STONE, Config.VOXY_LITHOS_CLIFF_STONE,
+      Config.VOXY_LITHOS_GROUND_COVER, Config.VOXY_LITHOS_VEGETATION_FILL);
+
    /** The mods and settings the blocks come from. */
    @Override
    public String version() {
@@ -566,7 +572,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
          all.append(Platform.get().modVersion(mod)).append(' ');
       }
 
-      for (var setting : List.of(Config.VOXY_TREES, Config.VOXY_LITHOS, Config.VOXY_PLANTS, Config.VOXY_ARONA_LAYERS, Config.VOXY_STRUCTURES, Config.VOXY_TERRAIN_FEATURES)) {
+      for (var setting : SETTINGS) {
          all.append(setting.get()).append(' ');
       }
 

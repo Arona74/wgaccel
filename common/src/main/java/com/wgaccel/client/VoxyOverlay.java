@@ -294,7 +294,7 @@ public final class VoxyOverlay {
 
    /** The rings' rate together, said so: each ring's own is on its line. */
    private static String running(VoxyProgress progress) {
-      return progress.horizonOnly() ? progress.source().equals(VoxyProgress.AFAICS) ? "far land" : "horizon" : String.format(Locale.ROOT, "%,.0f chunks/s%s", progress.chunksPerSecond(), progress.rings().size() > 1 ? " total" : "");
+      return progress.horizonOnly() ? "horizon" : String.format(Locale.ROOT, "%,.0f chunks/s%s", progress.chunksPerSecond(), progress.rings().size() > 1 ? " total" : "");
    }
 
    private static volatile long cpuSampledAt;

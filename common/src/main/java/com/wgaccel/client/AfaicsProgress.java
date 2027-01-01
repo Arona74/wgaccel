@@ -35,6 +35,24 @@ final class AfaicsProgress {
    private AfaicsProgress() {
    }
 
+   /** Whether AFAICS has a page of settings we can open (0.2.2 and later). */
+   static boolean settingsPage() {
+      try {
+         Class.forName("com.afaics.api.FarSettings", false, AfaicsProgress.class.getClassLoader());
+         return true;
+      } catch (ClassNotFoundException | LinkageError older) {
+         return false;
+      }
+   }
+
+   static void openSettings() {
+      com.afaics.api.FarSettings.open();
+   }
+
+   private static int chunks(int blocks) {
+      return Math.round(blocks / 16.0F);
+   }
+
    /** Null: no AFAICS, one without this, or no far land here. */
    static VoxyProgress current() {
       if (there == null) {
@@ -117,11 +135,11 @@ final class AfaicsProgress {
             boolean active = rate > 0.0 && part.done() < part.total();
             if (part.kind() == FarProgress.Kind.FAR) {
                far.add(new VoxyProgress.Ring(part.blocks() >> 4, com.wgaccel.gen.VoxyHorizon.STRIDE, part.done(), part.total(), 0.0, rate, active,
-                  String.format(Locale.ROOT, "Far land to %,d blocks", part.blocks())));
+                  String.format(Locale.ROOT, "Horizon to %,d chunks", chunks(part.blocks()))));
             } else {
                // Alone it would get the threads of all (the time left adds the lines up).
                rings.add(new VoxyProgress.Ring(part.blocks() >> 4, 1, part.done(), part.total(), rate * Math.max(1, busy), rate, active,
-                  String.format(Locale.ROOT, "%,d-%,d blocks  %s", inner, part.blocks(), part.kind() == FarProgress.Kind.BLOCKS ? "single blocks" : "exact detail")));
+                  String.format(Locale.ROOT, "%,d-%,d chunks  %s", chunks(inner), chunks(part.blocks()), part.kind() == FarProgress.Kind.BLOCKS ? "single blocks" : "exact detail")));
                inner = part.blocks();
             }
          }

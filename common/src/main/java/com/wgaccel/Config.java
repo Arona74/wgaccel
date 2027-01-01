@@ -1098,7 +1098,8 @@ public final class Config {
       builder.pop();
       builder.comment("What the LODs show besides the terrain. Each: OFF, NEAR (the rings of stride 16 and under), FAR (every ring but the",
          "outermost: the costly features skip the biggest ring), ALL (every ring).",
-         "Applies to LODs made from now on (/wgaccel lod voxy reset to make them again).").push("features");
+         "Applies to LODs made from now on (/wgaccel lod voxy reset to make them again). With AFAICS instead of Voxy these set its",
+         "land too, from the next time the world is opened (NEAR, FAR and ALL are the same there, but voxyTrees NEAR leaves out the far forests).").push("features");
       VOXY_TREES = Setting.custom(builder
          .comment("Trees: each biome's own trees and huge mushrooms, grown by the game's own trunk and leaf placers",
             "(FreeTerraForged: its tree templates), about as many as the game makes and in its pattern, not its exact spots.",
