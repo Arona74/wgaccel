@@ -42,6 +42,7 @@ public final class Config {
    public static final Setting<Boolean> FAST_SCULK_MOVES;
    public static final Setting<Boolean> FAST_ORE_BLOCKS;
    public static final Setting<Boolean> FAST_DISK_COLUMNS;
+   public static final Setting<Boolean> FAST_TREES;
    public static final Setting<Boolean> GPU_LITHOS_NOISE;
    public static final Setting<Boolean> DH_GENERATOR;
    public static final Setting<Boolean> VOXY_GENERATOR;
@@ -564,6 +565,11 @@ public final class Config {
             "William Wythers' Overhauled Overworld places such disks 100 to 256 times a chunk (42% of all CPU in a 7 Nov 2026",
             "profile, 1.21.1). About 1 skipped column in 256 is tested anyway; a position that passes turns this off. The same world.")
          .define("fastDiskColumns", true), true, true).under(CPU_IMPROVEMENTS, false);
+      FAST_TREES = Setting.of(builder
+         .comment("What Minecraft does to each tree it has placed (its leaves' distances to the logs, telling its edges of their",
+            "neighbours) with each block read once: three quarters of the time trees take. The same world: about 1 tree in 256",
+            "is compared with the game's own answers; a difference turns this off.")
+         .define("fastTrees", true), true, true).under(CPU_IMPROVEMENTS, false);
       FAST_SURFACE_READS = Setting.of(builder
          .comment("Gain: vanilla's surface block reads were ~5% of the CPU (0.9.91 profile).",
             "Minecraft's surface step reads every block of every column through the chunk's getBlockState (height checks and",

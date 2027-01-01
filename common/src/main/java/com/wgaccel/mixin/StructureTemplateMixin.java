@@ -37,6 +37,17 @@ public abstract class StructureTemplateMixin implements JigsawLists.Template {
       this.wgaccel$samePriority = same;
    }
 
+   /** A tree's outline (and a structure piece's): its faces from one pass over its box ({@link com.wgaccel.gen.TreeShapes}). */
+   @org.spongepowered.asm.mixin.injection.Redirect(
+      method = "updateShapeAtEdge(Lnet/minecraft/world/level/LevelAccessor;ILnet/minecraft/world/phys/shapes/DiscreteVoxelShape;III)V",
+      at = @At(value = "INVOKE",
+         target = "Lnet/minecraft/world/phys/shapes/DiscreteVoxelShape;forAllFaces(Lnet/minecraft/world/phys/shapes/DiscreteVoxelShape$IntFaceConsumer;)V"),
+      require = 0)
+   private static void wgaccel$faces(net.minecraft.world.phys.shapes.DiscreteVoxelShape shape,
+         net.minecraft.world.phys.shapes.DiscreteVoxelShape.IntFaceConsumer to) {
+      com.wgaccel.gen.TreeShapes.faces(shape, to);
+   }
+
    // Both clear the palettes and make new ones (a template read from its file, or saved by a structure block).
    @Inject(method = {"load", "fillFromWorld"}, at = @At("HEAD"))
    private void wgaccel$replaced(CallbackInfo info) {
