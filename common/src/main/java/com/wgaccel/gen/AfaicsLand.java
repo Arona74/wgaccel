@@ -46,6 +46,8 @@ public final class AfaicsLand implements FarLand, BlockLand {
    /** Blocks between the columns looked at in a place's chunk. */
    private static final int SPACING = 4;
    private static final int ASKED = 6;
+   /** The same with Lifeforged, whose filters make a place's trees and plants ten times as dear (as many as Voxy's horizon asks). */
+   private static final int ASKED_LIFEFORGED = 3;
    private static final int CELLS = SurfaceTile.CELLS;
    private static volatile AfaicsLand current;
 
@@ -143,7 +145,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
       this.writer = new VoxyWriter(level, this.ids, "AFAICS");
       this.regions = RegionHeaders.folder(level);
       this.sea = level.getChunkSource().getGenerator().getSeaLevel() - 1;
-      this.asks = land.asked() == 1 ? 1 : ASKED;
+      this.asks = land.asked() == 1 ? 1 : com.wgaccel.ftf.LifeforgedLod.available() ? ASKED_LIFEFORGED : ASKED;
    }
 
    /** At the mod's start, with AFAICS installed. */

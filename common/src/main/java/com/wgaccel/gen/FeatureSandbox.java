@@ -587,6 +587,12 @@ final class FeatureSandbox {
                         new net.minecraft.world.level.ChunkPos(cx, cz), FeatureSandbox.this.level, FeatureSandbox.this.level.registryAccess());
                      chunk.setPersistedStatus(cx == this.cx && cz == this.cz
                         ? net.minecraft.world.level.chunk.status.ChunkStatus.CARVERS : net.minecraft.world.level.chunk.status.ChunkStatus.FEATURES);
+                     if (com.wgaccel.ftf.LifeforgedLod.fast()) {
+                        // Lifeforged's filters ask for the chunk's cells: exact ones had its whole region eroded, for each of the
+                        // places far apart whose plants AFAICS asks for (17 s a far tile, 1 Jan 2027).
+                        com.wgaccel.ftf.FtfLodCells.prepare(FeatureSandbox.this.level.getChunkSource().randomState(), chunk, 8);
+                     }
+
                      return chunk;
                   });
                }
