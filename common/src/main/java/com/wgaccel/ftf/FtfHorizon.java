@@ -126,6 +126,8 @@ public final class FtfHorizon implements com.wgaccel.gen.HorizonLand {
    @Override
    public void square(int x, int z, int spacing, int side) {
       this.square.remove();
+      // (FreeTerraForged's own caches may hold another square's cells.)
+      forget();
       if (this.noErosion) {
          return;
       }
@@ -147,6 +149,21 @@ public final class FtfHorizon implements com.wgaccel.gen.HorizonLand {
       } catch (RuntimeException | LinkageError other) {
          this.noErosion = true;
          com.wgaccel.WorldgenAccelerator.LOG.warn("WGA far land: this FreeTerraForged's erosion cannot be run on single columns; without it", other);
+      }
+   }
+
+   @Override
+   public Object squared() {
+      return this.square.get();
+   }
+
+   @Override
+   public void squared(Object before) {
+      forget();
+      if (before == null) {
+         this.square.remove();
+      } else {
+         this.square.set((Square)before);
       }
    }
 

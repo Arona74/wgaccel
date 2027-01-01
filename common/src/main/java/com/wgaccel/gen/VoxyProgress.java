@@ -21,6 +21,8 @@ import java.util.Locale;
 public record VoxyProgress(String source, State state, String why, List<Ring> rings, List<Ring> horizon, double chunksPerSecond, int threads, long at, String extra) {
    /** The source when it is AFAICS's far land, not Voxy's LODs. */
    public static final String AFAICS = "afaics";
+   /** Why, while running: the kinds of ground are being learnt, the horizon comes slowly until then. */
+   public static final String LEARNING = "learning";
 
    public enum State {
       RUNNING,

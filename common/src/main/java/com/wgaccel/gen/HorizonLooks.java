@@ -135,6 +135,13 @@ final class HorizonLooks {
       }
    }
 
+   /** AFAICS's kinds of ground ({@link AfaicsLand}) beside the horizon's looks; more: what else they depend on. Null as {@link #file}. */
+   static Path afaics(ServerLevel level, String more) {
+      Path file = file(level);
+      return file == null ? null : file.resolveSibling(file.getFileName().toString().replace("horizon-", "afaics-").replace(".txt", "")
+         + Integer.toHexString(more.hashCode()) + ".txt");
+   }
+
    static List<String> read(Path file) {
       try {
          return Files.isRegularFile(file) ? Files.readAllLines(file, StandardCharsets.UTF_8) : List.of();

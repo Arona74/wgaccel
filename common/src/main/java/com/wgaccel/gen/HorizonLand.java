@@ -30,6 +30,14 @@ public interface HorizonLand {
    default void square(int x, int z, int spacing, int side) {
    }
 
+   /** What {@link #square} left this thread, to put it back with {@link #squared(Object)}; null: nothing. */
+   default Object squared() {
+      return null;
+   }
+
+   default void squared(Object before) {
+   }
+
    Holder<Biome> biome(int x, int y, int z);
 
    /** Changes with the world's settings where mods' versions do not say it all (datapacks); what was kept of it is then made again. */

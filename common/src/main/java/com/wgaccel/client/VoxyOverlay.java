@@ -294,6 +294,10 @@ public final class VoxyOverlay {
 
    /** The rings' rate together, said so: each ring's own is on its line. */
    private static String running(VoxyProgress progress) {
+      if (progress.why().equals(VoxyProgress.LEARNING) && (progress.horizonOnly() || progress.chunksPerSecond() < 1.0)) {
+         return VoxyProgress.LEARNING;
+      }
+
       return progress.horizonOnly() ? "horizon" : String.format(Locale.ROOT, "%,.0f chunks/s%s", progress.chunksPerSecond(), progress.rings().size() > 1 ? " total" : "");
    }
 
@@ -370,6 +374,10 @@ public final class VoxyOverlay {
 
    /** Beside the percentage while a ring is being made: its own chunks/s; the horizon's time left ({@link VoxyProgress.Ring#horizon}). */
    private static String pace(VoxyProgress progress, VoxyProgress.Ring ring) {
+      if (ring.horizon() && !ring.finished() && progress.why().equals(VoxyProgress.LEARNING)) {
+         return VoxyProgress.LEARNING;
+      }
+
       if (!ring.active() || progress.state() != VoxyProgress.State.RUNNING) {
          return "";
       }

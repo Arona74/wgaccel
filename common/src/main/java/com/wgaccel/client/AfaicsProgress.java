@@ -25,6 +25,9 @@ final class AfaicsProgress {
    private static long at;
    private static VoxyProgress current;
    private static boolean complete;
+   /** When kinds of ground were last being learnt, and how many were known: said a little longer, they come in bursts. */
+   private static long learntAt;
+   private static int learnt;
    /** What came of each kind so far, and the last samples of it. */
    private static final long[] last = new long[KINDS];
    private static final long[] came = new long[KINDS];
@@ -145,6 +148,19 @@ final class AfaicsProgress {
          }
 
          VoxyProgress.State state = waiting ? VoxyProgress.State.WAITING : complete ? VoxyProgress.State.DONE : VoxyProgress.State.RUNNING;
+         // While most places are of a kind of ground not met before, the far land comes slowly and its time left says nothing.
+         boolean unfinished = far.stream().anyMatch(ring -> !ring.finished());
+         int known = com.wgaccel.gen.AfaicsLand.learning();
+         if (known >= 0) {
+            learnt = known;
+            learntAt = now;
+         }
+
+         if (state == VoxyProgress.State.RUNNING && unfinished && learntAt != 0L && now - learntAt < 2_000_000_000L) {
+            return new VoxyProgress(VoxyProgress.AFAICS, state, VoxyProgress.LEARNING, rings, far, sum, 0, now,
+               String.format(Locale.ROOT, "Learning the land: %,d kinds of ground", learnt));
+         }
+
          return new VoxyProgress(VoxyProgress.AFAICS, state, !waiting ? "" : com.wgaccel.gen.GpuSurface.compilingForLods() ? "the GPU surface is on its way"
             : "the far land is being opened", rings, far, sum, 0, now, "");
       }
