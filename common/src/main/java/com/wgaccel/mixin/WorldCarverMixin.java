@@ -106,7 +106,8 @@ public abstract class WorldCarverMixin<C extends CarverConfiguration> {
          WorldCarver.CarveSkipChecker skipChecker,
          Operation<Boolean> original) {
       Class<?> cls = this.getClass();
-      if (!Config.FAST_CARVERS.get() || (cls != CaveWorldCarver.class && cls != CanyonWorldCarver.class)) {
+      // FreeTerraForged's ravine guard is inside the game's own loop: its ravines go through that one.
+      if (!Config.FAST_CARVERS.get() || cls != CaveWorldCarver.class && (cls != CanyonWorldCarver.class || com.wgaccel.ftf.FtfVersion.RAVINE_GUARD)) {
          return original.call(context, config, chunk, biomeAccessor, aquifer, x, y, z, horizontalRadius, verticalRadius, carvingMask, skipChecker);
       }
 

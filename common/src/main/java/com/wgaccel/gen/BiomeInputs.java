@@ -81,7 +81,7 @@ public class BiomeInputs {
 
       for (int k = 0; k < samplers.size(); k++) {
          Object raw = samplers.get(k);
-         if (Names.simpleName(raw.getClass()).equals("ClimateDepthFunction")) {
+         if (isClimateDepth(raw)) {
             this.surfaceHeights(raw, k);
             continue;
          }
@@ -105,7 +105,7 @@ public class BiomeInputs {
     * other heights is not used ({@link #minimumSurfaces}).
     */
    private void surfaceHeights(Object climateDepth, int k) throws ReflectiveOperationException {
-      surfaceHeights(climateDepth, this.chunkX, this.chunkZ, this.minimumSurface);
+      surfaceHeights(climateDepth, this.chunkX, this.chunkZ, 4, 4, this.minimumSurface);
       lastClimateDepth = climateDepth;
       for (int qx = 0; qx < 4; qx++) {
          for (int qz = 0; qz < 4; qz++) {
@@ -115,11 +115,11 @@ public class BiomeInputs {
    }
 
    /**
-    * The climate depth's surface height per quart column (qx * 4 + qz) as it works it out on this thread now: levels.scale
+    * The climate depth's surface height per column, side x side of them step blocks apart (qx * side + qz), as it works it out on this thread now: levels.scale
     * of the height of CellSampler.getCachedOrLookup(lookup, x, z, false), its deferred lookup's. That is the filtered
     * cell when its chunk is in the filtered chunk cache, else the raw one, kept per thread: another answer by timing.
     */
-   private static void surfaceHeights(Object climateDepth, int chunkX, int chunkZ, int[] out) throws ReflectiveOperationException {
+   private static void surfaceHeights(Object climateDepth, int chunkX, int chunkZ, int step, int side, int[] out) throws ReflectiveOperationException {
       MethodHandle[] handles = climateDepthHandles;
       if (handles == null) {
          MethodHandles.Lookup mhLookup = MethodHandles.lookup();
@@ -155,18 +155,45 @@ public class BiomeInputs {
       etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels scale = (etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels)levels;
       MethodHandle cachedOrLookup = handles[1];
       try {
-         for (int qx = 0; qx < 4; qx++) {
-            for (int qz = 0; qz < 4; qz++) {
+         for (int qx = 0; qx < side; qx++) {
+            for (int qz = 0; qz < side; qz++) {
                etcodehome.freeterraforged.world.worldgen.cell.Cell cell =
                      (etcodehome.freeterraforged.world.worldgen.cell.Cell)cachedOrLookup.invokeExact(
-                           lookup, chunkX + qx * 4, chunkZ + qz * 4, false);
-               out[qx * 4 + qz] = scale.scale(cell.height);
+                           lookup, chunkX + qx * step, chunkZ + qz * step, false);
+               out[qx * side + qz] = scale.scale(cell.height);
             }
          }
       } catch (RuntimeException | Error | ReflectiveOperationException ex) {
          throw ex;
       } catch (Throwable ex) {
          throw new InvocationTargetException(ex);
+      }
+   }
+
+   /** Whether a program's cell input is FreeTerraForged's climate depth, whose input is the surface height, not its value. */
+   static boolean isClimateDepth(Object input) {
+      return Names.simpleName(input.getClass()).equals("ClimateDepthFunction");
+   }
+
+   /**
+    * A noise fill's input for the climate depth (FreeTerraForged 1.0.0097's caves, worked out at the cell corners only):
+    * the surface heights at the chunk's corner columns into its 17 x 17 grid from offset, 0 in between. Read after the
+    * chunk's other inputs, which make its filtered cells.
+    */
+   static void cornerSurfaces(Object climateDepth, int chunkX, int chunkZ, int cellWidth, double[] cells, int offset) {
+      int side = 16 / cellWidth + 1;
+      int[] heights = new int[side * side];
+      try {
+         surfaceHeights(climateDepth, chunkX, chunkZ, cellWidth, side, heights);
+      } catch (ReflectiveOperationException failure) {
+         throw new IllegalStateException("FreeTerraForged's climate depth: " + failure, failure);
+      }
+
+      Arrays.fill(cells, offset, offset + 289, 0.0);
+      for (int ix = 0; ix < side; ix++) {
+         for (int iz = 0; iz < side; iz++) {
+            cells[offset + ix * cellWidth * 17 + iz * cellWidth] = heights[ix * side + iz];
+         }
       }
    }
 
@@ -298,7 +325,7 @@ public class BiomeInputs {
    public static boolean minimumSurfaces(int chunkX, int chunkZ, int[] out) throws ReflectiveOperationException {
       Object climateDepth = lastClimateDepth;
       if (climateDepth != null) {
-         surfaceHeights(climateDepth, chunkX, chunkZ, out);
+         surfaceHeights(climateDepth, chunkX, chunkZ, 4, 4, out);
          return true;
       }
 

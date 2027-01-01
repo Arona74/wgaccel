@@ -170,6 +170,8 @@ public final class GpuNoiseFill {
       /** The empty chunk the last stand-in was made for (its FreeTerraForged cells; LOD river water, FtfLodWater). */
       net.minecraft.world.level.chunk.ChunkAccess lastProto;
       byte[] codes = new byte[0];
+      /** The stand-in being read has the fast LOD cells (FtfLodCells), made for some of its columns only. */
+      boolean fastCells;
    }
 
    private static volatile Program program;
@@ -755,7 +757,13 @@ public final class GpuNoiseFill {
          job.cells = new double[Math.max(1, inputs.size() * 289)];
       }
 
+      boolean climateDepth = false;
       for (int k = 0; k < inputs.size(); k++) {
+         if (BiomeInputs.isClimateDepth(inputs.get(k))) {
+            climateDepth = true;
+            continue;
+         }
+
          DensityFunction wrapped = access.wgaccel$wrapped().get((DensityFunction)inputs.get(k));
          if (wrapped == null) {
             throw new IllegalStateException("the noise chunk has no wrapped form of CellSampler " + inputs.get(k));
@@ -764,6 +772,16 @@ public final class GpuNoiseFill {
          for (int lx = 0; lx <= 16; lx++) {
             for (int lz = 0; lz <= 16; lz++) {
                job.cells[k * 289 + lx * 17 + lz] = wrapped.compute(scratch.point.at(chunkX + lx, 0, chunkZ + lz));
+            }
+         }
+      }
+
+      for (int k = 0; climateDepth && k < inputs.size(); k++) {
+         if (BiomeInputs.isClimateDepth(inputs.get(k))) {
+            if (scratch.fastCells) {
+               com.wgaccel.ftf.FtfLodCells.surfaces(p.random, scratch.lastProto, job.cells, k * 289);
+            } else {
+               BiomeInputs.cornerSurfaces(inputs.get(k), chunkX, chunkZ, cellWidth, job.cells, k * 289);
             }
          }
       }
@@ -1411,13 +1429,15 @@ public final class GpuNoiseFill {
       scratch.lastProto = proto;
       net.minecraft.world.level.levelgen.NoiseGeneratorSettings settings = p.generator.generatorSettings().value();
       // A fast LOD stand-in (FtfLodCells): FreeTerraForged's cells for its read columns only, no regions built around it.
-      if (fastStride <= 0 || !com.wgaccel.ftf.FtfLodCells.prepare(p.random, proto, fastStride)) {
+      boolean fastCells = fastStride > 0 && com.wgaccel.ftf.FtfLodCells.prepare(p.random, proto, fastStride);
+      if (!fastCells) {
          com.wgaccel.ftf.FtfRegionsAhead.ensureAround(p.random, Mc.x(pos), Mc.z(pos));
       }
 
       NoiseChunk noise = NoiseChunk.forChunk(proto, p.random, Mc.noStructures(), settings,
          p.fluidPicker.get(), Blender.empty());
       tileStage(noise, true);
+      scratch.fastCells = fastCells;
       try {
          NoiseChunkAccessor access = (NoiseChunkAccessor)noise;
          net.minecraft.world.level.levelgen.NoiseSettings full = settings.noiseSettings().clampToHeightAccessor(proto);
@@ -1449,6 +1469,7 @@ public final class GpuNoiseFill {
 
          return job;
       } finally {
+         scratch.fastCells = false;
          tileStage(noise, false);
       }
    }

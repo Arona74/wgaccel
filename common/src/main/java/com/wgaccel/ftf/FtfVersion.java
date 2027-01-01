@@ -88,6 +88,12 @@ public final class FtfVersion {
     */
    public static final boolean GLACIERS = atLeast("1.0.0090");
 
+   /**
+    * FreeTerraForged 1.0.0097 and later: ravines stay below a part of the land's depth. Its guard answers "carved already" in
+    * WorldCarver.carveEllipsoid without marking the block, so the caves after it still carve there (mixin/WorldCarverMixin).
+    */
+   public static final boolean RAVINE_GUARD = atLeast("1.0.0097");
+
    private FtfVersion() {
    }
 

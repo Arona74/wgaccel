@@ -16,9 +16,9 @@ import org.spongepowered.asm.mixin.Pseudo;
 public abstract class ErosionGridMixin {
    @WrapMethod(method = "apply(Letcodehome/freeterraforged/world/worldgen/cell/filter/FilterGrid;III)V")
    private void wgaccel$gpu(FilterGrid map, int regionX, int regionZ, int iterationsPerChunk, Operation<Void> original) {
-      if (!ErosionFilterGpu.worldSized(map.getTotalSize()) || !ErosionFilterGpu.blockSpaced(map)) {
+      if (!ErosionFilterGpu.worldGrid(map) || !ErosionFilterGpu.blockSpaced(map)) {
          // 1.0.0026's world-creation preview grids: far larger than a chunk's, or cells several blocks apart, which the
-         // port does not scale for.
+         // port does not scale for; or FreeTerraForged's own squares round its glaciers and waterfalls.
          original.call(map, regionX, regionZ, iterationsPerChunk);
          return;
       }

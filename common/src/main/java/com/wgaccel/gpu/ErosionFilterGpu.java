@@ -150,6 +150,27 @@ public final class ErosionFilterGpu {
       return side <= MAX_GRID_SIDE;
    }
 
+   /** FreeTerraForged 1.0.0090's own grid for the land round its glaciers and waterfalls, or null before it. */
+   private static final Class<?> GLACIER_GRID = glacierGrid();
+
+   private static Class<?> glacierGrid() {
+      try {
+         return Class.forName("etcodehome.freeterraforged.world.worldgen.glacier.Tiles$Grid", false,
+            etcodehome.freeterraforged.world.worldgen.cell.filter.FilterGrid.class.getClassLoader());
+      } catch (ClassNotFoundException | LinkageError absent) {
+         return null;
+      }
+   }
+
+   /**
+    * Whether a grid is one of world generation's chunk grids. FreeTerraForged's filters take the land round its glaciers and
+    * waterfalls: 160 cells wide, and from 1.0.0098 cut down to the waterfall, nearly each one of another size, so they
+    * would not batch with any other.
+    */
+   public static boolean worldGrid(etcodehome.freeterraforged.world.worldgen.cell.filter.FilterGrid grid) {
+      return worldSized(grid.getTotalSize()) && grid.getClass() != GLACIER_GRID;
+   }
+
    /** FilterGrid.getCellSpacing (FreeTerraForged 1.0.0026 and later), or null before it. */
    private static final java.lang.reflect.Method CELL_SPACING = cellSpacingMethod();
 

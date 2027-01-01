@@ -94,6 +94,10 @@ public final class DensityTap {
          List<Object> inputs = samplers;
          double[] cells = new double[Math.max(1, inputs.size() * 289)];
          for (int k = 0; k < inputs.size(); k++) {
+            if (BiomeInputs.isClimateDepth(inputs.get(k))) {
+               continue;
+            }
+
             DensityFunction wrapped = access.wgaccel$wrapped().get((DensityFunction)inputs.get(k));
             if (wrapped == null) {
                throw new IllegalStateException("the noise chunk has no wrapped form of CellSampler " + inputs.get(k));
@@ -103,6 +107,12 @@ public final class DensityTap {
                for (int lz = 0; lz <= 16; lz++) {
                   cells[k * 289 + lx * 17 + lz] = wrapped.compute(new DensityFunction.SinglePointContext(chunkX + lx, 0, chunkZ + lz));
                }
+            }
+         }
+
+         for (int k = 0; k < inputs.size(); k++) {
+            if (BiomeInputs.isClimateDepth(inputs.get(k))) {
+               BiomeInputs.cornerSurfaces(inputs.get(k), chunkX, chunkZ, access.wgaccel$cellWidth(), cells, k * 289);
             }
          }
 

@@ -492,7 +492,7 @@ public final class Mc {
       java.util.Iterator<Holder<net.minecraft.world.level.levelgen.carver.ConfiguredWorldCarver<?>>> left = a.iterator();
       java.util.Iterator<Holder<net.minecraft.world.level.levelgen.carver.ConfiguredWorldCarver<?>>> right = b.iterator();
       while (left.hasNext() && right.hasNext()) {
-         if (left.next().value() != right.next().value()) {
+         if (!com.wgaccel.gen.CarverBiomes.same(left.next().value(), right.next().value(), 0)) {
             return false;
          }
       }

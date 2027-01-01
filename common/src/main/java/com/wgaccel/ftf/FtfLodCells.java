@@ -100,6 +100,20 @@ public final class FtfLodCells {
       }
    }
 
+   /**
+    * The climate depth's input for a stand-in {@link #prepare} gave its cells: their surface heights on the 17 x 17 grid, where
+    * FreeTerraForged's own lookup would work out each column again.
+    */
+   public static void surfaces(RandomState random, ChunkAccess chunk, double[] out, int offset) {
+      GeneratorContext context = ((FTFRandomState)(Object)random).generatorContext();
+      Cell[] cells = ((etcodehome.freeterraforged.world.worldgen.IChunkCellsHolder)chunk).freeterraforged$getOrCreateChunkCells(context);
+      for (int lx = 0; lx <= 16; lx++) {
+         for (int lz = 0; lz <= 16; lz++) {
+            out[offset + lx * 17 + lz] = context.levels.scale(cells[PADDED_OFFSET + (lz + 1) * PADDED + lx + 1].height);
+         }
+      }
+   }
+
    /** The filled column nearest a position of the padded row (-1 to 16): a multiple of the stride, 0 to 16. */
    private static int nearest(int rel, int stride) {
       int n = Math.round((float)rel / stride) * stride;

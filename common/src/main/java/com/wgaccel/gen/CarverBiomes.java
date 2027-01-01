@@ -110,6 +110,40 @@ public final class CarverBiomes {
       };
    }
 
+   /**
+    * Whether two carvers, or parts of their settings, are the same by content: FreeTerraForged 1.0.0097 and later make
+    * each biome its own copy of the game's carvers (PresetConfiguredCarvers.applyCaveSettings), all with the same
+    * settings. Unreadable settings count as different.
+    */
+   public static boolean same(Object a, Object b, int depth) {
+      if (a == b || a != null && a.equals(b)) {
+         return true;
+      }
+
+      if (a == null || b == null || a.getClass() != b.getClass() || depth > 8 || a.getClass().isArray() || a.getClass().getName().startsWith("java.")) {
+         return false;
+      }
+
+      try {
+         int compared = 0;
+         for (Class<?> type = a.getClass(); type != Object.class; type = type.getSuperclass()) {
+            for (java.lang.reflect.Field field : type.getDeclaredFields()) {
+               if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                  field.setAccessible(true);
+                  compared++;
+                  if (!same(field.get(a), field.get(b), depth + 1)) {
+                     return false;
+                  }
+               }
+            }
+         }
+
+         return compared > 0;
+      } catch (ReflectiveOperationException | RuntimeException unreadable) {
+         return false;
+      }
+   }
+
    public static String summary() {
       return String.format(Locale.ROOT, "WGA carver biomes: %,d chunks' carver biomes, %,d read from the chunk, %,d asked from the biome source; checked %,d: %s%s",
          ALL.sum(), FROM_CHUNK.sum(), ASKED.sum(), CHECKED.sum(), DIFFERENT.sum() == 0 ? "IDENTICAL" : DIFFERENT.sum() + " DIFFER (off)",

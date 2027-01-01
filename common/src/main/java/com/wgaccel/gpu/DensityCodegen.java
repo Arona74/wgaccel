@@ -1681,10 +1681,11 @@ public final class DensityCodegen {
          }
          // FreeTerraForged 1.0.0023's climate depth (ClimateDepthFunction.compute): 0 at the column's surface height, 1.5
          // at the world's bottom and -1.5 at its top. The surface height comes in as a cell value (the caller works it out
-         // per column: BiomeInputs), so only single points (the biome climate) have it.
+         // per column: BiomeInputs), so only single points (the biome climate) and cell corners (1.0.0097's caves, read by
+         // GpuNoiseFill at the corner columns only) have it.
          case "ClimateDepthFunction" -> {
-            if (this.mode != Mode.POINT) {
-               throw new Unsupported("ClimateDepthFunction outside the biome climate");
+            if (this.mode != Mode.POINT && this.mode != Mode.CORNER) {
+               throw new Unsupported("ClimateDepthFunction outside the biome climate and the cell corners");
             }
 
             int index = this.cellSamplers.indexOf(node);
