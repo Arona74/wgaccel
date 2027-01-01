@@ -441,6 +441,11 @@ public final class LifeforgedLod {
       ProtoChunk chunk = com.wgaccel.platform.Mc.columnChunk(pos, level, level.registryAccess(), biomes);
       // Its blocks set as a decorated chunk's (heightmaps kept up, WORLD_SURFACE for deep rock).
       chunk.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.FEATURES);
+      // Its heightmaps made while it is empty: the first block set scanned the whole chunk for them (8% of the far rings).
+      for (net.minecraft.world.level.levelgen.Heightmap.Types type : chunk.getPersistedStatus().heightmapsAfter()) {
+         chunk.getOrCreateHeightmapUnprimed(type);
+      }
+
       Chunk made = new Chunk(chunk);
       try {
          SET_CELLS.invoke(chunk, (Object)cells);

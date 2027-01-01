@@ -645,8 +645,18 @@ public final class VoxyWriter {
       return work;
    }
 
-   /** A far tile's chunks the test takes interpolated from its samples (work.columns) and written; returns how many. */
+   /**
+    * A far tile's chunks the test takes interpolated from its samples (work.columns) and written; returns how many.
+    * From the heights before erosion, as the samples: its trees ask Lifeforged's filters here, and exact heights had a
+    * whole region eroded for them, half of the far rings' time (1 Jan 2027).
+    */
    private int expandFar(Work work, int tx, int tz, int stride, ChunkTest test) {
+      int[] written = new int[1];
+      com.wgaccel.ftf.LifeforgedLod.withoutErosion(() -> written[0] = this.expandFarNow(work, tx, tz, stride, test));
+      return written[0];
+   }
+
+   private int expandFarNow(Work work, int tx, int tz, int stride, ChunkTest test) {
       work.tileStride = stride;
       int step = stride / 16;
       int unit = CELLS * step;
