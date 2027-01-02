@@ -249,6 +249,23 @@ public final class FastOreDoPlace {
          }
       }
 
+      OreBlobs blobs = allPure ? OreBlobs.of(level, config, xStart, zStart, sizeXZ) : null;
+      if (blobs != null && blobs.checkNow()) {
+         BlockState[] expected = blobs.expected(spheres, size, xStart, yStart, zStart, sizeXZ, sizeY);
+         boolean any = place(level, random, config, spheres, targets, targetCount, allPure, blobs, scratch, xStart, yStart, zStart, sizeXZ, sizeY);
+         blobs.check(expected, xStart, yStart, zStart, sizeXZ, sizeY);
+         return any;
+      }
+
+      return place(level, random, config, spheres, targets, targetCount, allPure, blobs, scratch, xStart, yStart, zStart, sizeXZ, sizeY);
+   }
+
+   /** The blocks of the spheres; blobs: the ore's run they belong to ({@link OreBlobs}), or null. */
+   private static boolean place(WorldGenLevel level, RandomSource random, OreConfiguration config, double[] spheres,
+         OreConfiguration.TargetBlockState[] targets, int targetCount, boolean allPure, OreBlobs blobs, Scratch scratch,
+         int xStart, int yStart, int zStart, int sizeXZ, int sizeY) {
+      int size = config.size;
+      boolean standIn = blobs != null && blobs.sandbox();
       boolean skipAirSections = false;
       if (allPure) {
          Arrays.fill(scratch.cacheKeys, null);
@@ -302,6 +319,7 @@ public final class FastOreDoPlace {
                usedWords = reqWords;
             }
 
+            long span = blobs == null ? 0L : blobs.span(z0, z1);
             for (int x = x0; x <= x1; x++) {
                double dx = ((double)x + 0.5D - sx) / sr;
                double dx2 = dx * dx;
@@ -320,8 +338,16 @@ public final class FastOreDoPlace {
                int xOffset = x - xStart;
 
                for (int y = y0; y <= y1; y++) {
+                  if (blobs != null) {
+                     // Rows wholly been through by earlier blobs: most of them.
+                     y = blobs.next(x, y, y1, span);
+                     if (y > y1) {
+                        break;
+                     }
+                  }
+
                   int secIdx = (y >> 4) - minSy;
-                  if (secIdx < 0 || secIdx >= sectionsCount || FastOres.outside(level, y)) {
+                  if (secIdx < 0 || secIdx >= sectionsCount || chunkRegion && FastOres.outside(level, y)) {
                      continue;
                   }
 
@@ -342,6 +368,32 @@ public final class FastOreDoPlace {
                   }
                   if (zMin > zMax) {
                      continue;
+                  }
+
+                  long left = 0L;
+                  if (blobs != null) {
+                     left = blobs.left(x, y, blobs.span(zMin, zMax));
+                     if (left == 0L) {
+                        continue;
+                     }
+
+                     blobs.through(x, y, left);
+                     if (standIn) {
+                        for (; left != 0L; left &= left - 1L) {
+                           pos.set(x, y, blobs.z0 + Long.numberOfTrailingZeros(left));
+                           if (skipAirSections && blobs.over(x, y, pos.getZ())) {
+                              continue;
+                           }
+
+                           int matched = matchPure(targets, targetCount, level.getBlockState(pos));
+                           if (matched >= 0) {
+                              level.setBlock(pos, targets[matched].state, 2);
+                              placed++;
+                           }
+                        }
+
+                        continue;
+                     }
                   }
 
                   int ly = y & 15;
@@ -382,12 +434,19 @@ public final class FastOreDoPlace {
 
                      int bitIdx = baseIdx + (z - zStart) * strideZ;
                      for (int zz = z; zz <= zSegEnd; zz++, bitIdx += strideZ) {
-                        int wordIdx = bitIdx >>> 6;
-                        long bitMask = 1L << bitIdx;
-                        if ((seenWords[wordIdx] & bitMask) != 0L) {
-                           continue;
+                        if (blobs != null) {
+                           if ((left >>> zz - blobs.z0 & 1L) == 0L) {
+                              continue;
+                           }
+                        } else {
+                           int wordIdx = bitIdx >>> 6;
+                           long bitMask = 1L << bitIdx;
+                           if ((seenWords[wordIdx] & bitMask) != 0L) {
+                              continue;
+                           }
+                           seenWords[wordIdx] |= bitMask;
                         }
-                        seenWords[wordIdx] |= bitMask;
+
                         if (!chunkRegion) {
                            pos.set(x, y, zz);
                            if (!level.ensureCanWrite(pos)) {

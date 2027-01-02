@@ -558,6 +558,8 @@ public final class Config {
          .define("fastSculkMoves", com.wgaccel.platform.Mc.UNCHECKED_REWRITES), com.wgaccel.platform.Mc.UNCHECKED_REWRITES, com.wgaccel.platform.Mc.UNCHECKED_REWRITES).under(CPU_IMPROVEMENTS, false);
       FAST_ORE_BLOCKS = Setting.of(builder
          .comment("Ore blobs written with whole section runs and hoisted block reads (0.64.1's FastOreDoPlace; fastOres must be on too).",
+            "Since 0.77.7 the blobs of an ore with many in a chunk (Terralith's caldera rock: 256) skip the blocks an earlier one",
+            "has been through; 1 such blob in 4096 is checked against the game's own loops. Needs fastPlacementStreams.",
             "No live check (it uses the feature's random or writes blocks): on by default on 1.21.1, off on 26.1.2, where the",
             "0.64.2 A/B (Conquest, r500) found no gain from it.")
          .define("fastOreBlocks", com.wgaccel.platform.Mc.UNCHECKED_REWRITES), com.wgaccel.platform.Mc.UNCHECKED_REWRITES, com.wgaccel.platform.Mc.UNCHECKED_REWRITES).under(CPU_IMPROVEMENTS, false);

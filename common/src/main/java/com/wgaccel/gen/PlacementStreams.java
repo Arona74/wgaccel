@@ -448,6 +448,8 @@ public final class PlacementStreams {
       boolean placed;
       /** The feature is a patch of disks run here ({@link DiskPatches}), or null. */
       final DiskPatches.Run patch;
+      /** The feature is an ore whose blobs share what they have been through ({@link OreBlobs}), or null. */
+      final OreBlobs blobs;
 
       RunnerBase(Step[] steps, PlacementContext context, RandomSource random, ConfiguredFeature<?, ?> feature) {
          this.steps = steps;
@@ -458,6 +460,7 @@ public final class PlacementStreams {
          this.feature = feature;
          this.minY = Mc.minY(context.getLevel());
          this.patch = DiskPatches.begin(feature, this.level, context);
+         this.blobs = OreBlobs.begin(feature, this.level);
       }
 
       FastPredicates.EvalContext predCtx() {
@@ -480,6 +483,9 @@ public final class PlacementStreams {
       void close() {
          if (this.patch != null) {
             this.patch.close();
+         }
+         if (this.blobs != null) {
+            this.blobs.close();
          }
          if (this.predCtx != null) {
             this.predCtx.end();

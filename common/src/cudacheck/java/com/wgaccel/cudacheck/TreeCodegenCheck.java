@@ -214,6 +214,9 @@ public final class TreeCodegenCheck {
    record Radial(float frequency, boolean repeating) implements N {
    }
 
+   record NorthSouth(float frequency) implements N {
+   }
+
    /** A node of every kind the preset uses, many nested, the way FreeTerraForged builds them. */
    private static List<Object> trees() {
       List<Object> all = new ArrayList<>();
@@ -265,7 +268,7 @@ public final class TreeCodegenCheck {
       all.addAll(List.of(perlin, perlin2, ridge, billow, simplex, simplex2, worley, lookup, edge, cubic, add, multiply, min, max, clamp, map, blend, alpha,
          threshold, power, shift, cache, warp, turn, compound, erosion, curve, invert, boost, steps, terrace, advanced, curveFn, gradient, frequency,
          moisture, temperature, top, top2));
-      all.addAll(List.of(new Equator(0.00001F, false), new Equator(0.00003F, true), new Radial(0.00001F, false), new Radial(0.00003F, true)));
+      all.addAll(List.of(new Equator(0.00001F, false), new Equator(0.00003F, true), new Radial(0.00001F, false), new Radial(0.00003F, true), new NorthSouth(0.00002F)));
       return all;
    }
 

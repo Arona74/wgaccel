@@ -177,6 +177,20 @@ final class FeatureSandbox {
       }
    }
 
+   /**
+    * The failure as a race between threads, or null: a list changed while it was read, or while it was sorted (Java's sort
+    * then says the comparison breaks its contract: Streams Reflowing's river cache, 2 Jan 2027).
+    */
+   private static java.util.ConcurrentModificationException race(Throwable failure) {
+      if (failure instanceof java.util.ConcurrentModificationException race) {
+         return race;
+      }
+
+      StackTraceElement[] trace = failure.getStackTrace();
+      return failure instanceof IllegalArgumentException && trace.length > 0 && trace[0].getClassName().endsWith("TimSort")
+         ? new java.util.ConcurrentModificationException(failure) : null;
+   }
+
    private void runAll(List<LodTrees.Run> runs, int x0, int z0, Stage stage, WorldGenLevel fake,
          net.minecraft.world.level.levelgen.WorldgenRandom random, long decoration, long[] nanos, boolean last) {
       for (int r = 0; r < runs.size(); r++) {
@@ -198,7 +212,14 @@ final class FeatureSandbox {
             net.minecraft.world.level.levelgen.feature.ConfiguredFeature<?, ?> feature = placed.feature().value();
             DiskPatches.Run patch = DiskPatches.begin(feature, fake, context);
             if (patch == null) {
-               positions.forEach(pos -> feature.place(fake, this.generator, random, pos));
+               OreBlobs blobs = OreBlobs.begin(feature, fake);
+               try {
+                  positions.forEach(pos -> feature.place(fake, this.generator, random, pos));
+               } finally {
+                  if (blobs != null) {
+                     blobs.close();
+                  }
+               }
             } else {
                try {
                   positions.forEach(pos -> patch.place(random, pos.getX(), pos.getY(), pos.getZ()));
@@ -207,7 +228,8 @@ final class FeatureSandbox {
                }
             }
          } catch (RuntimeException | LinkageError failure) {
-            if (!last && failure instanceof java.util.ConcurrentModificationException race) {
+            java.util.ConcurrentModificationException race = race(failure);
+            if (!last && race != null) {
                if (SAID.add("race " + placed.feature().value().feature().getClass().getName())) {
                   WorldgenAccelerator.LOG.info("WGA Voxy LODs: {} was run by several threads at once and failed; the chunk is begun again (said once)", name(placed));
                }

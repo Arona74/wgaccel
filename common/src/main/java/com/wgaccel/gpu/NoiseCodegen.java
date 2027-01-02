@@ -392,6 +392,9 @@ public final class NoiseCodegen {
          case "Equator" -> line("float d = fabsf(z * %s);", f(c, "frequency")) + band(c);
          case "Radial" -> line("double r = sqrt((double)x * (double)x + (double)z * (double)z);")
             + line("float d = (float)(r * (double)%s);", lit(Math.abs((Float)c.get("frequency")))) + band(c);
+         // 1.0.0104: 1 in the far north, 0 in the far south, once (z * frequency is exact in doubles).
+         case "NorthSouth" -> line("double v = (double)z * (double)%s;", lit(Math.abs((Float)c.get("frequency"))))
+            + line("float t = ftf_clamp((float)((v + 1.0) * 0.5), 0.0f, 1.0f);") + line("return 1.0f - ftf_interp(1, t);");
          default -> throw new Unsupported(kind);
       };
    }

@@ -55,6 +55,15 @@ public abstract class OreFeatureMixin {
          return FastOres.sample() ? FastOres.verify(height, original.call(level, type, x, z)) : height;
       }
 
+      // The LODs' stand-in level knows its own chunk's columns only, and the box starts outside it: up to 27 x 27 reads
+      // until one is high enough. Any column will do for the game: the ore's own, in the box's middle, is asked first.
+      if (x == minX && z == minZ && com.wgaccel.gen.SandboxPlacing.active()) {
+         int own = original.call(level, type, minX + size / 2, minZ + size / 2);
+         if (y <= own) {
+            return own;
+         }
+      }
+
       return original.call(level, type, x, z);
    }
 
