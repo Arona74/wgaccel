@@ -241,6 +241,8 @@ public final class VanillaKernels {
           unsigned char* ccflag = 0;
           // C2: the corner columns' prefilled column subtrees (densityCorners after cornerColumns), or none.
           const double* ccolumns = 0;
+          // Inside a river's function (DensityCodegen's dc_river): y is moved already, and the ones below do not move it again.
+          int river = 0;
       };
       // A hoisted y-independent subtree's value for the block's column (DensityCodegen's column hoisting): two values
       // per column, for y >= 0 and y < 0, as a noise with y scale 0 still sees the sign of y (0.0 or -0.0).
@@ -257,6 +259,7 @@ public final class VanillaKernels {
           f.x = c.x & ~3;
           f.y = 0;
           f.z = c.z & ~3;
+          f.river = 0;
           return f;
       }
       // NoiseChunk's NoiseInterpolator while it fills a cell (CacheAllInCell): Mth.lerp3 over the cell's 8 corners.

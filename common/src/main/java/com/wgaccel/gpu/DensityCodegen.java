@@ -88,6 +88,8 @@ public final class DensityCodegen {
    private int arrays;
    private Mode mode = Mode.POINT;
    private boolean flatCaches;
+   private boolean riverShifts;
+   private boolean rivers;
    private int taken;
 
    public DensityCodegen() {
@@ -165,7 +167,9 @@ public final class DensityCodegen {
     * function is the final density in BLOCK_STEP mode; the vein and barrier functions as for {@link #statesKernel}.
     */
    public String fillSource(String stepFunction, List<String> cornerFunctions, String toggle, String ridged, String gap, String barrier) {
-      return VanillaKernels.NOISE + VanillaKernels.DENSITY + this.code + cornersKernel(cornerFunctions, this.cacheSlots, this.cornerColumnCases()) + columnsKernel(this.columnFunctions)
+      // The rivers' numbers come after the CellSampler values, whose count is known only now.
+      String functions = this.code.toString().replace(RIVERS_AT, Integer.toString(this.cellSamplers.size() * 289));
+      return VanillaKernels.NOISE + VanillaKernels.DENSITY + functions + cornersKernel(cornerFunctions, this.cacheSlots, this.cornerColumnCases()) + columnsKernel(this.columnFunctions)
          + statesHelpers(toggle, ridged, gap, barrier) + fillKernel(stepFunction);
    }
 
@@ -940,6 +944,54 @@ public final class DensityCodegen {
       this.flatCaches = true;
    }
 
+   /**
+    * The noise fill, where Reflowing Core says how far its rivers move each column ({@link com.wgaccel.gen.ReflowingRivers#cells}):
+    * their functions read their input at the moved height, as on the CPU (off by default: they are their input, {@link #unwrap}).
+    * Only in {@link #fillSource}.
+    */
+   public void riverShifts(boolean shifts) {
+      this.riverShifts = shifts;
+   }
+
+   /** Whether a river's function was emitted, so the job's cells need the rivers' numbers. */
+   public boolean rivers() {
+      return this.rivers;
+   }
+
+   /** Where the rivers' numbers start in a job's cells, in the code until {@link #fillSource} knows it. */
+   private static final String RIVERS_AT = "DC_RIVERS_AT";
+   /**
+    * How many blocks a river moved the block's column at its height: Reflowing Core's Hooks.landShift, operation for
+    * operation (ReflowingRivers.cells has the numbers' order).
+    */
+   private static final String RIVER = """
+      __device__ __noinline__ int dc_river(const DCtx& c) {
+          const double* r = c.cells + DC_RIVERS_AT;
+          if (r[0] == 0.0) return 0;
+          int k = 1 + ((c.x - c.chunkX) * 17 + (c.z - c.chunkZ)) * 4;
+          double move = r[k];
+          if (move == 0.0) return 0;
+          int wall = (int)r[k + 3];
+          if (wall > 0) {
+              int i = c.y - (int)r[wall];
+              if (i >= 0 && i < (int)r[wall + 1]) return (int)r[wall + 2 + i];
+          }
+          double y = (double)c.y;
+          double whole = r[k + 1];
+          double bottom = whole - r[k + 2];
+          double s;
+          if (y >= whole) {
+              s = 1.0;
+          } else if (y <= bottom) {
+              s = 0.0;
+          } else {
+              double u = (y - bottom) / (whole - bottom);
+              s = u * u * (3.0 - 2.0 * u);
+          }
+          return (int)floor(move * s + 0.5);
+      }
+      """;
+
    /** The code emitted since the last call (the surface rules put it before the function that uses it). */
    public String takeCode() {
       String fresh = this.code.substring(this.taken);
@@ -959,7 +1011,7 @@ public final class DensityCodegen {
 
    /** The node's function name in this mode, emitting it and everything below it first; throws {@link Unsupported}. */
    public String function(Object node, Mode mode) throws ReflectiveOperationException {
-      node = unwrap(node);
+      node = this.bare(node);
       Map<Object, Integer> known = this.idsByMode.get(mode);
       Integer id = known.get(node);
       if (id != null) {
@@ -996,11 +1048,11 @@ public final class DensityCodegen {
    }
 
    public int id(Object node) {
-      return this.ids.getOrDefault(unwrap(node), -1);
+      return this.ids.getOrDefault(this.bare(node), -1);
    }
 
    public boolean isChild(Object node) {
-      return this.children.contains(unwrap(node));
+      return this.children.contains(this.bare(node));
    }
 
    /**
@@ -1043,14 +1095,28 @@ public final class DensityCodegen {
       }
    }
 
-   /** A node with its holder and C2ME wrappers taken off (what is actually worked out). */
+   /**
+    * A node with its holder and C2ME wrappers taken off (what is actually worked out). Reflowing Core's rivers too, where it
+    * says which chunks they move ({@link com.wgaccel.gen.ReflowingRivers}): everywhere else they are their input.
+    */
    public static Object unwrap(Object node) {
+      return unwrap(node, false);
+   }
+
+   /** As {@link #unwrap}, but a river's function stays where this code moves the height itself ({@link #riverShifts}). */
+   private Object bare(Object node) {
+      return unwrap(node, this.riverShifts);
+   }
+
+   private static Object unwrap(Object node, boolean keepRivers) {
       try {
          while (true) {
             String kind = kind(node);
             if (kind.equals("HolderHolder")) {
                Object holder = fields(node).get("function");
                node = invoke(holder, "value");
+            } else if (!keepRivers && kind.equals(com.wgaccel.gen.ReflowingRivers.KIND) && com.wgaccel.gen.ReflowingRivers.known()) {
+               node = only(fields(node), net.minecraft.world.level.levelgen.DensityFunction.class);
             } else if (kind.equals("CompiledDensityFunction")) {
                Object original = null;
                for (Object value : fields(node).values()) {
@@ -1079,7 +1145,8 @@ public final class DensityCodegen {
     * CPU like FreeTerraForged's).
     */
    private static final Map<String, String> BY_ID = Map.of("conquest-reterraforged:cell", "CellSampler",
-      "conquest-reterraforged:clamp_to_nearest_unit", "ConquestClampToNearestUnit");
+      "conquest-reterraforged:clamp_to_nearest_unit", "ConquestClampToNearestUnit",
+      com.wgaccel.gen.ReflowingRivers.ID, com.wgaccel.gen.ReflowingRivers.KIND);
    /** Each such class's kind from BY_ID, "" for none. */
    private static final Map<Class<?>, String> ALIASES = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -1160,7 +1227,7 @@ public final class DensityCodegen {
    }
 
    private String call(Object node) throws ReflectiveOperationException {
-      Object actual = unwrap(node);
+      Object actual = this.bare(node);
       if (kind(actual).equals("Constant")) {
          return lit((Double)fields(actual).get("value"));
       }
@@ -1286,7 +1353,7 @@ public final class DensityCodegen {
    }
 
    private boolean columnOnly(Object node) throws ReflectiveOperationException {
-      Object actual = unwrap(node);
+      Object actual = this.bare(node);
       Boolean known = this.columnOnly.get(actual);
       if (known != null) {
          return known;
@@ -1308,6 +1375,8 @@ public final class DensityCodegen {
          case "ClampToNearestUnit" -> this.columnOnly(f.get("function"));
          case "ConquestClampToNearestUnit" -> this.columnOnly(only(f, net.minecraft.world.level.levelgen.DensityFunction.class));
          case "Spline" -> this.splineColumnOnly(f.get("spline"));
+         // Its input at another height: only an input that reads none is still one value a column.
+         case com.wgaccel.gen.ReflowingRivers.KIND -> heightFree(only(f, net.minecraft.world.level.levelgen.DensityFunction.class));
          case "Marker" -> {
             String type = ((Enum<?>)f.get("type")).name();
             yield type.equals("FlatCache") || !type.equals("Interpolated") && this.columnOnly(f.get("wrapped"));
@@ -1448,8 +1517,12 @@ public final class DensityCodegen {
       }
    }
 
-   /** Whether a FlatCache marker is anywhere below node (through holders, splines and lists). */
    private static boolean hasFlatCache(Object node, Set<Object> seen) throws ReflectiveOperationException {
+      return hasMarker(node, "FlatCache", seen);
+   }
+
+   /** Whether a marker of this type is anywhere below node (through holders, splines and lists). */
+   private static boolean hasMarker(Object node, String type, Set<Object> seen) throws ReflectiveOperationException {
       node = unwrap(node);
       if (node == null || !seen.add(node)) {
          return false;
@@ -1457,7 +1530,7 @@ public final class DensityCodegen {
 
       if (node instanceof List<?> list) {
          for (Object each : list) {
-            if (hasFlatCache(each, seen)) {
+            if (hasMarker(each, type, seen)) {
                return true;
             }
          }
@@ -1472,16 +1545,16 @@ public final class DensityCodegen {
       }
 
       if (node instanceof net.minecraft.core.Holder<?> holder) {
-         return holder.isBound() && hasFlatCache(holder.value(), seen);
+         return holder.isBound() && hasMarker(holder.value(), type, seen);
       }
 
       Map<String, Object> f = fields(node);
-      if (kind.equals("Marker") && ((Enum<?>)f.get("type")).name().equals("FlatCache")) {
+      if (kind.equals("Marker") && ((Enum<?>)f.get("type")).name().equals(type)) {
          return true;
       }
 
       for (Object value : f.values()) {
-         if (hasFlatCache(value, seen)) {
+         if (hasMarker(value, type, seen)) {
             return true;
          }
       }
@@ -1521,7 +1594,7 @@ public final class DensityCodegen {
       }
 
       if (type.equals("FlatCache")) {
-         Object actual = unwrap(wrapped);
+         Object actual = this.bare(wrapped);
          String flat = kind(actual).equals("Constant") ? lit((Double)fields(actual).get("value")) : this.function(actual, Mode.POINT) + "(dc_flat(c))";
          return line("return %s;", flat);
       }
@@ -1531,7 +1604,7 @@ public final class DensityCodegen {
             throw new Unsupported(this.mode == Mode.CORNER ? "an Interpolated inside an Interpolated" : "an Interpolated in a column subtree");
          }
 
-         Object actual = unwrap(wrapped);
+         Object actual = this.bare(wrapped);
          Integer index = this.interpolators.get(actual);
          if (index == null) {
             this.function(actual, Mode.CORNER);
@@ -1666,6 +1739,31 @@ public final class DensityCodegen {
                   : line("return e * fabs(%s, (double)c.x / e, (double)c.y / e, (double)c.z / e));", noise));
          }
          case "Spline" -> line("return (double)%s(c);", this.spline(f.get("spline")));
+         // Reflowing Core's river (RiverWarpFunction.compute): its input at the height a river moved there from; one inside
+         // another's input moves nothing more. A FlatCache below is worked out on its own (dc_flat starts again).
+         case com.wgaccel.gen.ReflowingRivers.KIND -> {
+            if (!this.riverShifts) {
+               throw new Unsupported(kind);
+            }
+
+            Object input = this.bare(only(f, net.minecraft.world.level.levelgen.DensityFunction.class));
+            if (heightFree(input)) {
+               yield line("return %s;", this.call(input));
+            }
+
+            if (this.mode != Mode.POINT && hasMarker(input, "Interpolated", Collections.newSetFromMap(new IdentityHashMap<>()))) {
+               // At a moved height the game works its input out at the point, elsewhere it blends the corners.
+               throw new Unsupported("an Interpolated inside a river");
+            }
+
+            if (!this.rivers) {
+               this.rivers = true;
+               this.code.append(RIVER);
+            }
+
+            yield line("DCtx at = c;") + line("if (c.river == 0) {") + line("    at.y = c.y - dc_river(c);") + line("    at.river = 1;") + line("}")
+               + line("return %s(at);", this.function(input, this.mode));
+         }
          case "Marker" -> this.marker(f);
          case "BlendAlpha" -> line("return 1.0;");
          case "BlendOffset" -> line("return 0.0;");
