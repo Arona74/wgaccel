@@ -101,7 +101,7 @@ public final class GpuNoiseFill {
 
    private record Program(RandomState random, FillGpu gpu, com.wgaccel.gpu.FillBatcher batcher, List<Object> cellSamplers, long seedLo, long seedHi,
          boolean veins, int aquiferKind, BlockState[] table, boolean[] fluid, double[] noise, int[] permutations, int interpolators, int columns,
-         ServerLevel level, NoiseBasedChunkGenerator generator, java.util.function.Supplier<Aquifer.FluidPicker> fluidPicker) {
+         boolean rivers, ServerLevel level, NoiseBasedChunkGenerator generator, java.util.function.Supplier<Aquifer.FluidPicker> fluidPicker) {
    }
 
    private static final int SAMPLES = 8;
@@ -485,12 +485,13 @@ public final class GpuNoiseFill {
       NoiseRouter router = random.router();
       DensityCodegen codegen = new DensityCodegen();
       codegen.hoistColumns(true);
+      codegen.riverShifts(ReflowingRivers.shifts());
       // Every block-time function first: they register the interpolators whose corners the corner kernel works out.
-      String step = codegen.function(DensityCodegen.unwrap(router.finalDensity()), DensityCodegen.Mode.BLOCK_STEP);
-      String toggle = codegen.function(DensityCodegen.unwrap(router.veinToggle()), DensityCodegen.Mode.BLOCK_STEP);
-      String ridged = codegen.function(DensityCodegen.unwrap(router.veinRidged()), DensityCodegen.Mode.BLOCK_STEP);
-      String gap = codegen.function(DensityCodegen.unwrap(router.veinGap()), DensityCodegen.Mode.BLOCK_STEP);
-      String barrier = codegen.function(DensityCodegen.unwrap(router.barrierNoise()), DensityCodegen.Mode.BLOCK_STEP);
+      String step = codegen.function(router.finalDensity(), DensityCodegen.Mode.BLOCK_STEP);
+      String toggle = codegen.function(router.veinToggle(), DensityCodegen.Mode.BLOCK_STEP);
+      String ridged = codegen.function(router.veinRidged(), DensityCodegen.Mode.BLOCK_STEP);
+      String gap = codegen.function(router.veinGap(), DensityCodegen.Mode.BLOCK_STEP);
+      String barrier = codegen.function(router.barrierNoise(), DensityCodegen.Mode.BLOCK_STEP);
       List<String> corners = new ArrayList<>();
       for (Object input : codegen.interpolatorInputs()) {
          corners.add(codegen.function(input, DensityCodegen.Mode.CORNER));
@@ -570,7 +571,7 @@ public final class GpuNoiseFill {
 
       com.wgaccel.gpu.FillBatcher batcher = batch > 0 ? new com.wgaccel.gpu.FillBatcher(gpu, batch, 2, 200L) : null;
       return new Program(random, gpu, batcher, List.copyOf(codegen.cellSamplers()), seedLo, seedHi, veins, aquiferKind, table, fluid, codegen.noiseData(),
-         codegen.permutations(), corners.size(), codegen.columnFunctions().size(), overworld, generator, fluidPicker(generator));
+         codegen.permutations(), corners.size(), codegen.columnFunctions().size(), codegen.rivers(), overworld, generator, fluidPicker(generator));
    }
 
    private static Object field(Object target, String name) throws ReflectiveOperationException {
@@ -622,6 +623,12 @@ public final class GpuNoiseFill {
       }
 
       if (ModTerrain.shapes(access.wgaccel$beardifier())) {
+         SKIP_MOD_TERRAIN.increment();
+         dropAhead(chunk);
+         return null;
+      }
+
+      if (!ReflowingRivers.shifts() && ReflowingRivers.moves(chunk.getPos().getMinBlockX() >> 4, chunk.getPos().getMinBlockZ() >> 4)) {
          SKIP_MOD_TERRAIN.increment();
          dropAhead(chunk);
          return null;
@@ -707,6 +714,7 @@ public final class GpuNoiseFill {
          if (sample < SAMPLES && main) {
             writeSample(p, job, codes, 256 * cellCountY * cellHeight, sample);
          }
+         countRivers(p, job);
          boolean debug = debugChunk(chunk);
          boolean check = Config.GPU_NOISE_FILL.get() == Config.GpuFilterMode.CHECK || ELIGIBLE.getAndIncrement() % checkEvery() == 0 || debug;
          Pending pending = new Pending(chunk, minCellY, cellCountY, cellWidth, cellHeight, codes, check, gpuStart - start, end - gpuStart);
@@ -746,14 +754,27 @@ public final class GpuNoiseFill {
     * A chunk's fill inputs into the job, from its noise chunk (inside FreeTerraForged's tile stage): the CellSampler
     * values on the 17 x 17 column grid through the noise chunk's own wrapped samplers, the aquifer's cells and statuses
     * (cached in the noise chunk's aquifer), the chunk's cell range and the world's constants. False when the aquifer has
-    * something the GPU does not know.
+    * something the GPU does not know, or Reflowing Core cannot say how its rivers move the chunk's land
+    * ({@link ReflowingRivers}; a version that only says that they do: any chunk they move).
     */
    private static boolean inputs(Program p, NoiseChunk noise, int chunkX, int chunkZ, int minCellY, int cellCountY, int cellWidth, int cellHeight,
          FillGpu.Job job, Scratch scratch) {
+      if (!ReflowingRivers.shifts() && ReflowingRivers.moves(chunkX >> 4, chunkZ >> 4)) {
+         return false;
+      }
+
       NoiseChunkAccessor access = (NoiseChunkAccessor)noise;
       job.beard = beard(access.wgaccel$beardifier());
       List<Object> inputs = p.cellSamplers;
-      if (job.cells == null || job.cells.length != Math.max(1, inputs.size() * 289)) {
+      if (p.rivers) {
+         // The CellSampler values, then the rivers' numbers (part of the fingerprint, the copies and the samples as they are).
+         double[] cells = ReflowingRivers.cells(job.cells, inputs.size() * 289, chunkX >> 4, chunkZ >> 4);
+         if (cells == null) {
+            return false;
+         }
+
+         job.cells = cells;
+      } else if (job.cells == null || job.cells.length != Math.max(1, inputs.size() * 289)) {
          job.cells = new double[Math.max(1, inputs.size() * 289)];
       }
 
@@ -1182,6 +1203,7 @@ public final class GpuNoiseFill {
          }
 
          this.used.increment();
+         countRivers(this.p, this.verify.get().job);
          if (result.real) {
             this.preparedUsed.increment();
          }
@@ -1914,6 +1936,7 @@ public final class GpuNoiseFill {
          h = mix64(h, job.loc[i]);
          h = mix64(h, job.status[i]);
       }
+      h = mix64(h, job.cells.length);
       for (double v : job.cells) {
          h = mix64(h, Double.doubleToRawLongBits(v));
       }
@@ -1956,9 +1979,13 @@ public final class GpuNoiseFill {
             a.cellWidth, a.cellHeight, b.cellMinY, b.cellCountY, b.cellWidth, b.cellHeight);
       }
 
+      if (a.cells.length != b.cells.length) {
+         return String.format(Locale.ROOT, "the rivers' numbers after the CellSamplers: real %d cells in all, stand-in %d", a.cells.length, b.cells.length);
+      }
+
       for (int i = 0; i < a.cells.length; i++) {
          if (Double.doubleToRawLongBits(a.cells[i]) != Double.doubleToRawLongBits(b.cells[i])) {
-            return String.format(Locale.ROOT, "CellSampler %d at column (%d, %d): real %s, stand-in %s", i / 289, i % 289 / 17, i % 17, a.cells[i], b.cells[i]);
+            return String.format(Locale.ROOT, "CellSampler %d (past the last one: the rivers' numbers) at column (%d, %d): real %s, stand-in %s", i / 289, i % 289 / 17, i % 17, a.cells[i], b.cells[i]);
          }
       }
 
@@ -2356,6 +2383,15 @@ public final class GpuNoiseFill {
 
    private static final LongAdder UNIFORM_SECTIONS = new LongAdder();
    private static final LongAdder STRUCTURED = new LongAdder();
+   /** Chunks from the GPU whose land a river of Reflowing Core moved. */
+   private static final LongAdder RIVERS = new LongAdder();
+
+   private static void countRivers(Program p, FillGpu.Job job) {
+      if (p.rivers && job.cells[p.cellSamplers.size() * 289] != 0.0) {
+         RIVERS.increment();
+      }
+   }
+
    private static final int[] NO_BEARD = {0, 0};
 
    /**
@@ -2863,8 +2899,8 @@ public final class GpuNoiseFill {
             + (TOLERATED.sum() == 0 ? "" : String.format(Locale.ROOT, ", %,d within Conquest's variance", TOLERATED.sum())), CHECKED_BLOCKS.sum(), FOREIGN_MARKS.sum(),
          SKIP_STRUCTURES.sum(), SKIP_BLENDING.sum(), SKIP_MOD_TERRAIN.sum(), SKIP_OTHER.sum(), SKIP_BUSY.sum(), PREP_NANOS.sum() / 1.0e6 / gpuChunks, GPU_NANOS.sum() / 1.0e6 / gpuChunks, split,
          WRITE_NANOS.sum() / 1.0e6 / gpuChunks, checked == 0 ? "" : String.format(Locale.ROOT, ", the CPU fill of checked chunks %.2f ms", CPU_NANOS.sum() / 1.0e6 / checked))
-         + String.format(Locale.ROOT, "; %,d one-block and %,d mixed sections written at once; %,d chunks with structures on the GPU", UNIFORM_SECTIONS.sum(),
-            MIXED_SECTIONS.sum(), STRUCTURED.sum()));
+         + String.format(Locale.ROOT, "; %,d one-block and %,d mixed sections written at once; %,d chunks with structures on the GPU, %,d with a river's valley", UNIFORM_SECTIONS.sum(),
+            MIXED_SECTIONS.sum(), STRUCTURED.sum(), RIVERS.sum()));
    }
 
    /** For the memory report: what the fill's look-ahead holds now. */
