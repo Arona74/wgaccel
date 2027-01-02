@@ -50,6 +50,8 @@ public final class BiomeCheck {
             run(random);
          } catch (DensityCodegen.Unsupported unsupported) {
             com.wgaccel.WgaChat.warnOff("WGA GPU biome check off: {} has no GPU version", unsupported.kind);
+         } catch (NoSuchMethodException none) {
+            WorldgenAccelerator.LOG.info("WGA GPU biome check: not in this world (FreeTerraForged's only)");
          } catch (Throwable failure) {
             WorldgenAccelerator.LOG.warn("WGA GPU biome check failed: {}", failure.toString());
          }

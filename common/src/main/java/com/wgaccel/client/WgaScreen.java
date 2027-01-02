@@ -332,7 +332,7 @@ public final class WgaScreen extends CanvasScreen {
 
    /** What the land shows, for Voxy and AFAICS ({@code AfaicsLand.SETTINGS}). */
    private static final List<Setting<?>> LAND_SETTINGS = List.of(
-      Config.VOXY_TREES, Config.VOXY_PLANTS, Config.VOXY_TERRAIN_FEATURES, Config.VOXY_STRUCTURES, Config.VOXY_SNOW_DEPTH, Config.VOXY_ARONA_LAYERS,
+      Config.VOXY_TREES, Config.VOXY_PLANTS, Config.VOXY_TERRAIN_FEATURES, Config.VOXY_SKY_ISLANDS, Config.VOXY_STRUCTURES, Config.VOXY_SNOW_DEPTH, Config.VOXY_ARONA_LAYERS,
       Config.VOXY_LITHOS, Config.VOXY_ARBOREA_FORESTS, Config.VOXY_CPU);
 
    /** For Voxy only. */
@@ -390,6 +390,11 @@ public final class WgaScreen extends CanvasScreen {
       y += this.setting(widgets, Config.VOXY_TERRAIN_FEATURES, "Terrain features",
          "Ice spikes, icebergs, mossy boulders, desert wells, mods' snow cover such as Still Life's (each biome's own, run as the game places them). FAR: all rings but the"
             + " outermost; ALL: every ring.", y);
+      if (installed("skylands")) {
+         y += this.setting(widgets, Config.VOXY_SKY_ISLANDS, "Sky islands (Sky Lands)",
+            "Sky Lands: Reimagined's floating islands, made by the mod's own code. FAR: all rings but the outermost; ALL: every ring; NEAR: the full-detail rings.", y);
+      }
+
       y += this.setting(widgets, Config.VOXY_STRUCTURES, "Structures (in progress)",
          "Villages, temples, outposts and ruins in the LODs: found from the seed and placed by their own code (underground ones left out)."
             + " Full-detail rings for now.", y);

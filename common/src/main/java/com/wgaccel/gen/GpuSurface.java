@@ -880,6 +880,7 @@ public final class GpuSurface {
          // kinds from the fill's codes when the GPU filled them.
          boolean check = Config.GPU_SURFACE.get() == Config.GpuFilterMode.CHECK || ELIGIBLE.getAndIncrement() % CHECK_EVERY == 0;
          if (!inputs(current, p, check)) {
+            report();
             return;
          }
 
@@ -2414,7 +2415,7 @@ public final class GpuSurface {
    private static void report() {
       long done = WRITTEN.sum() + CHECKED.sum();
       int next = NEXT_REPORT.get();
-      if (done + SKIP_SPECIAL.sum() < next || !NEXT_REPORT.compareAndSet(next, next < 1024 ? next * 2 : next + 2048)) {
+      if (done + SKIP_SPECIAL.sum() + SKIP_RIVERS.sum() + SKIP_OTHER.sum() < next || !NEXT_REPORT.compareAndSet(next, next < 1024 ? next * 2 : next + 2048)) {
          return;
       }
 

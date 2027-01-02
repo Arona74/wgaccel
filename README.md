@@ -6,7 +6,7 @@
 Faster chunk generation for **Minecraft 1.21.1 and 26.1.2 (NeoForge and Fabric)** — built primarily for **FreeTerraForged** (and **Conquest ReTerraForged** on Fabric 26.1.2) and popular worldgen/biome mods, plus GPU-made distant terrain for **Voxy**. Worlds generate **block-for-block identical** to vanilla/FreeTerraForged: every acceleration runs periodic live checks against the standard path and automatically disables any component that differs.
 
 > [!WARNING]
-> **AI-generated mod & authorship:** Worldgen Accelerator was originally created by **`agneht26-dotcom`** with **Claude** (`v0.9.78`–`v0.11.5`), later expanded by **Arona** up through **`0.63.3` / `0.63.4`**, continued by **`agneht26-dotcom`** from **`0.63.4-lab.1`** through **`0.64.1`** using **Claude and Gemini**, and by **Arona** from **`0.64.2`** to the current **`0.77.6`** using **Claude**.
+> **AI-generated mod & authorship:** Worldgen Accelerator was originally created by **`agneht26-dotcom`** with **Claude** (`v0.9.78`–`v0.11.5`), later expanded by **Arona** up through **`0.63.3` / `0.63.4`**, continued by **`agneht26-dotcom`** from **`0.63.4-lab.1`** through **`0.64.1`** using **Claude and Gemini**, and by **Arona** from **`0.64.2`** to the current **`0.77.7`** using **Claude**.
 >
 > **What it is and does:** An OpenCL-default build for **Minecraft 1.21.1 and 26.1.2 (NeoForge and Fabric)**, for **FreeTerraForged** (`1.0.0010`–`1.0.0102`) and **Conquest ReTerraForged** with **C2ME**. It accelerates biome selection, 3D noise fill, surface rules, ores/disks/carvers, and Chunky pregeneration on GPU and CPU while staying block-for-block identical via live self-checks, and builds **Voxy** LODs (and **Voxy Server Side** LODs on dedicated servers) from its GPU columns instead of generated chunks. Always **back up your worlds** before testing, try it on a copy first, and include `logs/latest.log` with any bug reports.
 
@@ -154,6 +154,8 @@ Generating a chunk runs through several stages: biomes, 3D noise fill (stone, aq
 - **`0.77.6`:** AFAICS: the far land shows its shape at once. Kinds of ground not known yet look like the nearest known ones (or plain grass, rock, sand or snow) until they are learnt, and take their own look in waves, before the near land is made in full. Test world with Still Life and Lifeforged, first visit: shape in 3.3 s, all looks after 23 s (36 s for both before). Not on dedicated servers or in Conquest worlds.
 - **`0.77.6`:** FreeTerraForged `1.0.0102` supported (new glacier layout).
 - **`0.77.6`:** The "GPU surface codes check" warning is gone with FreeTerraForged `1.0.0061` and later: a false alarm at rivers, the blocks were right.
+- **`0.77.7`:** Sky Lands: Reimagined `0.9.6.3` checked (with FreeTerraForged and in normal worlds: the same blocks). Its floating islands are in the LODs, small ones included, in all rings but the outermost (`voxySkyIslands`, new): on one test world the same islands as the real chunks. Where a sky region is near, far rings take up to twice as long (the mod's own island code); `NEAR` keeps islands to the full detail rings.
+- **`0.77.7`:** Streams Reflowing `3.0.0-pre383` checked: the same blocks. As before, the noise fill and the surface of chunks by a river stay on the CPU with it.
 - **`0.74.15`:** Voxy LODs: floating mountain tops fixed. The far rings no longer write over the finer rings' chunks, and lower terrain clears the taller LOD terrain left above it. LODs made before keep them until `/wgaccel lod voxy reset`.
 - **`0.74.15`:** Voxy LODs: `voxyCoarseFar` (experimental, off by default) writes the far rings straight at Voxy's coarse levels. Measured on one world (FreeTerraForged `1.0.0081`, default rings, one run each): 3 min 28 s to 1 min 33 s, Voxy folder 3,014 MB to 320 MB.
 
@@ -214,7 +216,8 @@ WGAccel includes `[version_support]` checks (`warnUnsupportedVersions = true` by
 | **[Let's Do] Blooming Nature + Biolith** | `1.1.15` / `3.0.14` | Exact parity; its surface builders run on the CPU first, then the GPU applies the surface rules (`gpuSurfaceBuilders`); LODs leave the builders' touches out |
 | **[Let's Do] Meadow / Beachparty** | `1.4.13` / `2.1.7` | Exact parity; Meadow's limestone cliffs are not in the LODs |
 | **RoadWeaver** | `2.3.x` (`2.3.2` tested) | Exact parity (road cut-and-fill chunks fall back cleanly to CPU; shaded LWJGL avoids clashes) |
-| **VanillaBackport / Streams Reflowing / Worldgen Patches** | `1.2.1`–`1.2.2` / `2.15.2`, `3.0.0-pre339` / `1.1.0` | Compatible (with Streams Reflowing the noise fill, and the surface of chunks by a river, stay on the CPU) |
+| **Sky Lands: Reimagined + Lithostitched** | `0.9.6.3` / `1.8.1` | Exact parity, with FreeTerraForged and in normal worlds; its floating islands are in the LODs (`voxySkyIslands`) |
+| **VanillaBackport / Streams Reflowing / Worldgen Patches** | `1.2.1`–`1.2.2` / `2.15.2`, `3.0.0-pre339`, `3.0.0-pre383` / `1.1.0` | Compatible (with Streams Reflowing the noise fill, and the surface of chunks by a river, stay on the CPU) |
 | **Voxy / Voxy Server Side / Distant Horizons** | Voxy, Voxy Server Side (LOD Server Support) `0.23.0-beta.1`, DH API `3.3.3` | LODs from the GPU columns: see [Distant terrain (Voxy LODs)](#distant-terrain-voxy-lods) |
 | **Shaders / Client Performance (Iris, Sodium)** | Works in gameplay | **Disable shaders, Voxy, and Distant Horizons while pregenerating with Chunky** for max CPS |
 

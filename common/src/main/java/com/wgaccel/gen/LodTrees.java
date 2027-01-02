@@ -410,6 +410,8 @@ final class LodTrees {
    /** One far chunk's trees for 2 x 2 chunks; a flat stand-in's ({@link VoxyWriter#forest}). */
    static final int SHARED = 3;
    static final int FLAT = 4;
+   /** Sky Lands' islands on a flat stand-in ground ({@link SkyIslands#flat}): heights from {@link SkyIslands#GROUND}. */
+   static final int SKY = 5;
 
    private record RunKey(long chunk, List<Run> runs, int context) {
    }
@@ -425,6 +427,8 @@ final class LodTrees {
    private static final int[] NO_BLOCKS = new int[0];
    private final Map<Holder<Biome>, Run[]> runs = new ConcurrentHashMap<>();
    private final FeatureSandbox sandbox;
+   /** Sky Lands' islands here, null without the mod. */
+   final SkyIslands sky;
    /** Each worker thread's last runs (see {@link #ran}), asked by each of the 3 x 3 chunks around. */
    private final ThreadLocal<java.util.LinkedHashMap<RunKey, int[]>> ran = ThreadLocal.withInitial(
       () -> new java.util.LinkedHashMap<>(256, 0.75F, true) {
@@ -496,7 +500,7 @@ final class LodTrees {
       long n = w[0].sum();
       if (shown > 0) {
          this.idle.remove(place);
-      } else if (run.kind() == TERRAIN && n >= WATCHED && w[2].sum() == 0 && w[1].sum() / n >= IDLE_COST && this.idle.add(place) && this.idleSaid.add(run)) {
+      } else if (run.kind() == TERRAIN && !SkyIslands.is(run) && n >= WATCHED && w[2].sum() == 0 && w[1].sum() / n >= IDLE_COST && this.idle.add(place) && this.idleSaid.add(run)) {
          WorldgenAccelerator.LOG.info("WGA Voxy LODs: {} left out of 7 chunks in 8 in {} on {} ({} ms a chunk run, nothing shown in {} chunk runs"
             + " there; said for its first such place only)", run.name(), biome.unwrapKey().map(com.wgaccel.platform.Mc::id).map(String::valueOf).orElse("a biome"),
             ground == 0 ? "dry land" : ground == 1 ? "shores" : "land under water", String.format(java.util.Locale.ROOT, "%.2f", w[1].sum() / 1.0e6 / n), n);
@@ -506,7 +510,7 @@ final class LodTrees {
       n = w[0].sum();
 
       int limit = com.wgaccel.Config.VOXY_TERRAIN_COST_LIMIT.get();
-      if (run.kind() == TERRAIN && limit > 0 && n >= WATCHED && w[1].sum() / n > limit * 1_000_000L && this.costly.add(run)) {
+      if (run.kind() == TERRAIN && !SkyIslands.is(run) && limit > 0 && n >= WATCHED && w[1].sum() / n > limit * 1_000_000L && this.costly.add(run)) {
          WorldgenAccelerator.LOG.info("WGA Voxy LODs: {} left out where it ran: {} ms a chunk run, over voxyTerrainCostLimit ({} ms; it showed {}"
             + " blocks a chunk run)", run.name(), String.format(java.util.Locale.ROOT, "%.2f", w[1].sum() / 1.0e6 / n), limit,
             String.format(java.util.Locale.ROOT, "%.1f", w[2].sum() / (double)n));
@@ -534,6 +538,7 @@ final class LodTrees {
       this.chunkless = ChunklessLevel.of(level);
       this.seed = level.getSeed();
       this.sandbox = new FeatureSandbox(level);
+      this.sky = SkyIslands.of(level);
    }
 
    /** The biome's features run as they are. */

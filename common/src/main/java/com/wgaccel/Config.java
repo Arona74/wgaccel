@@ -71,6 +71,7 @@ public final class Config {
    public static final Setting<VoxyFeature> VOXY_ARONA_LAYERS;
    public static final Setting<VoxyFeature> VOXY_STRUCTURES;
    public static final Setting<VoxyFeature> VOXY_TERRAIN_FEATURES;
+   public static final Setting<VoxyFeature> VOXY_SKY_ISLANDS;
    public static final Setting<Integer> VOXY_TERRAIN_COST_LIMIT;
    public static final Setting<VoxyFeature> VOXY_SNOW_DEPTH;
    public static final Setting<Boolean> VOXY_KEEP_SNOW;
@@ -392,7 +393,8 @@ public final class Config {
          "    - No Man's Land (nomansland): 1.6.2 (with Biolith 3.0.14)",
          "    - [Let's Do] Blooming Nature (bloomingnature): 1.1.15 (with Biolith 3.0.14), Meadow (meadow): 1.4.13, Beachparty (beachparty): 2.1.7",
          "    - Supporting / Companion Worldgen Mods: TerraBlender 4.1.0.8, Lithostitched 1.8.0 - 1.8.1, Biolith 3.0.14,",
-         "      VanillaBackport 1.2.1 - 1.2.2 (with Platform 1.4.2), Worldgen Patches 1.1.0, Streams Reflowing 2.15.2, 3.0.0-pre339").push("version_support");
+         "      VanillaBackport 1.2.1 - 1.2.2 (with Platform 1.4.2), Worldgen Patches 1.1.0, Streams Reflowing 2.15.2,",
+         "      3.0.0-pre339, 3.0.0-pre383, Sky Lands: Reimagined 0.9.6.3").push("version_support");
       WARN_UNSUPPORTED_VERSIONS = Setting.custom(builder
          .comment("Log a warning at startup and show a yellow chat notice on join if an unsupported FreeTerraForged, terrain,",
             "or biome mod version (or an untested terrain/biome mod) is installed. false: silence version-support warnings.")
@@ -1163,6 +1165,10 @@ public final class Config {
             "run as they are (the game's own freezing is the LODs' snow already). One that costs",
             "time and never shows is left out. FAR: all rings but the outermost; ALL: every ring (once per chunk).")
          .defineEnum("voxyTerrainFeatures", VoxyFeature.NEAR));
+      VOXY_SKY_ISLANDS = Setting.custom(builder
+         .comment("Sky Lands: Reimagined's floating islands in the LODs, made by the mod's own code, only where one of its sky regions is",
+            "near. FAR: all rings but the outermost; ALL: every ring; NEAR: the full-detail rings.")
+         .defineEnum("voxySkyIslands", VoxyFeature.FAR));
       VOXY_TERRAIN_COST_LIMIT = Setting.custom(builder
          .comment("A terrain feature that costs more than this (milliseconds a chunk run, averaged over its first 256 runs) is left out",
             "of the LODs from then on (logged): Still Life's cliff and slope rock costs 12 to 30 ms a chunk, as much as the rest of the",

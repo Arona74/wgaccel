@@ -227,7 +227,8 @@ public final class VoxyWriter {
          System.arraycopy(c.layers, 0, samples.layers, i * LodBuilder.GROUND_DEPTH, LodBuilder.GROUND_DEPTH);
       }
 
-      if (bareFar(lastRing)) {
+      int chunks = unit(stride);
+      if (bareFar(lastRing) && !(this.skyOn(true, lastRing) && this.trees.sky.near(tx * chunks, tz * chunks, chunks))) {
          int unit = unit(stride);
          for (int cx = tx * unit; cx < (tx + 1) * unit; cx++) {
             for (int cz = tz * unit; cz < (tz + 1) * unit; cz++) {
@@ -678,6 +679,7 @@ public final class VoxyWriter {
       }
 
       int voxel = few ? 1 << work.coarseLevel : 1;
+      boolean sky = !work.bare && this.skyOn(true, work.lastRing);
       for (int cx = tx * unit; cx < (tx + 1) * unit; cx++) {
          for (int cz = tz * unit; cz < (tz + 1) * unit; cz++) {
             if (!test.write(cx, cz)) {
@@ -695,7 +697,7 @@ public final class VoxyWriter {
             int lowest = Math.min(Math.min(c00.ground[0], c10.ground[0]), Math.min(c01.ground[0], c11.ground[0]));
             int cellX = originX + a * span;
             int cellZ = originZ + b * span;
-            if (voxel > 1) {
+            if (voxel > 1 && !(sky && this.trees.sky.near(cx, cz))) {
                interpolate(out, cx, cz, cellX, cellZ, span, voxel, c00, c10, c01, c11);
                this.learntGround(work, out, voxel);
                clearTrees(work);
@@ -901,6 +903,8 @@ public final class VoxyWriter {
       final ArrayDeque<int[]> spare = new ArrayDeque<>();
       @SuppressWarnings("unchecked")
       final Holder<Biome>[] seen = new Holder[16];
+      /** How many of seen, as {@link #runsOf} last found them. */
+      int seenCount;
       int treeTop;
       /** The features run as they are over the chunk being written (from its biomes and its neighbours'). */
       final List<LodTrees.Run> runs = new ArrayList<>();
@@ -1675,6 +1679,11 @@ public final class VoxyWriter {
       }
    }
 
+   /** voxySkyIslands here: Sky Lands' islands on a far tile or not, in the outermost ring or not. */
+   private boolean skyOn(boolean far, boolean lastRing) {
+      return this.trees != null && this.trees.sky != null && Config.VOXY_SKY_ISLANDS.get().on(far, lastRing);
+   }
+
    private void features(Work work, ChunkColumns chunk) {
       boolean far = chunk == work.out;
       Config.VoxyFeature treeMode = Config.VOXY_TREES.get();
@@ -1686,14 +1695,16 @@ public final class VoxyWriter {
       Config.VoxyFeature layerMode = Config.VOXY_ARONA_LAYERS.get();
       boolean layers = layerMode.on(far, work.lastRing) && LodLayers.available();
       boolean terrain = Config.VOXY_TERRAIN_FEATURES.get().on(far, work.lastRing);
+      boolean sky = this.skyOn(far, work.lastRing) && (!far || this.trees.sky.near(Mc.x(chunk.pos), Mc.z(chunk.pos)));
       if (work.treesOnly) {
          lithos = false;
          plants = false;
          layers = false;
          terrain = false;
+         sky = false;
       }
 
-      if (!trees && !lithos && !plants && !layers && !terrain) {
+      if (!trees && !lithos && !plants && !layers && !terrain && !sky) {
          return;
       }
 
@@ -1710,7 +1721,7 @@ public final class VoxyWriter {
          this.layered(work, chunk, x0, z0, this.layers.run(cx, cz, work.around));
       }
 
-      if (!trees && !lithos && !plants && !terrain) {
+      if (!trees && !lithos && !plants && !terrain && !sky) {
          return;
       }
       if (!far) {
@@ -1719,6 +1730,10 @@ public final class VoxyWriter {
                ChunkColumns other = dx == 0 && dz == 0 ? chunk : work.byPos.get(Mc.key(cx + dx, cz + dz));
                // The chunk's own biomes (a neighbour outside the tile: this chunk's, as for the trees above).
                this.runsOf(work, other != null ? other : chunk, trees, lithos, plants, terrain);
+               if (sky) {
+                  this.skyRuns(work, cx + dx, cz + dz, plants);
+               }
+
                if (!work.runs.isEmpty()) {
                   int[] blocks = this.trees.ran(List.copyOf(work.runs), cx + dx, cz + dz, Mc.key(cx + dx, cz + dz),
                      known(work, cx + dx, cz + dz) ? LodTrees.COMPLETE : LodTrees.PARTIAL, work.around);
@@ -1728,6 +1743,10 @@ public final class VoxyWriter {
          }
 
          return;
+      }
+
+      if (sky) {
+         this.farSky(work, chunk, cx, cz);
       }
 
       if (terrain) {
@@ -1818,6 +1837,7 @@ public final class VoxyWriter {
    /** The chunk's biomes' runs into work.runs (those of the kinds asked), in the game's order. */
    private void runsOf(Work work, ChunkColumns chunk, boolean trees, boolean lithos, boolean plants, boolean terrain) {
       int n = biomes(chunk, work.seen, 0);
+      work.seenCount = n;
       work.runs.clear();
       for (int b = 0; b < n; b++) {
          for (LodTrees.Run run : this.trees.runs(work.seen[b])) {
@@ -1827,13 +1847,96 @@ public final class VoxyWriter {
                case LodTrees.TERRAIN -> terrain;
                default -> trees;
             };
-            if (on && LodTrees.enabled(run) && !work.runs.contains(run)) {
+            if (on && !SkyIslands.is(run) && LodTrees.enabled(run) && !work.runs.contains(run)) {
                work.runs.add(run);
             }
          }
       }
 
       work.runs.sort(LodTrees.ORDER);
+   }
+
+   /**
+    * Sky Lands' islands over chunk (cx, cz) added to work.runs: its features of the biomes seen ({@link #runsOf} was just
+    * called), the big islands' only near a region of them, and the sky biome's own (its plants when asked).
+    */
+   private void skyRuns(Work work, int cx, int cz, boolean plants) {
+      boolean near = this.trees.sky.near(cx, cz);
+      Holder<Biome> over = near ? this.trees.sky.over(cx, cz) : null;
+      int before = work.runs.size();
+      for (int b = 0; b < work.seenCount; b++) {
+         for (LodTrees.Run run : this.trees.runs(work.seen[b])) {
+            if (SkyIslands.is(run) && (near || !SkyIslands.big(run)) && !work.runs.contains(run)) {
+               work.runs.add(run);
+            }
+         }
+      }
+
+      if (over != null) {
+         for (LodTrees.Run run : this.trees.runs(over)) {
+            if ((SkyIslands.is(run) || plants && run.kind() == LodTrees.PLANTS) && !work.runs.contains(run)) {
+               work.runs.add(run);
+            }
+         }
+      }
+
+      if (work.runs.size() > before) {
+         work.runs.sort(LodTrees.ORDER);
+      }
+   }
+
+   /**
+    * Sky Lands' islands on a far chunk near one of its regions: the big ones' and the sky biome's features of the 3 x 3
+    * chunks around (small islands go over chunk edges), each run over a flat ground and its blocks laid at their own height.
+    */
+   private void farSky(Work work, ChunkColumns chunk, int cx, int cz) {
+      int n = biomes(chunk, work.seen, 0);
+      LodTrees.Run big = null;
+      for (int b = 0; b < n && big == null; b++) {
+         for (LodTrees.Run run : this.trees.runs(work.seen[b])) {
+            if (SkyIslands.is(run) && SkyIslands.big(run)) {
+               big = run;
+               break;
+            }
+         }
+      }
+
+      int x0 = cx * 16;
+      int z0 = cz * 16;
+      for (int dx = -1; dx <= 1; dx++) {
+         for (int dz = -1; dz <= 1; dz++) {
+            work.runs.clear();
+            if (big != null && dx == 0 && dz == 0) {
+               // Stays in its chunk.
+               work.runs.add(big);
+            }
+
+            Holder<Biome> over = this.trees.sky.over(cx + dx, cz + dz);
+            if (over != null) {
+               for (LodTrees.Run run : this.trees.runs(over)) {
+                  if (SkyIslands.is(run) && !SkyIslands.big(run)) {
+                     work.runs.add(run);
+                  }
+               }
+            }
+
+            if (work.runs.isEmpty()) {
+               continue;
+            }
+
+            work.runs.sort(LodTrees.ORDER);
+            int[] blocks = this.trees.ran(List.copyOf(work.runs), cx + dx, cz + dz, Mc.key(cx + dx, cz + dz), LodTrees.SKY,
+               SkyIslands.flat(over != null ? over : work.seen[0]));
+            for (int i = 0; i < blocks.length; i += 5) {
+               int lx = dx * 16 + blocks[i];
+               int lz = dz * 16 + blocks[i + 2];
+               int y = SkyIslands.GROUND + blocks[i + 1];
+               if ((lx | lz) >> 4 == 0 && blocks[i + 1] > 0 && y > chunk.surface[lz << 4 | lx]) {
+                  put(work, chunk, x0, z0, x0 + lx, y, z0 + lz, blocks[i + 3], blocks[i + 4] != 0);
+               }
+            }
+         }
+      }
    }
 
    /**
