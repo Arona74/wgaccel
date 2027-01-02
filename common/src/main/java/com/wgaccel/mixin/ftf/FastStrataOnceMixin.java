@@ -2,8 +2,10 @@ package com.wgaccel.mixin.ftf;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.function.Supplier;
 import net.minecraft.world.level.levelgen.SurfaceRules;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
@@ -21,23 +23,39 @@ import org.spongepowered.asm.mixin.Unique;
 public abstract class FastStrataOnceMixin {
    @Unique
    private static final Map<Object, SurfaceRules.RuleSource> wgaccel$made = new IdentityHashMap<>();
+   /** FreeTerraForged 1.0.0107 and later: by the world's sea level too (its SurfaceRuleSanitizer). */
+   @Unique
+   private static final Map<Integer, Map<Object, SurfaceRules.RuleSource>> wgaccel$madeBySea = new HashMap<>();
 
    @WrapMethod(method = "optimize(Lnet/minecraft/world/level/levelgen/SurfaceRules$RuleSource;)Lnet/minecraft/world/level/levelgen/SurfaceRules$RuleSource;")
    private static SurfaceRules.RuleSource wgaccel$once(SurfaceRules.RuleSource root, Operation<SurfaceRules.RuleSource> original) {
+      return root == null ? original.call(root) : wgaccel$kept(wgaccel$made, root, () -> original.call(root));
+   }
+
+   /** FreeTerraForged 1.0.0107's, which its surface calls (older ones have none: no error, this config requires nothing). */
+   @WrapMethod(method = "optimize(Lnet/minecraft/world/level/levelgen/SurfaceRules$RuleSource;I)Lnet/minecraft/world/level/levelgen/SurfaceRules$RuleSource;", require = 0)
+   private static SurfaceRules.RuleSource wgaccel$onceBySea(SurfaceRules.RuleSource root, int seaLevel, Operation<SurfaceRules.RuleSource> original) {
       if (root == null) {
-         return original.call(root);
+         return original.call(root, seaLevel);
       }
 
       synchronized (wgaccel$made) {
-         SurfaceRules.RuleSource known = wgaccel$made.get(root);
+         return wgaccel$kept(wgaccel$madeBySea.computeIfAbsent(seaLevel, level -> new IdentityHashMap<>()), root, () -> original.call(root, seaLevel));
+      }
+   }
+
+   @Unique
+   private static SurfaceRules.RuleSource wgaccel$kept(Map<Object, SurfaceRules.RuleSource> made, SurfaceRules.RuleSource root, Supplier<SurfaceRules.RuleSource> make) {
+      synchronized (wgaccel$made) {
+         SurfaceRules.RuleSource known = made.get(root);
          if (known == null) {
             // A world's few trees (a new world's are new objects): the old ones dropped now and then.
-            if (wgaccel$made.size() > 64) {
-               wgaccel$made.clear();
+            if (made.size() > 64) {
+               made.clear();
             }
 
-            known = original.call(root);
-            wgaccel$made.put(root, known);
+            known = make.get();
+            made.put(root, known);
          }
 
          return known;

@@ -311,8 +311,7 @@ public final class GpuSurface {
       if (codegen.fastStrata()) {
          // FreeTerraForged's 740a69e3 build wraps its rules at every buildSurface (FastStrataSequenceRule.optimize: its
          // StrataRule taken out of the tree and asked after it, deep stone short-cut): the GPU makes the same tree.
-         Class<?> fast = Names.forName("etcodehome.freeterraforged.world.worldgen.surface.rule.FastStrataSequenceRule");
-         rules = (SurfaceRules.RuleSource)Names.method(fast, "optimize", SurfaceRules.RuleSource.class).invoke(null, rules);
+         rules = com.wgaccel.ftf.FtfSurfaceRules.optimize(random, rules);
       }
 
       codegen.generate(rules);

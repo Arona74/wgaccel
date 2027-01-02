@@ -1176,6 +1176,8 @@ WGA_RULE_BAD
 
             body = text + line("return -1;");
          }
+         // FreeTerraForged 1.0.0107's SurfaceRuleSanitizer.EMPTY_RULE: no base rules left, none answers.
+         case "SurfaceRuleSanitizer$1" -> body = line("return -1;");
          // C1: Lithostitched's ReferenceRule (rules from its registry, the first that answers) and Regions Unexplored's
          // ConfigRuleSource (its config, read once: the branch the world uses).
          case "ReferenceRule" -> {

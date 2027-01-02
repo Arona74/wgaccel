@@ -94,6 +94,9 @@ public final class FtfVersion {
     */
    public static final boolean RAVINE_GUARD = atLeast("1.0.0097");
 
+   /** FreeTerraForged 1.0.0106 and later: no deep snow in the river valleys Reflowing Core cuts (DecorateSnowFeature.isCut). */
+   public static final boolean CUT_VALLEYS = atLeast("1.0.0106");
+
    private FtfVersion() {
    }
 

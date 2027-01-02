@@ -433,6 +433,11 @@ public final class FtfLodDecor {
          return 1;
       }
 
+      if (this.levels.scale(cell.height) > ground && this.riversCutElsewhere()) {
+         // A river valley Reflowing Core cut (DecorateSnowFeature.isCut, 1.0.0106): the cell's height says nothing there.
+         return 1;
+      }
+
       float depth = cell.height / this.levels.unit - ground;
       if (depth <= 0.0F) {
          return 1;
@@ -440,6 +445,35 @@ public final class FtfLodDecor {
 
       return depth >= 1.0F ? 8 : Math.max(1, Math.min(8, (int)(depth * 8.0F + 0.5F)));
    }
+
+   /**
+    * Whether Reflowing Core carves this world's rivers, and FreeTerraForged's snow leaves their valleys alone: 1.0.0106 and
+    * later (RiverHandover.isHandedOver).
+    */
+   private boolean riversCutElsewhere() {
+      Boolean known = this.cutElsewhere;
+      if (known == null) {
+         known = false;
+         if (FtfVersion.CUT_VALLEYS) {
+            try {
+               Class<?> handover = Class.forName("etcodehome.freeterraforged.compat.reflowing.RiverHandover", false, FTFRandomState.class.getClassLoader());
+               for (Method method : handover.getMethods()) {
+                  if (method.getName().equals("isHandedOver") && method.getParameterCount() == 1) {
+                     known = (Boolean)method.invoke(null, GeneratorContext.class.getField("heightmap").get(this.context));
+                  }
+               }
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError absent) {
+               // No such rivers: the snow as everywhere.
+            }
+         }
+
+         this.cutElsewhere = known;
+      }
+
+      return known;
+   }
+
+   private volatile Boolean cutElsewhere;
 
    /**
     * The block states FreeTerraForged's cover_plants replaces with deep snow (2 layers and more: {@link #COVER_DEPTH}),
