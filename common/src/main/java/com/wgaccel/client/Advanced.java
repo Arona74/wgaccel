@@ -80,7 +80,9 @@ final class Advanced {
             "A warning in the log and in chat when FreeTerraForged or a terrain or biome mod is a version this mod was not tested with."),
          new Entry(Config.GPU_NOISE_FILL_CPU_DIMENSIONS, "Dimensions on the CPU",
             "Dimensions whose noise fill stays on the CPU even with Other dimensions on (GPU improvements tab), separated by \";\". The Nether and the"
-               + " End by default: the CPU was as fast there."))));
+               + " End by default: the CPU was as fast there."),
+         new Entry(Config.GACKLE_MODE, "Gackle",
+            "An occasional grackle mascot on WGAccel screens and panels: DEFAULT (10%), ALWAYS_ON or OFF."))));
 
    private Advanced() {
    }

@@ -1,11 +1,15 @@
 package com.wgaccel.client;
 
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /** A screen that draws on a {@link Canvas}, after the usual background and widgets. */
 public abstract class CanvasScreen extends Screen {
+   /** In the scrolled part, in the order added. */
+   protected final java.util.List<AbstractWidget> scrolled = new java.util.ArrayList<>();
+
    protected CanvasScreen(Component title) {
       super(title);
    }
@@ -18,8 +22,92 @@ public abstract class CanvasScreen extends Screen {
 
    @Override
    public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+      Canvas canvas = new Canvas(graphics);
+      this.beforeWidgets(canvas);
       super.render(graphics, mouseX, mouseY, partialTick);
-      this.draw(new Canvas(graphics), mouseX, mouseY, partialTick);
+      graphics.enableScissor(0, this.clipTop(), this.width, this.clipBottom());
+      for (AbstractWidget widget : this.scrolled) {
+         if (widget.getY() < this.clipBottom() && widget.getY() + widget.getHeight() > this.clipTop()) {
+            widget.render(graphics, mouseX, mouseY, partialTick);
+         }
+      }
+
+      graphics.disableScissor();
+      this.draw(canvas, mouseX, mouseY, partialTick);
+   }
+
+   @Override
+   public boolean mouseClicked(double x, double y, int button) {
+      if (button == 0 && this.pressed(x, y)) {
+         return true;
+      }
+
+      this.showScrolled(y >= this.clipTop() && y < this.clipBottom());
+      try {
+         return super.mouseClicked(x, y, button);
+      } finally {
+         this.showScrolled(true);
+      }
+   }
+
+   @Override
+   public boolean mouseDragged(double x, double y, int button, double dragX, double dragY) {
+      return button == 0 && this.dragged(x, y) || super.mouseDragged(x, y, button, dragX, dragY);
+   }
+
+   @Override
+   public boolean mouseReleased(double x, double y, int button) {
+      if (button == 0) {
+         this.released();
+      }
+
+      return super.mouseReleased(x, y, button);
+   }
+
+   /** For one click: the scrolled widgets out of reach where they are clipped. */
+   private void showScrolled(boolean shown) {
+      for (AbstractWidget widget : this.scrolled) {
+         widget.visible = shown;
+      }
+   }
+
+   /** A widget of the scrolled part: drawn and clicked only between {@link #clipTop} and {@link #clipBottom}. */
+   protected void addScrolled(AbstractWidget widget) {
+      this.addWidget(widget);
+      this.scrolled.add(widget);
+   }
+
+   protected void removeScrolled() {
+      for (AbstractWidget widget : this.scrolled) {
+         this.removeWidget(widget);
+      }
+
+      this.scrolled.clear();
+   }
+
+   protected int clipTop() {
+      return 0;
+   }
+
+   protected int clipBottom() {
+      return this.height;
+   }
+
+   /** Before the widgets are drawn: the moment to move them. */
+   protected void beforeWidgets(Canvas canvas) {
+   }
+
+   /** The left button pressed here; true: taken (a drag starts), the widgets do not get it. */
+   protected boolean pressed(double x, double y) {
+      return false;
+   }
+
+   /** The mouse moved with the left button down; true: taken. */
+   protected boolean dragged(double x, double y) {
+      return false;
+   }
+
+   protected void released() {
    }
 
    /** Over the usual background, under the widgets. */

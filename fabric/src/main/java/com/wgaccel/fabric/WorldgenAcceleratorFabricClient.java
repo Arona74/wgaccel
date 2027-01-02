@@ -6,6 +6,7 @@ import net.fabricmc.api.ClientModInitializer;
 public final class WorldgenAcceleratorFabricClient implements ClientModInitializer {
    @Override
    public void onInitializeClient() {
+      com.wgaccel.client.SodiumIntegration.register();
       FabricClientMc.registerLodClient();
    }
 }

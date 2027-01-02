@@ -4,8 +4,6 @@ import com.wgaccel.platform.Platform;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import net.minecraft.ChatFormatting;
-import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Player;
 
 /**
@@ -171,7 +169,7 @@ public final class VersionSupport {
       }
 
       for (String warning : collectWarnings()) {
-         player.sendSystemMessage(Component.literal("[Worldgen Accelerator] " + warning).withStyle(ChatFormatting.YELLOW));
+         player.sendSystemMessage(WgaChat.line(WgaChat.Kind.WARN, warning));
       }
    }
 

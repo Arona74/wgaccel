@@ -7,7 +7,6 @@ import com.wgaccel.gpu.GpuInventory;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
@@ -16,7 +15,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 
 /**
- * The mod's settings screen (Options' WGA button, or the mods list's Config), in tabs:
+ * The mod's settings screen (Options' WGA button, or the mods list's Config), in pages: listed by group on the left, or as
+ * tabs at the top in a small window:
  * <ul>
  * <li>Config: the GPU, Automatic or a manual choice of the API (CUDA, HIP, OpenCL) and the GPU, saved as config
  * gpuBackend and gpuDevice. The GPU is chosen once per game, so a new choice applies after a restart. Then the general
@@ -29,31 +29,43 @@ import net.minecraft.util.FormattedCharSequence;
  * <li>System info: the hardware and the software the mod runs with, which Copy puts on the clipboard.</li>
  * <li>Benchmark: performance tests, to come; its button is greyed for now.</li>
  * </ul>
- * A tab's content scrolls between the tabs and the bottom buttons.
+ * A page's content scrolls between the header and the bottom buttons. The search box, or the Changed button, shows the matching
+ * settings of every page instead.
  */
 public final class WgaScreen extends CanvasScreen {
-   private static final int WHITE = 0xFFFFFFFF;
-   private static final int GREY = 0xFFA0A0A0;
-   private static final int DARK = 0xFF707070;
-   private static final int GREEN = 0xFF55FF55;
-   private static final int YELLOW = 0xFFFFFF55;
+   private static final int WHITE = WgaTheme.TEXT;
+   private static final int GREY = WgaTheme.MUTED;
+   private static final int DARK = 0xFF5E564F;
+   private static final int GREEN = WgaTheme.OK;
+   private static final int YELLOW = WgaTheme.WARN;
+   /** A setting away from its default. */
+   private static final int CHANGED = WgaTheme.GOLD_BRIGHT;
+   private static final int HEADING = WgaTheme.GOLD;
    private static final int ROW = 26;
-   /** Where the tabs' content starts and how far above the bottom buttons it ends. */
-   private static final int TOP = 48;
    private static final int BOTTOM_GAP = 34;
    private static final int INDENT = 14;
+   /** From this width on the pages are listed on the left, this wide. */
+   private static final int WIDE = 560;
+   private static final int SIDEBAR = 136;
+   /** The room a row's control takes. */
+   private static final int CONTROL = 78;
+   private static final int SCROLL_BAR = 4;
+   private static final Canvas.Texture LOGO = new Canvas.Texture("wgaccel", "textures/gui/logo.png");
 
    enum Tab {
-      CONFIG("Config"),
-      GPU("GPU improvements", "GPU"),
-      CPU("CPU improvements", "CPU"),
-      LAND("Distant land"),
-      VOXY("Voxy"),
-      PANEL("Panel"),
-      ADVANCED("Advanced"),
-      SYSTEM("System info", "System"),
+      CONFIG("General", "Config"),
+      GPU("Acceleration", "GPU improvements", "GPU"),
+      CPU("Acceleration", "CPU improvements", "CPU"),
+      ADVANCED("Acceleration", "Advanced"),
+      LAND("Distant land", "Distant land"),
+      VOXY("Distant land", "Voxy"),
+      PANEL("Distant land", "Panel"),
+      SYSTEM("Tools", "System info", "System"),
       /** Performance tests run from the screen: shown, not open yet. */
-      BENCHMARK("Benchmark", "Benchmark", false);
+      BENCHMARK("Tools", "Benchmark", "Benchmark", false);
+
+      /** The heading it is listed under. */
+      final String group;
 
       final String title;
       /** Where the titles do not all fit. */
@@ -61,15 +73,16 @@ public final class WgaScreen extends CanvasScreen {
       /** Whether the tab can be opened (false: its button stays greyed, with a tooltip saying it comes later). */
       final boolean ready;
 
-      Tab(String title) {
-         this(title, title);
+      Tab(String group, String title) {
+         this(group, title, title);
       }
 
-      Tab(String title, String brief) {
-         this(title, brief, true);
+      Tab(String group, String title, String brief) {
+         this(group, title, brief, true);
       }
 
-      Tab(String title, String brief, boolean ready) {
+      Tab(String group, String title, String brief, boolean ready) {
+         this.group = group;
          this.title = title;
          this.brief = brief;
          this.ready = ready;
@@ -82,16 +95,42 @@ public final class WgaScreen extends CanvasScreen {
    private static boolean more;
    private final Screen parent;
    private Tab tab = lastTab;
-   private int scroll;
+   /** How far the content is scrolled as drawn, on its way to where it should be. */
+   private double scrollAt;
+   private int scrollTo;
+   private long scrolledAt;
+   /** Where on the scroll bar's handle it is held, or -1. */
+   private double held = -1.0;
    private int contentHeight;
-   /** The content's lines as laid out, at their y within the content (before scrolling). */
+   /** The content's lines as laid out, at their y within the content (before scrolling); its boxes and connecting lines. */
    private final List<Text> texts = new ArrayList<>();
+   private final List<Badge> badges = new ArrayList<>();
+   private final List<Box> boxes = new ArrayList<>();
+   private final List<Box> links = new ArrayList<>();
+   private final List<Integer> widgetYs = new ArrayList<>();
    /** Whether the widgets were made with the inventory (it is listed in the background at first). */
    private boolean listed;
    private int ticks;
-   /** Where the open tab's button is. */
-   private int openX;
-   private int openWidth;
+   /** The groups' headings in the list of pages, with their y. */
+   private final List<Text> groups = new ArrayList<>();
+   private String query = "";
+   private boolean onlyChanged;
+   /** While the content is the settings that match the search, of every page. */
+   private boolean filtering;
+   private WgaButton changedButton;
+   private WgaButton copyButton;
+   private WgaButton defaultsButton;
+   private long copiedAt;
+   private net.minecraft.client.gui.components.events.GuiEventListener lastFocus;
+   private final GackleMascot gackle = new GackleMascot();
+
+   /** A small plate drawn inside the scrolled content. */
+   private record Badge(int x, int y, String text, int color, int bg) {
+   }
+
+   /** A box of the content: a card with a stripe (accent not 0), or a plain fill of this colour (links). */
+   private record Box(int x, int y, int width, int height, int color) {
+   }
 
    private record Text(int x, int y, FormattedCharSequence line, int color) {
    }
@@ -99,48 +138,199 @@ public final class WgaScreen extends CanvasScreen {
    public WgaScreen(Screen parent) {
       super(Component.literal("Worldgen Accelerator"));
       this.parent = parent;
+      this.gackle.roll(true, false);
+   }
+
+   private boolean wide() {
+      return this.width >= WIDE;
    }
 
    @Override
    protected void init() {
-      this.texts.clear();
-      this.listed = GpuInventory.get() != null;
-      int tabs = Tab.values().length;
-      // As wide as their titles, the short ones in a small window; the room left shared out.
-      int gaps = 16 + 4 * (tabs - 1);
-      boolean brief = java.util.Arrays.stream(Tab.values()).mapToInt(each -> this.font.width(each.title) + 8).sum() + gaps > this.width;
-      int words = java.util.Arrays.stream(Tab.values()).mapToInt(each -> this.font.width(brief ? each.brief : each.title)).sum();
-      int pad = Math.max(4, Math.min(24, (this.width - gaps - words) / tabs));
-      int x = Math.max(8, (this.width - words - pad * tabs - 4 * (tabs - 1)) / 2);
-      for (Tab each : Tab.values()) {
-         int width = this.font.width(brief ? each.brief : each.title) + pad;
-         boolean useful = each != Tab.VOXY || installed("voxy");
-         boolean open = each == this.tab;
-         // The open one: bright, its name and a frame in green; greyed are only those that cannot be opened.
-         Component name = Component.literal(brief ? each.brief : each.title);
-         Button button = Button.builder(open ? name.copy().withStyle(ChatFormatting.GREEN) : name, pressed -> {
-            if (each != this.tab) {
-               this.open(each);
+      this.groups.clear();
+      this.removeScrolled();
+      if (this.wide()) {
+         int y = this.top();
+         String group = "";
+         // The gaps before the groups go first in a low window.
+         int all = Tab.values().length * 16 + 4 * 12;
+         int gap = Math.max(0, Math.min(8, (this.bottom() - y - all) / 3));
+         for (Tab each : Tab.values()) {
+            if (!each.group.equals(group)) {
+               y += group.isEmpty() ? 0 : gap;
+               group = each.group;
+               this.groups.add(new Text(12, y + 2, Component.literal(group).getVisualOrderText(), HEADING));
+               y += 12;
             }
-         }).bounds(x, 22, width, 20).build();
-         if (open) {
-            this.openX = x;
-            this.openWidth = width;
-         }
 
-         x += width + 4;
-         button.active = open || each.ready && useful;
-         if (!each.ready) {
-            button.setTooltip(Tooltip.create(Component.literal("Coming in a later version: performance tests run from here.")));
-         } else if (!useful) {
-            button.setTooltip(Tooltip.create(Component.literal("Voxy is not installed." + (installed("afaics") ? " AFAICS has its own settings: see the Distant land tab." : ""))));
+            this.addRenderableWidget(this.page(each, WgaButton.Style.PAGE, each.title, 6, y, SIDEBAR - 4, 15));
+            y += 16;
          }
-
-         this.addRenderableWidget(button);
+      } else {
+         int tabs = Tab.values().length;
+         // As wide as their titles, the short ones in a small window; the room left shared out.
+         int gaps = 8 + 2 * (tabs - 1);
+         boolean brief = java.util.Arrays.stream(Tab.values()).mapToInt(each -> this.font.width(each.title) + 6).sum() + gaps > this.width;
+         int words = java.util.Arrays.stream(Tab.values()).mapToInt(each -> this.font.width(brief ? each.brief : each.title)).sum();
+         int pad = Math.max(2, Math.min(24, (this.width - gaps - words) / tabs));
+         int x = Math.max(4, (this.width - words - pad * tabs - 2 * (tabs - 1)) / 2);
+         for (Tab each : Tab.values()) {
+            String title = brief ? each.brief : each.title;
+            int width = this.font.width(title) + pad;
+            this.addRenderableWidget(this.page(each, WgaButton.Style.TAB, title, x, 24, width, 16));
+            x += width + 2;
+         }
       }
 
+      // The search, over every page.
+      int pill = this.font.width("Changed (99)") + 10;
+      int room = this.width - 16 - pill - 4 - this.headerWidth(false) - 12;
+      int search = Math.max(50, Math.min(150, room));
+      net.minecraft.client.gui.components.EditBox box = new net.minecraft.client.gui.components.EditBox(this.font, this.width - 8 - pill - 4 - search, 5, search, 16,
+         Component.literal("Search settings"));
+      box.setHint(Component.literal("Search...").withStyle(style -> style.withColor(GREY & 0xFFFFFF)));
+      box.setMaxLength(60);
+      box.setValue(this.query);
+      box.setResponder(text -> {
+         if (!text.equals(this.query)) {
+            this.query = text;
+            this.scrollToTop();
+            this.refresh();
+         }
+      });
+      this.addRenderableWidget(box);
+      this.changedButton = new WgaButton(WgaButton.Style.PICK, this.width - 8 - pill, 5, pill, 16, Component.literal("Changed"), pressed -> {
+         this.onlyChanged = !this.onlyChanged;
+         this.scrollToTop();
+         this.refresh();
+      });
+      this.changedButton.setTooltip(Tooltip.create(Component.literal("Only the settings that are not at their default, of every page.")));
+      this.addRenderableWidget(this.changedButton);
+      this.layout();
+
+      int buttons = this.height - 27;
+      int middle = this.wide() ? (SIDEBAR + 4 + this.width) / 2 : this.width / 2;
+      Button done = this.plain("Done", middle + 2, buttons, 150, pressed -> this.onClose());
+      this.copyButton = null;
+      this.defaultsButton = null;
+      if (this.tab == Tab.CONFIG || this.tab == Tab.BENCHMARK) {
+         done.setX(middle - 75);
+      } else if (this.tab == Tab.SYSTEM) {
+         this.copyButton = this.plain("Copy", middle - 152, buttons, 150, pressed -> {
+            this.minecraft.keyboardHandler.setClipboard(SystemReport.text());
+            this.copiedAt = System.nanoTime();
+         });
+         this.copyButton.setTooltip(Tooltip.create(Component.literal("Puts this information on the clipboard, for a bug report.")));
+         this.addRenderableWidget(this.copyButton);
+      } else {
+         Tab shown = this.tab;
+         WgaButton defaults = this.plain("Defaults", middle - 152, buttons, 150, pressed -> {
+            this.defaults(shown);
+            this.refresh();
+         });
+         defaults.setTooltip(Tooltip.create(Component.literal(shown == Tab.GPU || shown == Tab.CPU ? "Every improvement of this tab back to the preset's value (Config: preset)."
+            : "Every value of this tab back to its default (the preset's, or the config file's).")));
+         // Not while the search shows other pages' settings: it is for the open page.
+         defaults.active = !this.filtering;
+         this.defaultsButton = defaults;
+         this.addRenderableWidget(defaults);
+      }
+
+      this.addRenderableWidget(done);
+   }
+
+   private WgaButton plain(String text, int x, int y, int width, Button.OnPress press) {
+      return new WgaButton(WgaButton.Style.PLAIN, x, y, width, 20, Component.literal(text), press);
+   }
+
+   private WgaButton page(Tab each, WgaButton.Style style, String title, int x, int y, int width, int height) {
+      boolean useful = each != Tab.VOXY || installed("voxy");
+      boolean open = each == this.tab;
+      WgaButton button = new WgaButton(style, x, y, width, height, Component.literal(title), pressed -> {
+         if (each != this.tab || this.filtering) {
+            this.open(each);
+         }
+      });
+      // Greyed are only those that cannot be opened.
+      button.selected = open;
+      button.active = open || each.ready && useful;
+      if (style == WgaButton.Style.PAGE) {
+         if (!each.ready) {
+            button.tag = "Soon";
+            button.tagColor = WgaTheme.MUTED;
+            button.tagBg = WgaTheme.SURFACE;
+         } else {
+            int count = switch (each) {
+               case GPU -> Improvements.GPU.size();
+               case CPU -> Improvements.CPU.size();
+               case ADVANCED -> Advanced.GROUPS.stream().mapToInt(group -> group.entries().size()).sum();
+               default -> 0;
+            };
+            if (count > 0) {
+               button.tag = String.valueOf(count);
+            }
+         }
+      }
+
+      if (!each.ready) {
+         button.setTooltip(Tooltip.create(Component.literal("Coming in a later version: performance tests run from here.")));
+      } else if (!useful) {
+         button.setTooltip(Tooltip.create(Component.literal("Voxy is not installed." + (installed("afaics") ? " AFAICS has its own settings: see the Distant land tab." : ""))));
+      }
+
+      return button;
+   }
+
+   private void defaults(Tab shown) {
+      switch (shown) {
+         case GPU, CPU -> {
+            (shown == Tab.GPU ? Improvements.GPU : Improvements.CPU).forEach(improvement -> improvement.setting().unchoose());
+            (shown == Tab.GPU ? Config.GPU_IMPROVEMENTS : Config.CPU_IMPROVEMENTS).set(true);
+         }
+         case ADVANCED -> Advanced.GROUPS.forEach(group -> group.entries().forEach(entry -> reset(entry.setting())));
+         case LAND -> {
+            LAND_SETTINGS.forEach(WgaScreen::reset);
+            LAND_MORE.forEach(WgaScreen::reset);
+         }
+         case VOXY -> VOXY_SETTINGS.forEach(WgaScreen::reset);
+         case PANEL -> PANEL_SETTINGS.forEach(WgaScreen::reset);
+         default -> {
+         }
+      }
+   }
+
+   /** The content of the open page, or of the search, made again where it is scrolled to. */
+   private void layout() {
+      this.texts.clear();
+      this.badges.clear();
+      this.boxes.clear();
+      this.links.clear();
+      this.widgetYs.clear();
+      this.listed = GpuInventory.get() != null;
+      this.filtering = this.onlyChanged || !this.query.isBlank();
       List<Placed> widgets = new ArrayList<>();
-      this.contentHeight = switch (this.tab) {
+      this.contentHeight = this.filtering ? this.results(widgets) : this.content(this.tab, widgets);
+      for (Placed placed : widgets) {
+         this.widgetYs.add(placed.y());
+         this.addScrolled(placed.widget());
+      }
+
+      if (this.defaultsButton != null) {
+         this.defaultsButton.active = !this.filtering;
+      }
+
+      int count = changedCount();
+      this.changedButton.setMessage(Component.literal(count == 0 ? "Changed" : "Changed (" + count + ")"));
+      this.changedButton.selected = this.onlyChanged;
+      this.changedButton.active = count > 0 || this.onlyChanged;
+      int most = Math.max(0, this.contentHeight - this.visible());
+      this.scrollTo = Math.max(0, Math.min(this.scrollTo, most));
+      this.scrollAt = Math.max(0.0, Math.min(this.scrollAt, most));
+      this.move();
+   }
+
+   private int content(Tab tab, List<Placed> widgets) {
+      return switch (tab) {
          case CONFIG -> this.config(widgets);
          case GPU -> this.improvements(widgets, Config.GPU_IMPROVEMENTS, "All GPU improvements",
             "Off: the GPU is never used; the CPU improvements still apply.", Improvements.GPU);
@@ -151,64 +341,99 @@ public final class WgaScreen extends CanvasScreen {
          case PANEL -> this.panel(widgets);
          case ADVANCED -> this.advanced(widgets);
          case SYSTEM -> this.system();
-         case BENCHMARK -> this.text(Component.literal("Coming in a later version."), this.left(), 0, this.width - this.left() - 8, GREY);
+         case BENCHMARK -> this.text(Component.literal("Coming in a later version."), this.left(), 0, this.full(), GREY);
       };
-      this.scroll = Math.max(0, Math.min(this.scroll, this.contentHeight - this.visible()));
-      for (Placed placed : widgets) {
-         int y = TOP + placed.y() - this.scroll;
-         if (y >= TOP && y + placed.widget().getHeight() <= this.bottom()) {
-            placed.widget().setY(y);
-            this.addRenderableWidget(placed.widget());
+   }
+
+   /** The matching settings of every page, each page's under its name. */
+   private int results(List<Placed> widgets) {
+      int y = 0;
+      for (Tab each : Tab.values()) {
+         if (each == Tab.SYSTEM || each == Tab.BENCHMARK || each == Tab.VOXY && !installed("voxy")) {
+            continue;
          }
+
+         int firstText = this.texts.size();
+         int firstBadge = this.badges.size();
+         int firstBox = this.boxes.size();
+         int firstLink = this.links.size();
+         int firstWidget = widgets.size();
+         int height = this.content(each, widgets);
+         if (widgets.size() == firstWidget) {
+            continue;
+         }
+
+         int down = y + 16;
+         for (int i = firstText; i < this.texts.size(); i++) {
+            Text text = this.texts.get(i);
+            this.texts.set(i, new Text(text.x(), text.y() + down, text.line(), text.color()));
+         }
+
+         for (int i = firstBadge; i < this.badges.size(); i++) {
+            Badge badge = this.badges.get(i);
+            this.badges.set(i, new Badge(badge.x(), badge.y() + down, badge.text(), badge.color(), badge.bg()));
+         }
+
+         for (int i = firstBox; i < this.boxes.size(); i++) {
+            Box box = this.boxes.get(i);
+            this.boxes.set(i, new Box(box.x(), box.y() + down, box.width(), box.height(), box.color()));
+         }
+
+         for (int i = firstLink; i < this.links.size(); i++) {
+            Box link = this.links.get(i);
+            this.links.set(i, new Box(link.x(), link.y() + down, link.width(), link.height(), link.color()));
+         }
+
+         for (int i = firstWidget; i < widgets.size(); i++) {
+            widgets.set(i, new Placed(widgets.get(i).widget(), widgets.get(i).y() + down));
+         }
+
+         this.texts.add(new Text(this.left(), y + 2, Component.literal(each.title).getVisualOrderText(), HEADING));
+         y = down + height + 4;
       }
 
-      int buttons = this.height - 28;
-      if (this.tab == Tab.GPU || this.tab == Tab.CPU) {
-         List<Improvements.Improvement> list = this.tab == Tab.GPU ? Improvements.GPU : Improvements.CPU;
-         Setting<Boolean> master = this.tab == Tab.GPU ? Config.GPU_IMPROVEMENTS : Config.CPU_IMPROVEMENTS;
-         Button defaults = Button.builder(Component.literal("Defaults"), pressed -> {
-            for (Improvements.Improvement improvement : list) {
-               improvement.setting().unchoose();
-            }
+      return y > 0 ? y : this.text(Component.literal(this.query.isBlank() ? "Every setting is at its default." : "No setting matches \"" + this.query.trim() + "\""
+         + (this.onlyChanged ? " among the changed ones." : ".")), this.left(), 0, this.full(), GREY);
+   }
 
-            master.set(true);
-            this.rebuildWidgets();
-         }).bounds(this.width / 2 - 154, buttons, 150, 20).build();
-         defaults.setTooltip(Tooltip.create(Component.literal("Every improvement of this tab back to the preset's value (Config: preset).")));
-         this.addRenderableWidget(defaults);
-         this.addRenderableWidget(Button.builder(Component.literal("Done"), pressed -> this.onClose()).bounds(this.width / 2 + 4, buttons, 150, 20).build());
-      } else if (this.tab == Tab.ADVANCED || this.tab == Tab.LAND || this.tab == Tab.VOXY || this.tab == Tab.PANEL) {
-         Tab shown = this.tab;
-         Button defaults = Button.builder(Component.literal("Defaults"), pressed -> {
-            if (shown != Tab.ADVANCED) {
-               for (Setting<?> setting : shown == Tab.VOXY ? VOXY_SETTINGS : shown == Tab.PANEL ? PANEL_SETTINGS : LAND_SETTINGS) {
-                  reset(setting);
-               }
+   /** Whether the search (every word of it, in the name, the text or the config key) and Changed keep this setting. */
+   private boolean kept(Setting<?> setting, String name, String description) {
+      if (!this.filtering) {
+         return true;
+      }
 
-               if (shown == Tab.LAND) {
-                  LAND_MORE.forEach(WgaScreen::reset);
-               }
-            } else {
-               for (Advanced.Group group : Advanced.GROUPS) {
-                  for (Advanced.Entry entry : group.entries()) {
-                     reset(entry.setting());
-                  }
-               }
-            }
+      if (this.onlyChanged && !changed(setting)) {
+         return false;
+      }
 
-            this.rebuildWidgets();
-         }).bounds(this.width / 2 - 154, buttons, 150, 20).build();
-         defaults.setTooltip(Tooltip.create(Component.literal("Every value of this tab back to its default (the preset's, or the config file's).")));
-         this.addRenderableWidget(defaults);
-         this.addRenderableWidget(Button.builder(Component.literal("Done"), pressed -> this.onClose()).bounds(this.width / 2 + 4, buttons, 150, 20).build());
-      } else if (this.tab == Tab.SYSTEM) {
-         Button copy = Button.builder(Component.literal("Copy"), pressed -> this.minecraft.keyboardHandler.setClipboard(SystemReport.text()))
-            .bounds(this.width / 2 - 154, buttons, 150, 20).build();
-         copy.setTooltip(Tooltip.create(Component.literal("Puts this information on the clipboard, for a bug report.")));
-         this.addRenderableWidget(copy);
-         this.addRenderableWidget(Button.builder(Component.literal("Done"), pressed -> this.onClose()).bounds(this.width / 2 + 4, buttons, 150, 20).build());
-      } else {
-         this.addRenderableWidget(Button.builder(Component.literal("Done"), pressed -> this.onClose()).bounds(this.width / 2 - 100, buttons, 200, 20).build());
+      String all = (name + " " + description + " " + setting.key()).toLowerCase(Locale.ROOT);
+      return java.util.Arrays.stream(this.query.trim().toLowerCase(Locale.ROOT).split("\\s+")).allMatch(all::contains);
+   }
+
+   private static int changedCount() {
+      java.util.Set<Setting<?>> settings = new java.util.HashSet<>(List.of(Config.CHUNKY_MAX_WORKING_COUNT, Config.MEMORY_REPORT, Config.GPU_TESTED_WARNING));
+      Improvements.GPU.forEach(each -> settings.add(each.setting()));
+      Improvements.CPU.forEach(each -> settings.add(each.setting()));
+      Advanced.GROUPS.forEach(group -> group.entries().forEach(entry -> settings.add(entry.setting())));
+      settings.addAll(LAND_SETTINGS);
+      settings.addAll(LAND_MORE);
+      settings.addAll(PANEL_SETTINGS);
+      if (installed("voxy")) {
+         settings.addAll(VOXY_SETTINGS);
+      }
+
+      return (int)settings.stream().filter(WgaScreen::changed).count();
+   }
+
+   /** The content made again (a value changed), the rest of the screen and the keyboard's place kept. */
+   private void refresh() {
+      int size = this.scrolled.size();
+      int focused = this.scrolled.indexOf(this.getFocused());
+      this.removeScrolled();
+      this.layout();
+      if (focused >= 0 && size == this.scrolled.size()) {
+         this.setFocused(this.scrolled.get(focused));
+         this.lastFocus = this.getFocused();
       }
    }
 
@@ -218,7 +443,9 @@ public final class WgaScreen extends CanvasScreen {
    private void open(Tab tab) {
       this.tab = tab;
       lastTab = tab;
-      this.scroll = 0;
+      this.query = "";
+      this.onlyChanged = false;
+      this.scrollToTop();
       this.rebuildWidgets();
    }
 
@@ -229,16 +456,28 @@ public final class WgaScreen extends CanvasScreen {
       int x = this.textLeft();
       int y = 0;
       // GPU off: the choice below is still saved, but nothing uses it (a yellow line, so it is not taken for in use).
-      boolean off = Config.GPU_MODE.get() == Config.GpuMode.OFF && GpuDevice.chosenName == null;
-      y += this.text(Component.literal(inUse()), left, y, this.width - left - 8, off ? YELLOW : WHITE);
+      if (this.filtering) {
+         return this.generalRows(widgets, 0);
+      }
+
+      boolean off = (Config.GPU_MODE.get() == Config.GpuMode.OFF || !Config.GPU_IMPROVEMENTS.get()) && GpuDevice.chosenName == null;
       GpuInventory.Inventory inventory = GpuInventory.get();
       String pending = pending(inventory);
-      String note = pending != null ? pending
-         : GpuDevice.chosenName == null ? "A choice is used from the first world you open (no restart needed yet)."
-         : "The GPU is chosen once per game: a new choice applies after restarting the game.";
-      y += this.text(Component.literal(note), left, y, this.width - left - 8, pending != null ? YELLOW : GREY) + 8;
+      String apiTag = GpuDevice.chosenName != null ? com.wgaccel.gpu.GpuBackend.name() : null;
+      String rightTag = pending != null ? "Restart" : apiTag;
+      int rightColor = pending != null ? YELLOW : WgaTheme.JADE;
+      int rightBg = pending != null ? WgaTheme.mix(WgaTheme.BG, YELLOW, 0.22) : WgaTheme.JADE_SOFT;
+      String bannerText = pending != null ? inUse() + "  " + pending : inUse();
+      y += this.banner(bannerText, y, off || pending != null ? YELLOW : WgaTheme.JADE, rightTag, rightColor, rightBg) + 4;
+      if (pending == null) {
+         String note = GpuDevice.chosenName == null ? "A choice is used from the first world you open (no restart needed yet)."
+            : "The GPU is chosen once per game: a new choice applies after restarting the game.";
+         y += this.text(Component.literal(note), left, y, this.full(), GREY) + 6;
+      } else {
+         y += 4;
+      }
       if (inventory == null) {
-         y += this.text(Component.literal("Looking for GPUs..."), left, y, this.width - left - 8, GREY);
+         y += this.text(Component.literal("Looking for GPUs..."), left, y, this.full(), GREY);
          return this.general(widgets, y + 12);
       }
 
@@ -248,28 +487,28 @@ public final class WgaScreen extends CanvasScreen {
       auto.setTooltip(Tooltip.create(Component.literal("Let the mod choose: OpenCL, through the GPU driver's own compiler, on a separate card first, then the"
          + " one with the most compute units (Intel integrated graphics and GPUs under 8 compute units only when chosen by hand). On Linux with ROCm installed: HIP, on an AMD GPU but RDNA 1."
          + " Otherwise CUDA and HIP are used only when chosen under Manual.")));
-      Button manual = this.pick("Manual", !automatic, first != null, () -> this.chooseManually(inventory, first), left + 104, 100);
+      Button manual = this.pick("Manual", !automatic, first != null, () -> this.chooseManually(inventory, first), left + 99, 100);
       manual.setTooltip(Tooltip.create(Component.literal(first == null ? "No GPU on this PC can run the mod's GPU parts." : "Choose the API and the GPU below.")));
       widgets.add(new Placed(auto, y));
       widgets.add(new Placed(manual, y));
       y += 24;
       y += this.text(Component.literal(automatic ? "Automatic: " + automaticText(inventory) : "Manual: the API and the GPU chosen below."), left, y,
-         this.width - left - 8, automatic ? GREEN : GREY) + 10;
+         this.full(), automatic ? GREEN : GREY) + 10;
 
       // The manual choice: grey and locked while Automatic is chosen.
       String api = automatic ? null : chosenBackend();
-      y += this.text(Component.literal("API (the compiler the GPU code goes through)"), left, y, this.width - left - 8, automatic ? DARK : WHITE) + 2;
+      y += this.text(Component.literal("API (the compiler the GPU code goes through)"), left, y, this.full(), automatic ? DARK : WHITE) + 2;
       int apiX = left;
       for (String backend : List.of("CUDA", "HIP", "OpenCL")) {
          GpuInventory.Device best = best(inventory, backend);
          Button button = this.pick(backend, backend.equalsIgnoreCase(api), !automatic && best != null, () -> this.choose(choice(backend), best.index()), apiX, 76);
          button.setTooltip(Tooltip.create(Component.literal(apiText(backend) + (best == null ? " No GPU of this PC through it." : ""))));
          widgets.add(new Placed(button, y));
-         apiX += 80;
+         apiX += 75;
       }
 
       y += 28;
-      y += this.text(Component.literal("GPU"), left, y, this.width - left - 8, automatic ? DARK : WHITE) + 2;
+      y += this.text(Component.literal("GPU"), left, y, this.full(), automatic ? DARK : WHITE) + 2;
       for (GpuInventory.Adapter adapter : inventory.adapters()) {
          GpuInventory.Device device = api == null ? adapter.device() : adapter.devices().stream().filter(each -> each.backend().equalsIgnoreCase(api)).findFirst()
             .orElse(null);
@@ -285,7 +524,7 @@ public final class WgaScreen extends CanvasScreen {
       }
 
       if (!inventory.problems().isEmpty()) {
-         y += 4 + this.text(Component.literal("Listing problems: " + String.join("; ", inventory.problems())), left, y + 4, this.width - left - 8, YELLOW);
+         y += 4 + this.text(Component.literal("Listing problems: " + String.join("; ", inventory.problems())), left, y + 4, this.full(), YELLOW);
       }
 
       return this.general(widgets, y + 12);
@@ -294,10 +533,10 @@ public final class WgaScreen extends CanvasScreen {
    /** The Config tab's general settings (preset, Chunky, memory report, the GPU chat line), then the debug info level. */
    private int general(List<Placed> widgets, int y) {
       int left = this.left();
-      y += this.text(Component.literal("General").withStyle(ChatFormatting.BOLD), left, y, this.width - left - 8, WHITE) + 4;
+      y += this.heading("General", y);
       y += this.text(Component.literal("Preset: which values the improvements take. AUTO is CLIENT in the game and SERVER on a dedicated server (the"
          + " measured best for each); CUSTOM takes every value as written in the config file. Switches made in these tabs win over it."), left, y,
-         this.width - left - 8, GREY) + 2;
+         this.full(), GREY) + 2;
       Config.Preset preset = Config.PRESET.get();
       int buttonX = left;
       for (Config.Preset each : Config.Preset.values()) {
@@ -305,14 +544,18 @@ public final class WgaScreen extends CanvasScreen {
             Config.PRESET.set(each);
             Config.PRESET.save();
             Setting.invalidate();
-            this.rebuildWidgets();
+            this.refresh();
          }, buttonX, 76);
          button.setTooltip(Tooltip.create(Component.literal("Config preset")));
          widgets.add(new Placed(button, y));
-         buttonX += 80;
+         buttonX += 75;
       }
 
-      y += 26;
+      y = this.generalRows(widgets, y + 26);
+      return this.debugInfoLevel(widgets, y + 8);
+   }
+
+   private int generalRows(List<Placed> widgets, int y) {
       y += this.setting(widgets, Config.CHUNKY_MAX_WORKING_COUNT, "Chunky chunks in flight",
          "How many chunks Chunky keeps in flight while pregenerating. 0: automatic, from the memory and the world's height; -1: Chunky's own setting."
             + " Applies to the next pregeneration.", y);
@@ -320,7 +563,7 @@ public final class WgaScreen extends CanvasScreen {
          "For a bug report about memory: while the memory is above 80% of its maximum, once a minute (8 times at most per world), the log gets"
             + " what still fills it (a pause of about a second each time).", y);
       y += this.setting(widgets, Config.GPU_TESTED_WARNING, "GPU chat line", "A chat line naming the GPU and the API in use when you join a world.", y);
-      return this.debugInfoLevel(widgets, y + 8);
+      return y;
    }
 
    // The Distant land, Voxy and Panel tabs: each its settings (its Defaults button resets them) and its rows.
@@ -345,14 +588,42 @@ public final class WgaScreen extends CanvasScreen {
    /** The progress panel, for both. */
    private static final List<Setting<?>> PANEL_SETTINGS = List.of(
       Config.VOXY_PROGRESS, Config.VOXY_OVERLAY_CORNER, Config.VOXY_OVERLAY_COMPACT, Config.VOXY_OVERLAY_SCALE, Config.VOXY_OVERLAY_CIRCLES,
-      Config.VOXY_OVERLAY_HIDE_WHEN_DONE);
+      Config.VOXY_OVERLAY_VIEW_STRIP, Config.VOXY_OVERLAY_RING_SCALE, Config.VOXY_OVERLAY_HIDE_WHEN_DONE);
 
    private static boolean installed(String mod) {
       return com.wgaccel.platform.Platform.get().isModLoaded(mod);
    }
 
    private int heading(String title, int y) {
-      return this.text(Component.literal(title).withStyle(ChatFormatting.BOLD), this.left(), y, this.width - this.left() - 8, WHITE) + 4;
+      if (this.filtering) {
+         return 0;
+      }
+
+      this.links.add(new Box(this.left() + this.font.width(title) + 6, y + 4, Math.max(0, this.full() - this.font.width(title) - 6), 1, WgaTheme.BORDER));
+      return this.text(Component.literal(title), this.left(), y, this.full(), HEADING) + 4;
+   }
+
+   /** A page's own text and the gap after it: left out of a search's results. */
+   private int note(Component text, int x, int y, int width, int color, int gap) {
+      return this.filtering ? 0 : this.text(text, x, y, width, color) + gap;
+   }
+
+   private int gap(int gap) {
+      return this.filtering ? 0 : gap;
+   }
+
+   /** A text in a box with a stripe in its colour and optional right-side badge; returns its height. */
+   private int banner(String text, int y, int color, String badgeText, int badgeColor, int badgeBg) {
+      int badgeRoom = badgeText == null ? 0 : this.font.width(badgeText) + 14;
+      int height = this.text(Component.literal(text), this.left() + 9, y + 5, this.full() - 16 - badgeRoom, color == YELLOW ? YELLOW : WHITE);
+      int total = height + 8;
+      this.boxes.add(new Box(this.left(), y, this.full(), total, color));
+      if (badgeText != null) {
+         int tw = this.font.width(badgeText) + 7;
+         this.badges.add(new Badge(this.left() + this.full() - tw - 6, y + (total - 8) / 2, badgeText, badgeColor, badgeBg));
+      }
+
+      return total;
    }
 
    private static boolean changed(Setting<?> setting) {
@@ -364,19 +635,19 @@ public final class WgaScreen extends CanvasScreen {
       int y = 0;
       boolean voxy = installed("voxy");
       boolean afaics = installed("afaics");
-      y += this.text(Component.literal("What the land beyond the game's own chunks shows, made on the GPU instead of generated chunks, for Voxy and for AFAICS."
-         + " Overworld only; chunks already generated show as they are."), left, y, this.width - left - 8, GREY) + 2;
+      y += this.note(Component.literal("What the land beyond the game's own chunks shows, made on the GPU instead of generated chunks, for Voxy and for AFAICS."
+         + " Overworld only; chunks already generated show as they are."), left, y, this.full(), GREY, 2);
       if (voxy) {
-         y += this.text(Component.literal("Changes count for land made from now on: /wgaccel lod voxy reset makes it again."), left, y, this.width - left - 8, GREY) + 2;
+         y += this.note(Component.literal("Changes count for land made from now on: /wgaccel lod voxy reset makes it again."), left, y, this.full(), GREY, 2);
       } else if (afaics) {
-         y += this.text(Component.literal("Changes count from the next time you open the world: AFAICS then makes its land again. NEAR, FAR and ALL are the same for it, but Trees at NEAR leaves out the far forests."), left, y, this.width - left - 8, GREY) + 2;
+         y += this.note(Component.literal("Changes count from the next time you open the world: AFAICS then makes its land again. NEAR, FAR and ALL are the same for it, but Trees at NEAR leaves out the far forests."), left, y, this.full(), GREY, 2);
       } else {
-         y += this.text(Component.literal("Neither Voxy nor AFAICS is installed: these settings do nothing in this game until one is."), left, y, this.width - left - 8, YELLOW) + 2;
+         y += this.note(Component.literal("Neither Voxy nor AFAICS is installed: these settings do nothing in this game until one is."), left, y, this.full(), YELLOW, 2);
       }
 
-      y += 4;
-      if (!voxy && afaics && AfaicsProgress.settingsPage()) {
-         Button page = Button.builder(Component.literal("AFAICS settings..."), pressed -> AfaicsProgress.openSettings()).bounds(left, 0, 130, 20).build();
+      y += this.gap(4);
+      if (!this.filtering && !voxy && afaics && AfaicsProgress.settingsPage()) {
+         Button page = this.plain("AFAICS settings...", left, 0, 130, pressed -> AfaicsProgress.openSettings());
          page.setTooltip(Tooltip.create(Component.literal("How far its land goes, its quality, haze and world curve.")));
          widgets.add(new Placed(page, y));
          y += ROW;
@@ -422,15 +693,17 @@ public final class WgaScreen extends CanvasScreen {
       y += this.setting(widgets, Config.VOXY_CPU, "CPU mode",
          "The LODs made on the CPU by the game's own steps (real ground and surface blocks), several times slower than the GPU. AUTO: when the"
             + " GPU cannot make them (no GPU; Intel graphics, whose GPU surface is off); ALWAYS; OFF: the GPU only (bare ground without its surface).", y);
-      y += 6;
+      y += this.gap(6);
       long changed = LAND_MORE.stream().filter(WgaScreen::changed).count();
-      widgets.add(new Placed(Button.builder(Component.literal((more ? "Less" : "More...") + (changed > 0 ? " (" + changed + " changed)" : "")), pressed -> {
-         more = !more;
-         this.rebuildWidgets();
-      }).bounds(left, 0, 130, 20).build(), y));
-      y += ROW;
-      if (!more) {
-         return y;
+      if (!this.filtering) {
+         widgets.add(new Placed(this.plain((more ? "Less" : "More...") + (changed > 0 ? " (" + changed + " changed)" : ""), left, 0, 130, pressed -> {
+            more = !more;
+            this.refresh();
+         }), y));
+         y += ROW;
+         if (!more) {
+            return y;
+         }
       }
 
       y += this.setting(widgets, Config.VOXY_TERRAIN_COST_LIMIT, "Terrain feature cost limit (ms)",
@@ -456,11 +729,11 @@ public final class WgaScreen extends CanvasScreen {
    private int voxy(List<Placed> widgets) {
       int left = this.left();
       int y = 0;
-      y += this.text(Component.literal("Voxy's distant terrain, made in rings around you, nearest first; the chunks you really generate replace it."
-         + " What it shows (trees, plants...) is in the Distant land tab."), left, y, this.width - left - 8, GREY) + 6;
+      y += this.note(Component.literal("Voxy's distant terrain, made in rings around you, nearest first; the chunks you really generate replace it."
+         + " What it shows (trees, plants...) is in the Distant land tab."), left, y, this.full(), GREY, 6);
       if (com.wgaccel.gen.VoxyAuto.farland()) {
-         y += this.text(Component.literal("Farland is installed and draws Voxy's distant land: this generator stays off, whatever is set here."),
-            left, y, this.width - left - 8, YELLOW) + 6;
+         y += this.note(Component.literal("Farland is installed and draws Voxy's distant land: this generator stays off, whatever is set here."),
+            left, y, this.full(), YELLOW, 6);
       }
 
       y += this.heading("Generator", y);
@@ -486,7 +759,7 @@ public final class WgaScreen extends CanvasScreen {
       y += this.setting(widgets, Config.VOXY_THREADS, "Threads", "How many threads it works on. 0: from the performance setting.", y);
       y += this.setting(widgets, Config.VOXY_PAUSE_ABOVE_MSPT, "Pause above (ms a tick)",
          "It waits while the server's average tick takes longer than this, so the game stays smooth. 0: never waits.", y);
-      y += 6;
+      y += this.gap(6);
       y += this.heading("Visuals", y);
       y += this.setting(widgets, Config.VOXY_HAZE, "Haze (chunks)",
          "Distant land turns bluer, then fades into the sky, as real land does: the distance at which it is all but gone."
@@ -500,7 +773,7 @@ public final class WgaScreen extends CanvasScreen {
          "Voxy drops thin snow from its coarser levels, so snowy land turns green far away. On: it stays white, for real chunks too."
             + " Land written from now on only (/wgaccel lod voxy reset for ours).", y);
       y += this.setting(widgets, Config.VOXY_VIEW_LEGEND_SIDE, "LOD view legend", "Which side of the screen the LOD view's legend sits on (/wgaccel lod view).", y);
-      y += 6;
+      y += this.gap(6);
       y += this.heading("Real chunks", y);
       y += this.setting(widgets, Config.VOXY_REAL_CHUNKS, "Real chunks after LODs",
          "When the rings around you are done, generate the real chunks near you with Chunky (needs Chunky); they replace the LODs in Voxy.", y);
@@ -516,10 +789,10 @@ public final class WgaScreen extends CanvasScreen {
    private int panel(List<Placed> widgets) {
       int left = this.left();
       int y = 0;
-      y += this.text(Component.literal("How far the distant land is, while it is being made: Voxy's rings or AFAICS's far land (0.2.2 and later)."), left, y,
-         this.width - left - 8, GREY) + 6;
+      y += this.note(Component.literal("How far the distant land is, while it is being made: Voxy's rings or AFAICS's far land (0.2.2 and later)."), left, y,
+         this.full(), GREY, 6);
       if (!installed("voxy") && !installed("afaics")) {
-         y += this.text(Component.literal("Neither Voxy nor AFAICS is installed: there is nothing to show until one is."), left, y, this.width - left - 8, YELLOW) + 6;
+         y += this.note(Component.literal("Neither Voxy nor AFAICS is installed: there is nothing to show until one is."), left, y, this.full(), YELLOW, 6);
       }
 
       y += this.setting(widgets, Config.VOXY_PROGRESS, "Show progress", "OVERLAY: a panel in a corner of the screen; F3: lines in the debug screen; BOTH; OFF.", y);
@@ -528,7 +801,9 @@ public final class WgaScreen extends CanvasScreen {
       y += this.setting(widgets, Config.VOXY_OVERLAY_SCALE, "Panel size",
          "As a GUI scale: each of the panel's pixels is this many screen pixels. 0: half the game's GUI scale (rounded up). Never bigger than"
             + " the game's GUI scale: set it to that for the old size.", y);
-      y += this.setting(widgets, Config.VOXY_OVERLAY_CIRCLES, "Ring circles", "You in the middle, one circle per ring around (the horizon outermost), each filling up in its line's colour as it is made.", y);
+      y += this.setting(widgets, Config.VOXY_OVERLAY_CIRCLES, "Ring radar", "Isometric ring radar around you, sized by each ring's limit and filling radially from the inside out.", y);
+      y += this.setting(widgets, Config.VOXY_OVERLAY_VIEW_STRIP, "Vertical view strip", "Shows a perspective view strip below the radar (when there is spare height) with the horizon filling a 3-peak mountain silhouette.", y);
+      y += this.setting(widgets, Config.VOXY_OVERLAY_RING_SCALE, "Ring radar scale", "AREA: area-proportional; LOG: evenly spread; LINEAR: true world radius; VIEW: camera perspective (atan).", y);
       y += this.setting(widgets, Config.VOXY_OVERLAY_HIDE_WHEN_DONE, "Hide when done", "The panel goes 10 seconds after the rings are done; it comes back when you move on.", y);
       return y;
    }
@@ -538,16 +813,16 @@ public final class WgaScreen extends CanvasScreen {
    private int advanced(List<Placed> widgets) {
       int left = this.left();
       int y = 0;
-      y += this.text(Component.literal("The GPU's checks and tuning, for tests and benchmarks. The defaults are the measured best and every value gives the"
+      y += this.note(Component.literal("The GPU's checks and tuning, for tests and benchmarks. The defaults are the measured best and every value gives the"
          + " same world. Most apply from the next world you open; the ones that say so, when the GPU or the game starts."), left, y,
-         this.width - left - 8, GREY) + 8;
+         this.full(), GREY, 8);
       for (Advanced.Group group : Advanced.GROUPS) {
-         y += this.text(Component.literal(group.title()).withStyle(ChatFormatting.BOLD), left, y, this.width - left - 8, WHITE) + 4;
+         y += this.heading(group.title(), y);
          for (Advanced.Entry entry : group.entries()) {
             y += this.setting(widgets, entry.setting(), entry.name(), entry.description(), y);
          }
 
-         y += 6;
+         y += this.gap(6);
       }
 
       return y;
@@ -560,41 +835,45 @@ public final class WgaScreen extends CanvasScreen {
     */
    @SuppressWarnings("unchecked")
    private int setting(List<Placed> widgets, Setting<?> setting, String name, String description, int y) {
+      if (!this.kept(setting, name, description)) {
+         return 0;
+      }
+
       int left = this.left();
       Object value = setting.chosen();
       boolean changed = changed(setting);
       Tooltip tooltip = Tooltip.create(Component.literal("Config " + setting.key() + (changed ? " (changed from its default)" : "")));
-      String label = name + (changed ? "  (changed)" : "");
-      int nameColor = changed ? YELLOW : WHITE;
+      int nameColor = changed ? CHANGED : WHITE;
+      String tag = changed ? "CHANGED" : null;
       if (value instanceof Boolean on) {
          Button toggle = this.toggle(on ? "ON" : "OFF", on, pressed -> {
             apply(setting, !on);
-            this.rebuildWidgets();
+            this.refresh();
          });
          toggle.setTooltip(tooltip);
          widgets.add(new Placed(toggle, y));
       } else if (value instanceof Enum<?> mode) {
          Object[] modes = mode.getDeclaringClass().getEnumConstants();
-         Button cycle = this.toggle(mode.name(), Improvements.on(mode), pressed -> {
+         Button cycle = this.cycle(mode.name(), Improvements.on(mode), pressed -> {
             apply(setting, modes[(mode.ordinal() + 1) % modes.length]);
-            this.rebuildWidgets();
+            this.refresh();
          });
          cycle.setTooltip(tooltip);
          widgets.add(new Placed(cycle, y));
       } else if (value instanceof Number) {
-         net.minecraft.client.gui.components.EditBox box = new net.minecraft.client.gui.components.EditBox(this.font, left, 0, 60, 20, Component.literal(name));
+         net.minecraft.client.gui.components.EditBox box = new net.minecraft.client.gui.components.EditBox(this.font, left + 1, 0, CONTROL - 4, 18, Component.literal(name));
          box.setValue(String.valueOf(value));
          box.setTooltip(tooltip);
          box.setResponder(text -> {
             Object parsed = number(setting, text);
-            box.setTextColor(parsed == null ? 0xFFFF5555 : 0xFFE0E0E0);
+            box.setTextColor(parsed == null ? WgaTheme.ERR : WgaTheme.TEXT);
             if (parsed != null && !parsed.equals(setting.chosen())) {
                apply(setting, parsed);
             }
          });
          widgets.add(new Placed(box, y));
       } else if (value instanceof List<?> list) {
-         int height = this.row(label, description, this.textLeft(), y, nameColor, GREY);
+         int height = this.row(name, tag, description, this.textLeft(), y, nameColor, GREY);
          net.minecraft.client.gui.components.EditBox box = new net.minecraft.client.gui.components.EditBox(this.font, this.textLeft(), 0, this.room(), 18,
             Component.literal(name));
          box.setMaxLength(1024);
@@ -602,10 +881,14 @@ public final class WgaScreen extends CanvasScreen {
          box.setTooltip(tooltip);
          box.setResponder(text -> apply(setting, java.util.Arrays.stream(text.split(";")).map(String::trim).filter(each -> !each.isEmpty()).toList()));
          widgets.add(new Placed(box, y + height - 2));
-         return height + 22;
+         int total = height + 22;
+         this.boxes.add(new Box(left - 4, y - 3, this.full() + 8, total + 1, changed ? WgaTheme.GOLD : 0));
+         return total + 4;
       }
 
-      return this.row(label, description, this.textLeft(), y, nameColor, GREY);
+      int height = this.row(name, tag, description, this.textLeft(), y, nameColor, GREY);
+      this.boxes.add(new Box(left - 4, y - 3, this.full() + 8, height + 1, changed ? WgaTheme.GOLD : 0));
+      return height + 4;
    }
 
    /** The text as a number of the setting's kind within its range, or null. */
@@ -650,14 +933,14 @@ public final class WgaScreen extends CanvasScreen {
    /** The Config tab's last part: how much the mod writes to the log (applies at once). */
    private int debugInfoLevel(List<Placed> widgets, int y) {
       int left = this.left();
-      y += this.text(Component.literal("Debug info level"), left, y, this.width - left - 8, WHITE) + 2;
+      y += this.text(Component.literal("Debug info level"), left, y, this.full(), WHITE) + 2;
       Config.DebugInfoLevel current = Config.DEBUG_INFO_LEVEL.get();
       int buttonX = left;
       for (Config.DebugInfoLevel level : Config.DebugInfoLevel.values()) {
          String label = level.name().charAt(0) + level.name().substring(1).toLowerCase(Locale.ROOT);
          Button button = this.pick(label, level == current, true, () -> {
             Config.DEBUG_INFO_LEVEL.set(level);
-            this.rebuildWidgets();
+            this.refresh();
          }, buttonX, 76);
          button.setTooltip(Tooltip.create(Component.literal(switch (level) {
             case VERBOSE -> "Every line the mod logs: for a bug report.";
@@ -665,24 +948,24 @@ public final class WgaScreen extends CanvasScreen {
             case SILENT -> "Warnings and errors only.";
          })));
          widgets.add(new Placed(button, y));
-         buttonX += 80;
+         buttonX += 75;
       }
 
       y += 24;
-      return y + this.text(Component.literal("How much the mod writes to the game's log. Applies at once."), left, y, this.width - left - 8, GREY);
+      return y + this.text(Component.literal("How much the mod writes to the game's log. Applies at once."), left, y, this.full(), GREY);
    }
 
    /**
-    * A choice's button: the chosen one stays bright with its label in green (pressing it again does nothing), one that
+    * A choice's button: the chosen one is lit in gold (pressing it again does nothing), one that
     * can be chosen is a normal button, and one that cannot is greyed out.
     */
    private Button pick(String label, boolean selected, boolean available, Runnable choose, int x, int width) {
-      Component text = selected ? Component.literal(label).withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD) : Component.literal(label);
-      Button button = Button.builder(text, pressed -> {
+      WgaButton button = new WgaButton(WgaButton.Style.PICK, x, 0, width, 18, Component.literal(label), pressed -> {
          if (!selected) {
             choose.run();
          }
-      }).bounds(x, 0, width, 20).build();
+      });
+      button.selected = selected;
       button.active = selected || available;
       return button;
    }
@@ -690,7 +973,7 @@ public final class WgaScreen extends CanvasScreen {
    private void choose(Config.GpuBackendChoice backend, int device) {
       Config.GPU_BACKEND.set(backend);
       Config.GPU_DEVICE.set(device);
-      this.rebuildWidgets();
+      this.refresh();
    }
 
    /** Manual from Automatic: starts at the GPU Automatic takes (or the first usable one), its API written out. */
@@ -844,66 +1127,108 @@ public final class WgaScreen extends CanvasScreen {
    private int improvements(List<Placed> widgets, Setting<Boolean> master, String masterName, String masterText, List<Improvements.Improvement> list) {
       int left = this.left();
       int y = 0;
-      y += this.text(Component.literal("Each one gives the same world block for block, checks itself now and then and turns itself off if a check finds a"
-         + " difference. A change applies from the next world you open."), left, y, this.width - left - 8, GREY) + 8;
+      y += this.note(Component.literal("Each one gives the same world block for block, checks itself now and then and turns itself off if a check finds a"
+         + " difference. A change applies from the next world you open."), left, y, this.full(), GREY, 8);
       if (master == Config.GPU_IMPROVEMENTS && GpuInventory.get() != null && firstUsable(GpuInventory.get()) == null) {
-         y += this.text(Component.literal("No GPU of this PC can run them (see the Config tab): they do nothing here."), left, y, this.width - left - 8, YELLOW) + 8;
+         y += this.note(Component.literal("No GPU of this PC can run them (see the Config tab): they do nothing here."), left, y, this.full(), YELLOW, 8);
       }
 
       boolean on = master.get();
       Button all = this.toggle(on ? "ON" : "OFF", on, pressed -> {
          master.set(!on);
-         this.rebuildWidgets();
+         this.refresh();
       });
       all.setTooltip(Tooltip.create(Component.literal("Config " + master.key())));
-      widgets.add(new Placed(all, y));
-      y += this.row(masterName, masterText, this.textLeft(), y, WHITE, GREY);
-      y += 6;
+      if (!this.filtering) {
+         widgets.add(new Placed(all, y));
+         int height = this.row(masterName, null, masterText, this.textLeft(), y, WHITE, GREY);
+         this.boxes.add(new Box(left - 4, y - 3, this.full() + 8, height + 1, on ? WgaTheme.JADE : WgaTheme.BORDER));
+         y += height + 8;
+      }
+
+      // The line from an improvement down to the last one that needs it: x and from where.
+      java.util.Map<Setting<?>, Integer> bottoms = new java.util.HashMap<>();
       for (Improvements.Improvement improvement : list) {
          Setting<?> setting = improvement.setting();
+         if (!this.kept(setting, improvement.name(), improvement.description())) {
+            continue;
+         }
+
          Object value = setting.chosen();
          boolean needed = improvement.needs() == null || Improvements.on(improvement.needs().chosen());
-         int indent = improvement.needs() == null ? 0 : INDENT;
+         int indent = improvement.needs() == null || this.filtering ? 0 : INDENT;
          Button toggle = this.toggle(Improvements.label(value), Improvements.on(value), pressed -> {
             Improvements.choose(setting, Improvements.flipped(setting));
-            this.rebuildWidgets();
+            this.refresh();
          });
          toggle.setX(left + indent);
          toggle.active = on;
+         bottoms.put(setting, y + 18);
+         Integer above = indent == 0 ? null : bottoms.get(improvement.needs());
+         if (above != null) {
+            int color = on && needed ? WgaTheme.GOLD_DEEP : WgaTheme.BORDER;
+            this.links.add(new Box(left + 4, above, 1, y + 9 - above, color));
+            this.links.add(new Box(left + 5, y + 8, indent - 9, 1, color));
+            bottoms.put(improvement.needs(), y + 9);
+         }
+
          toggle.setTooltip(Tooltip.create(Component.literal("Config " + setting.key() + (setting.overriddenNow() ? ", switched here (config overrides)" : ""))));
          widgets.add(new Placed(toggle, y));
-         String name = improvement.name() + (setting.overriddenNow() ? "  (changed)" : "")
+         boolean overridden = setting.overriddenNow();
+         String name = improvement.name()
             + (needed ? "" : "  - needs " + list.stream().filter(each -> each.setting() == improvement.needs()).map(Improvements.Improvement::name).findFirst().orElse("?"));
          boolean bright = on && needed;
-         y += this.row(name, improvement.description(), this.textLeft() + indent, y, bright ? (setting.overriddenNow() ? YELLOW : WHITE) : DARK, bright ? GREY : DARK);
+         int height = this.row(name, overridden ? "CHANGED" : null, improvement.description(), this.textLeft() + indent, y,
+            bright ? (overridden ? CHANGED : WHITE) : DARK, bright ? GREY : DARK);
+         this.boxes.add(new Box(left + indent - 4, y - 3, this.full() - indent + 8, height + 1, overridden ? WgaTheme.GOLD : 0));
+         y += height + 4;
       }
 
       return y;
    }
 
-   private Button toggle(String label, boolean on, Button.OnPress press) {
-      Component text = Component.literal(label).withStyle(label.equals("CHECK") ? ChatFormatting.YELLOW : on ? ChatFormatting.GREEN : ChatFormatting.RED);
-      return Button.builder(text, press).bounds(this.left(), 0, 60, 20).build();
+   private WgaButton toggle(String label, boolean on, Button.OnPress press) {
+      if (!label.equals("ON") && !label.equals("OFF") && !label.equals("CHECK")) {
+         return this.cycle(label, on, press);
+      }
+
+      WgaButton button = new WgaButton(WgaButton.Style.SWITCH, this.left(), 0, 62, 18, Component.literal(label), press);
+      button.on = on;
+      return button;
    }
 
-   /** A row beside its button: the name, then the text wrapped under it; returns the row's height. */
-   private int row(String name, String text, int x, int y, int nameColor, int textColor) {
-      int room = Math.max(80, this.width - x - 8);
-      String fitted = this.font.width(name) <= room ? name : this.font.plainSubstrByWidth(name, room - this.font.width("...")) + "...";
+   /** A mode button: TOP_LEFT as TOP LEFT. */
+   private WgaButton cycle(String label, boolean on, Button.OnPress press) {
+      WgaButton button = new WgaButton(WgaButton.Style.CYCLE, this.left(), 0, CONTROL, 18, Component.literal(label.replace('_', ' ')), press);
+      button.on = on;
+      return button;
+   }
+
+   /** A row beside its button: the name, optional badge, then the text wrapped under it; returns the row's height. */
+   private int row(String name, String badge, String text, int x, int y, int nameColor, int textColor) {
+      int room = Math.max(80, this.left() + this.full() - x);
+      int badgeRoom = badge == null ? 0 : this.font.width(badge) + 13;
+      int nameRoom = Math.max(40, room - badgeRoom);
+      String fitted = this.font.width(name) <= nameRoom ? name : this.font.plainSubstrByWidth(name, nameRoom - this.font.width("...")) + "...";
       this.texts.add(new Text(x, y + 1, Component.literal(fitted).getVisualOrderText(), nameColor));
-      return Math.max(ROW, 11 + this.text(Component.literal(text), x, y + 11, room, textColor) + 6);
+      if (badge != null) {
+         this.badges.add(new Badge(x + this.font.width(fitted) + 6, y + 1, badge, WgaTheme.GOLD_BRIGHT, WgaTheme.mix(WgaTheme.BG, WgaTheme.GOLD, 0.24)));
+      }
+
+      return Math.max(ROW, 11 + this.text(Component.literal(text), x, y + 11, room, textColor) + 4);
    }
 
    // The System info tab.
 
    private int system() {
-      int left = Math.max(8, this.width / 2 - 200);
-      int labels = left + 130;
-      int room = Math.max(80, this.width - labels - 8);
+      int left = this.left();
+      int labels = left + Math.min(130, this.full() / 3);
+      int room = Math.max(80, left + this.full() - labels);
       int y = 0;
       for (String[] row : SystemReport.rows()) {
          if (row[1] == null) {
-            y += (y == 0 ? 0 : 8) + this.text(Component.literal(row[0]).withStyle(ChatFormatting.BOLD), left, y + (y == 0 ? 0 : 8), this.width - left - 8, WHITE) + 2;
+            y += y == 0 ? 0 : 8;
+            y += this.heading(row[0], y);
          } else {
             this.texts.add(new Text(left, y, Component.literal(row[0]).getVisualOrderText(), GREY));
             y += this.text(Component.literal(row[1]), labels, y, room, WHITE) + 2;
@@ -925,17 +1250,22 @@ public final class WgaScreen extends CanvasScreen {
       return 10 * lines.size();
    }
 
+   /** Where the content starts and how wide it is. */
    private int left() {
-      return Math.max(8, this.width / 2 - 190);
+      return this.wide() ? SIDEBAR + 16 : Math.max(12, this.width / 2 - 230);
+   }
+
+   private int full() {
+      return Math.max(80, Math.min(480, this.width - this.left() - 18));
    }
 
    private int textLeft() {
-      return this.left() + 68;
+      return this.left() + CONTROL + 8;
    }
 
-   /** The width left for a row's text, from its left to the screen's right edge less a margin. */
+   /** The width left for a row's text. */
    private int room() {
-      return Math.max(80, this.width - this.textLeft() - 8);
+      return Math.max(80, this.left() + this.full() - this.textLeft());
    }
 
    /** A one-line text cut to the room left, ending in "..." when cut. */
@@ -948,66 +1278,254 @@ public final class WgaScreen extends CanvasScreen {
       return this.font.plainSubstrByWidth(text, room - this.font.width("...")) + "...";
    }
 
+   private int top() {
+      return this.wide() ? 36 : 52;
+   }
+
    private int bottom() {
-      return this.height - BOTTOM_GAP;
+      return this.height - BOTTOM_GAP - 4;
    }
 
    private int visible() {
-      return Math.max(0, this.bottom() - TOP);
+      return Math.max(0, this.bottom() - this.top());
+   }
+
+   @Override
+   protected int clipTop() {
+      return this.top();
+   }
+
+   @Override
+   protected int clipBottom() {
+      return Math.max(this.top(), this.bottom());
+   }
+
+   // Scrolling: the widgets are moved, not made again.
+
+   private void scrollToTop() {
+      this.scrollTo = 0;
+      this.scrollAt = 0.0;
+   }
+
+   private int most() {
+      return Math.max(0, this.contentHeight - this.visible());
+   }
+
+   /** The widgets where the content is scrolled to. */
+   private void move() {
+      int at = (int)Math.round(this.scrollAt);
+      for (int i = 0; i < this.scrolled.size(); i++) {
+         this.scrolled.get(i).setY(this.top() + this.widgetYs.get(i) - at);
+      }
+   }
+
+   @Override
+   protected void beforeWidgets(Canvas canvas) {
+      long now = System.nanoTime();
+      double seconds = Math.min(0.1, (now - this.scrolledAt) / 1.0e9);
+      this.scrolledAt = now;
+      if (this.getFocused() != this.lastFocus) {
+         this.lastFocus = this.getFocused();
+         int index = this.scrolled.indexOf(this.lastFocus);
+         if (index >= 0) {
+            // Reached with the keyboard: into view.
+            int y = this.widgetYs.get(index);
+            this.scrollTo = Math.max(0, Math.min(this.most(), Math.max(y + 30 - this.visible(), Math.min(this.scrollTo, y - 4))));
+         } else if (this.lastFocus != null && !this.children().contains(this.lastFocus)) {
+            // A widget made again since it was pressed.
+            this.setFocused(null);
+            this.lastFocus = null;
+         }
+      }
+
+      double left = this.scrollTo - this.scrollAt;
+      if (left != 0.0) {
+         this.scrollAt = Math.abs(left) < 0.5 ? this.scrollTo : this.scrollAt + left * (1.0 - Math.exp(-18.0 * seconds));
+         this.move();
+      }
+
+      if (this.copyButton != null) {
+         boolean copied = this.copiedAt != 0L && now - this.copiedAt < 2_000_000_000L;
+         if (copied != this.copyButton.checked) {
+            this.copyButton.checked = copied;
+            this.copyButton.setMessage(Component.literal(copied ? "Copied" : "Copy"));
+         }
+      }
    }
 
    @Override
    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-      int most = Math.max(0, this.contentHeight - this.visible());
-      int next = Math.max(0, Math.min(most, this.scroll - (int)Math.round(scrollY * 20)));
-      if (next != this.scroll) {
-         this.scroll = next;
-         this.rebuildWidgets();
+      int next = Math.max(0, Math.min(this.most(), this.scrollTo - (int)Math.round(scrollY * 32)));
+      if (next != this.scrollTo) {
+         this.scrollTo = next;
          return true;
       }
 
       return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
    }
 
+   private int barX() {
+      return this.width - 8 - SCROLL_BAR;
+   }
+
+   private int barHeight() {
+      return Math.max(16, this.visible() * this.visible() / Math.max(1, this.contentHeight));
+   }
+
+   private int barY() {
+      return this.top() + (int)Math.round((this.visible() - this.barHeight()) * this.scrollAt / Math.max(1, this.most()));
+   }
+
+   @Override
+   protected boolean pressed(double x, double y) {
+      if (this.gackle.click(x, y)) {
+         return true;
+      }
+
+      if (this.most() == 0 || x < this.barX() - 2 || x >= this.width - 5 || y < this.top() || y >= this.bottom()) {
+         return false;
+      }
+
+      boolean onBar = y >= this.barY() && y < this.barY() + this.barHeight();
+      this.held = onBar ? y - this.barY() : this.barHeight() / 2.0;
+      return this.dragged(x, y);
+   }
+
+   @Override
+   protected boolean dragged(double x, double y) {
+      if (this.held < 0.0) {
+         return false;
+      }
+
+      double part = (y - this.held - this.top()) / Math.max(1, this.visible() - this.barHeight());
+      this.scrollAt = Math.max(0.0, Math.min(1.0, part)) * this.most();
+      this.scrollTo = (int)Math.round(this.scrollAt);
+      this.move();
+      return true;
+   }
+
+   @Override
+   protected void released() {
+      this.held = -1.0;
+   }
+
    @Override
    public void tick() {
       this.ticks++;
       if (!this.listed && GpuInventory.get() != null) {
-         this.rebuildWidgets();
-      } else if (this.tab == Tab.SYSTEM && this.ticks % 20 == 0) {
+         this.refresh();
+      } else if (this.tab == Tab.SYSTEM && !this.filtering && this.ticks % 20 == 0) {
          // Once a second: the hardware is asked in the background, and the GPU in use may start meanwhile.
-         this.rebuildWidgets();
+         this.refresh();
       }
    }
 
-   /** The usual background, darkened further so the text reads well over the world or the panorama. */
+   private static String version() {
+      String version = com.wgaccel.platform.Platform.get().modVersion(com.wgaccel.WorldgenAccelerator.MOD_ID);
+      return version == null ? "" : version;
+   }
+
+   /** The header's logo and title, with the version where there is room. */
+   private int headerWidth(boolean version) {
+      return 8 + 20 + 6 + this.font.width(this.title) + (version ? 6 + this.font.width(version()) : 0);
+   }
+
+   /** The usual background, darkened further so the text reads well over the world or the panorama; the cards and the header. */
    @Override
    protected void drawBackground(Canvas canvas) {
-      canvas.fill(0, 0, this.width, this.height, 0xB0000000);
+      canvas.fill(0, 0, this.width, this.height, 0xB0000000 | WgaTheme.BG & 0xFFFFFF);
+      int left = this.wide() ? SIDEBAR + 6 : 4;
+      if (this.wide()) {
+         canvas.card(4, this.top() - 6, SIDEBAR, this.visible() + 10, 0);
+      }
+
+      canvas.card(left, this.top() - 6, this.width - left - 4, this.visible() + 10, 0);
+      canvas.texture(LOGO, 8, 3, 20, 20, 20, 20);
+      canvas.text(this.font, this.title, 34, 9, WgaTheme.GOLD_BRIGHT);
+      int room = this.width - 16 - this.font.width("Changed (99)") - 10 - 4 - 50;
+      if (this.headerWidth(true) + 12 < room - (this.wide() ? 100 : 0)) {
+         canvas.text(this.font, version(), 34 + this.font.width(this.title) + 6, 9, GREY);
+      }
+
+      canvas.scissor(0, this.top(), this.width, this.clipBottom());
+      int shift = this.top() - (int)Math.round(this.scrollAt);
+      for (Box box : this.boxes) {
+         canvas.card(box.x(), shift + box.y(), box.width(), box.height(), box.color(), WgaTheme.SURFACE);
+      }
+
+      for (Box link : this.links) {
+         canvas.fill(link.x(), shift + link.y(), link.x() + link.width(), shift + link.y() + link.height(), link.color());
+      }
+
+      canvas.endScissor();
    }
 
    @Override
    protected void draw(Canvas canvas, int mouseX, int mouseY, float partialTick) {
-      canvas.centeredText(this.font, this.title, this.width / 2, 8, WHITE);
-      canvas.outline(this.openX - 1, 21, this.openWidth + 2, 22, GREEN);
-      canvas.fill(this.openX - 1, 43, this.openX + this.openWidth + 1, 45, GREEN);
-      canvas.scissor(0, TOP, this.width, this.bottom());
+      for (Text group : this.groups) {
+         canvas.text(this.font, group.line(), group.x(), group.y(), group.color());
+      }
+
+      int top = this.top();
+      int bottom = this.clipBottom();
+      int shift = top - (int)Math.round(this.scrollAt);
+      canvas.scissor(0, top, this.width, bottom);
       for (Text text : this.texts) {
-         int y = TOP + text.y() - this.scroll;
-         if (y + 10 > TOP && y < this.bottom()) {
+         int y = shift + text.y();
+         if (y + 10 > top && y < bottom) {
             canvas.text(this.font, text.line(), text.x(), y, text.color());
          }
       }
 
-      canvas.endScissor();
-      int visible = this.visible();
-      if (this.contentHeight > visible && visible > 0) {
-         // A scroll bar at the right edge.
-         int bar = Math.max(16, visible * visible / this.contentHeight);
-         int at = TOP + (visible - bar) * this.scroll / Math.max(1, this.contentHeight - visible);
-         canvas.fill(this.width - 6, TOP, this.width - 2, this.bottom(), 0x40FFFFFF);
-         canvas.fill(this.width - 6, at, this.width - 2, at + bar, 0xC0FFFFFF);
+      for (Badge badge : this.badges) {
+         int y = shift + badge.y();
+         if (y + 12 > top && y - 2 < bottom) {
+            canvas.badge(this.font, badge.text(), badge.x(), y, badge.color(), badge.bg());
+         }
       }
+
+      canvas.endScissor();
+      int most = this.most();
+      if (most > 0 && this.visible() > 0) {
+         // The content fades out where more of it follows; a bar at the right to drag.
+         int left = this.wide() ? SIDEBAR + 7 : 5;
+         int clear = WgaTheme.PANEL & 0xFFFFFF;
+         int full = WgaTheme.PANEL | 0xFF000000;
+         if (this.scrollAt > 0.5) {
+            canvas.fillGradientDown(left, top, this.barX() - 3, top + 10, full, clear);
+         }
+
+         if (this.scrollAt < most - 0.5) {
+            canvas.fillGradientDown(left, bottom - 10, this.barX() - 3, bottom, clear, full);
+         }
+
+         int x = this.barX();
+         int y = this.barY();
+         boolean lit = this.held >= 0.0 || mouseX >= x - 2 && mouseX < x + SCROLL_BAR + 2 && mouseY >= top && mouseY < bottom;
+         canvas.fill(x, top, x + SCROLL_BAR, bottom, WgaTheme.BG);
+         canvas.fill(x, y, x + SCROLL_BAR, y + this.barHeight(), lit ? WgaTheme.GOLD_BRIGHT : WgaTheme.GOLD_DEEP);
+      }
+
+      // Gackle peeking/perching on a screen corner or card edge.
+      this.gackle.ensureRolled(true, false);
+      int gx;
+      int gy;
+      boolean flip;
+      if (this.gackle.spot() == 0) {
+         gx = this.width - 42;
+         gy = this.height - 6;
+         flip = false;
+      } else if (this.gackle.spot() == 1) {
+         gx = this.wide() ? 18 : 10;
+         gy = this.clipBottom() + 4;
+         flip = true;
+      } else {
+         gx = this.width - 42;
+         gy = this.top() - 4;
+         flip = false;
+      }
+
+      this.gackle.drawAt(canvas, this.font, gx, gy, flip, this.width, this.height);
    }
 
    @Override

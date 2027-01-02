@@ -17,11 +17,11 @@ public final class LodViewLegend {
    private static final int PAD = 6;
    private static final int LINE = 10;
    private static final int SWATCH = 9;
-   private static final int CARD = 0xC0101216;
-   private static final int EDGE = 0x30FFFFFF;
-   private static final int TITLE = 0xFFFFFF;
-   private static final int TEXT = 0xD0D4DA;
-   private static final int DIM = 0x8A9099;
+   /** The line over a heading and its gaps. */
+   private static final int DIVIDER = 5;
+   private static final int TITLE = WgaTheme.GOLD_BRIGHT;
+   private static final int TEXT = WgaTheme.TEXT;
+   private static final int DIM = WgaTheme.GOLD;
    /** The stride colours, stride 1 to 256 (the shader's, codes 5-13). */
    private static final int[] STRIDES = {0x1AD933, 0xA6FF1A, 0xFFEB1A, 0xFF8C0D, 0xF21F1A, 0xF233CC, 0x9933F2, 0x3359FF, 0x4D4D59};
 
@@ -131,8 +131,9 @@ public final class LodViewLegend {
          width = Math.max(width, row.kind == Kind.HEADING ? font.width(row.text) : SWATCH + 4 + font.width(row.text));
       }
 
-      width += 2 * PAD;
-      int height = PAD + LINE + 2 + rows.size() * LINE + PAD - 2;
+      width += 2 * PAD + 2;
+      int headings = (int)rows.stream().filter(row -> row.kind == Kind.HEADING).count();
+      int height = PAD + LINE + rows.size() * LINE + headings * DIVIDER + PAD - 2;
       int x = left ? MARGIN : screenWidth - width - MARGIN;
       int y = Math.max(MARGIN, (screenHeight - height) / 2);
       // Clear of the progress panel (same scale) when it is on this side: under it from a top corner, over it from a bottom one.
@@ -141,12 +142,14 @@ public final class LodViewLegend {
          boolean panelTop = panel[1] + panel[3] / 2 < screenHeight / 2;
          y = panelTop ? panel[1] + panel[3] + MARGIN : Math.max(MARGIN, panel[1] - MARGIN - height);
       }
-      canvas.fill(x, y, x + width, y + height, CARD);
-      canvas.outline(x, y, width, height, EDGE);
+      canvas.card(x, y, width, height, WgaTheme.GOLD, WgaTheme.PANEL_HUD);
+      x += 2;
       canvas.text(font, title, x + PAD, y + PAD, TITLE);
-      int rowY = y + PAD + LINE + 2;
+      int rowY = y + PAD + LINE;
       for (Row row : rows) {
          if (row.kind == Kind.HEADING) {
+            canvas.hLine(x + PAD, x + width - PAD - 2, rowY + 1, WgaTheme.BORDER);
+            rowY += DIVIDER;
             canvas.text(font, row.text, x + PAD, rowY, DIM);
             rowY += LINE;
             continue;
@@ -155,11 +158,16 @@ public final class LodViewLegend {
          int sx = x + PAD;
          int sy = rowY - 1;
          switch (row.kind) {
-            case FILL -> canvas.fill(sx, sy, sx + SWATCH, sy + SWATCH, 0xFF000000 | row.colour);
+            case FILL -> swatch(canvas, sx, sy, 0xFF000000 | row.colour);
             case STRIPES -> {
-               canvas.fill(sx, sy, sx + SWATCH, sy + SWATCH, 0xFF000000 | row.colour);
-               for (int i = 0; i < SWATCH; i += 3) {
-                  canvas.fill(sx + i, sy, sx + i + 1, sy + SWATCH, 0xFF555555);
+               swatch(canvas, sx, sy, 0xFF000000 | row.colour);
+               // Diagonal, where x + y is in the first half of its period, and as dark: as the shaders draw them.
+               for (int py = 1; py < SWATCH - 1; py++) {
+                  for (int px = 1; px < SWATCH - 1; px++) {
+                     if ((px + py) % 4 < 2) {
+                        canvas.fill(sx + px, sy + py, sx + px + 1, sy + py + 1, WgaTheme.mix(0xFF000000, 0xFF000000 | row.colour, 0.55));
+                     }
+                  }
                }
             }
             case LINE -> canvas.fill(sx, sy + SWATCH / 2 - 1, sx + SWATCH, sy + SWATCH / 2 + 1, 0xFF000000 | row.colour);
@@ -170,5 +178,10 @@ public final class LodViewLegend {
          canvas.text(font, row.text, sx + SWATCH + 4, rowY, TEXT);
          rowY += LINE;
       }
+   }
+
+   private static void swatch(Canvas canvas, int x, int y, int colour) {
+      canvas.fill(x, y, x + SWATCH, y + SWATCH, WgaTheme.OUTLINE);
+      canvas.fill(x + 1, y + 1, x + SWATCH - 1, y + SWATCH - 1, colour);
    }
 }

@@ -20,6 +20,7 @@ public final class ClientSetup {
 
    /** The mods list's Config button opens the settings screen. */
    public static void register(ModContainer container) {
+      com.wgaccel.client.SodiumIntegration.register();
       container.registerExtensionPoint(IConfigScreenFactory.class, new IConfigScreenFactory() {
          @Override
          public Screen createScreen(ModContainer mod, Screen parent) {

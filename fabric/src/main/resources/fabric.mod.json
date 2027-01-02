@@ -3,7 +3,7 @@
   "id": "wgaccel",
   "version": "${version}",
   "name": "Worldgen Accelerator",
-  "description": "Faster chunk generation with FreeTerraForged, the same world block for block: exact CPU speed-ups and GPU generation (OpenCL; CUDA or HIP when chosen), every GPU result checked against the CPU's now and then. Measures every generation stage (/wgaccel for the totals, /wgaccel reset to start a new measurement).",
+  "description": "Faster chunk generation for FreeTerraForged and Conquest ReTerraForged, block-for-block identical: exact CPU speed-ups and GPU acceleration (OpenCL by default; CUDA or HIP selectable) with live CPU self-checks, plus GPU-built distant terrain for Voxy and AFAICS with a progress overlay, Chunky support, and stage profiling (/wgaccel, /wgaccel reset).",
   "license": "MIT",
   "icon": "logo.png",
   "environment": "*",

@@ -7,11 +7,7 @@ modId="wgaccel"
 version="${mod_version}"
 displayName="Worldgen Accelerator"
 logoFile="logo.png"
-description='''Faster chunk generation with FreeTerraForged. Fills FreeTerraForged's 3D terrain only up to the ground
-(the same blocks, config fillToGround), keeps more of its terrain tiles cached (config tileCacheTiles) and skips its repeated work while choosing biomes (config fasterBiomeChoice). Measures the time of every
-generation stage, every placed feature (trees, ores, snow) and structure, entities and block entities joining the
-world, chunks a second, CPU per thread group and garbage collection, written to the log every 10 seconds
-(/wgaccel for the totals, /wgaccel reset to start a new measurement).'''
+description='''Faster chunk generation for FreeTerraForged and Conquest ReTerraForged, block-for-block identical: exact CPU speed-ups and GPU acceleration (OpenCL by default; CUDA or HIP selectable) with live CPU self-checks, plus GPU-built distant terrain for Voxy and AFAICS with a progress overlay, Chunky support, and stage profiling (/wgaccel, /wgaccel reset).'''
 
 [[mixins]]
 config="wgaccel.mixins.json"

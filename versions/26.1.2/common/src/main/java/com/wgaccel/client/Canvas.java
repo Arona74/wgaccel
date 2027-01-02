@@ -12,35 +12,71 @@ import net.minecraft.util.FormattedCharSequence;
  * GuiGraphicsExtractor on 26.1). Text in a colour without alpha is drawn opaque, as 1.21.1 always did (26.1 would
  * leave it invisible).
  */
-public final class Canvas {
+public final class Canvas extends CanvasShapes {
    private final GuiGraphicsExtractor graphics;
 
    public Canvas(GuiGraphicsExtractor graphics) {
       this.graphics = graphics;
    }
 
+   @Override
    public void fill(int x0, int y0, int x1, int y1, int color) {
-      this.graphics.fill(x0, y0, x1, y1, color);
+      this.graphics.fill(x0, y0, x1, y1, this.tint(color));
    }
 
+   @Override
+   public void fillGradientDown(int x0, int y0, int x1, int y1, int top, int bottom) {
+      this.graphics.fillGradient(x0, y0, x1, y1, this.tint(top), this.tint(bottom));
+   }
+
+   @Override
+   public void fillGradient(int x0, int y0, int x1, int y1, int left, int right) {
+      // The game's gradients go down: this one turned a quarter.
+      this.graphics.pose().pushMatrix();
+      this.graphics.pose().translate((float)x0, (float)y1);
+      this.graphics.pose().rotate((float)(-Math.PI / 2.0));
+      this.graphics.fillGradient(0, 0, y1 - y0, x1 - x0, this.tint(left), this.tint(right));
+      this.graphics.pose().popMatrix();
+   }
+
+   @Override
    public void text(Font font, String text, int x, int y, int color) {
-      this.graphics.text(font, text, x, y, opaque(color));
+      int tint = this.textTint(color);
+      if (tint != 0) {
+         this.graphics.text(font, text, x, y, tint);
+      }
    }
 
    public void text(Font font, Component text, int x, int y, int color) {
-      this.graphics.text(font, text, x, y, opaque(color));
+      int tint = this.textTint(color);
+      if (tint != 0) {
+         this.graphics.text(font, text, x, y, tint);
+      }
    }
 
    public void text(Font font, FormattedCharSequence text, int x, int y, int color) {
-      this.graphics.text(font, text, x, y, opaque(color));
+      int tint = this.textTint(color);
+      if (tint != 0) {
+         this.graphics.text(font, text, x, y, tint);
+      }
    }
 
    public void centeredText(Font font, String text, int x, int y, int color) {
-      this.graphics.centeredText(font, text, x, y, opaque(color));
+      this.centeredText(font, text, x, y, color, true);
+   }
+
+   public void centeredText(Font font, String text, int x, int y, int color, boolean shadow) {
+      int tint = this.textTint(color);
+      if (tint != 0) {
+         this.graphics.text(font, text, x - font.width(text) / 2, y, tint, shadow);
+      }
    }
 
    public void centeredText(Font font, Component text, int x, int y, int color) {
-      this.graphics.centeredText(font, text, x, y, opaque(color));
+      int tint = this.textTint(color);
+      if (tint != 0) {
+         this.graphics.centeredText(font, text, x, y, tint);
+      }
    }
 
    /** The game's GUI scale: screen pixels per GUI pixel. */
@@ -58,6 +94,13 @@ public final class Canvas {
       this.graphics.pose().popMatrix();
    }
 
+   /** What is drawn until {@link #popScale} is turned by this (radians, clockwise) around x, y, which becomes the origin. */
+   public void pushTurn(int x, int y, float angle) {
+      this.graphics.pose().pushMatrix();
+      this.graphics.pose().translate((float)x, (float)y);
+      this.graphics.pose().rotate(angle);
+   }
+
    /** Draws only inside this rectangle until {@link #endScissor}. */
    public void scissor(int x0, int y0, int x1, int y1) {
       this.graphics.enableScissor(x0, y0, x1, y1);
@@ -68,13 +111,33 @@ public final class Canvas {
    }
 
    public void outline(int x, int y, int width, int height, int color) {
-      this.graphics.outline(x, y, width, height, color);
+      this.graphics.outline(x, y, width, height, this.tint(color));
    }
 
    /** The whole texture (textureWidth x textureHeight) drawn at x, y at width x height. */
    public void texture(Texture texture, int x, int y, int width, int height, int textureWidth, int textureHeight) {
-      this.graphics.blit(RenderPipelines.GUI_TEXTURED, texture.id, x, y, 0.0F, 0.0F, width, height, textureWidth, textureHeight, textureWidth,
-         textureHeight);
+      this.texture(texture, x, y, width, height, textureWidth, textureHeight, false);
+   }
+
+   /** Same as above, optionally mirrored horizontally via swapped UVs (avoids negative scale / backface culling). */
+   public void texture(Texture texture, int x, int y, int width, int height, int textureWidth, int textureHeight, boolean flipX) {
+      int tint = this.tint(0xFFFFFFFF);
+      if (flipX) {
+         this.graphics.blit(RenderPipelines.GUI_TEXTURED, texture.id, x, y, (float)textureWidth, 0.0F, width, height, -textureWidth, textureHeight,
+            textureWidth, textureHeight, tint);
+      } else {
+         this.graphics.blit(RenderPipelines.GUI_TEXTURED, texture.id, x, y, 0.0F, 0.0F, width, height, textureWidth, textureHeight, textureWidth,
+            textureHeight, tint);
+      }
+   }
+
+   /** Plays a funny gravelly pitched vanilla squawk when Gackle is clicked (zero external audio files). */
+   public static void squawk() {
+      net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+      if (mc != null && mc.getSoundManager() != null) {
+         float pitch = 0.54F + (float)(Math.random() * 0.16);
+         mc.getSoundManager().play(net.minecraft.client.resources.sounds.SimpleSoundInstance.forUI(net.minecraft.sounds.SoundEvents.PARROT_AMBIENT, pitch, 0.85F));
+      }
    }
 
    /**
@@ -108,7 +171,7 @@ public final class Canvas {
       }
 
       this.graphics.blit(RenderPipelines.GUI_TEXTURED, texture.id, x, y, 0.0F, 0.0F, pixels.width, pixels.height, pixels.width, pixels.height,
-         pixels.width, pixels.height);
+         pixels.width, pixels.height, this.tint(0xFFFFFFFF));
    }
 
    /** A Pixels' texture (registered under its own id). */
@@ -133,17 +196,16 @@ public final class Canvas {
       }
    }
 
-   /** As 1.21.1's Font: a colour with (almost) no alpha is opaque. */
-   private static int opaque(int color) {
-      return (color & 0xFC000000) == 0 ? color | 0xFF000000 : color;
-   }
-
    /** A texture in a resource pack (assets/namespace/path). */
    public static final class Texture {
       private final Identifier id;
 
       public Texture(String namespace, String path) {
          this.id = Identifier.fromNamespaceAndPath(namespace, path);
+      }
+
+      public Object rawId() {
+         return this.id;
       }
    }
 }

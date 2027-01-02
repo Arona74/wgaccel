@@ -24,4 +24,13 @@ public abstract class LevelLoadingScreenMixin extends Screen {
          com.wgaccel.client.LoadingPanel.render(new com.wgaccel.client.Canvas(graphics), this.font, this.width, this.height);
       }
    }
+
+   @Override
+   public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean doubled) {
+      if (event.button() == 0 && !com.wgaccel.Conflicts.openCl() && com.wgaccel.client.LoadingPanel.click(event.x(), event.y())) {
+         return true;
+      }
+
+      return super.mouseClicked(event, doubled);
+   }
 }

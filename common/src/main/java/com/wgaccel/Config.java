@@ -94,6 +94,9 @@ public final class Config {
    public static final Setting<VoxyOverlayCorner> VOXY_OVERLAY_CORNER;
    public static final Setting<Boolean> VOXY_OVERLAY_HIDE_WHEN_DONE;
    public static final Setting<Boolean> VOXY_OVERLAY_CIRCLES;
+   public static final Setting<Boolean> VOXY_OVERLAY_VIEW_STRIP;
+   public static final Setting<VoxyOverlayRingScale> VOXY_OVERLAY_RING_SCALE;
+   public static final Setting<GackleMode> GACKLE_MODE;
    public static final Setting<Boolean> VOXY_OVERLAY_COMPACT;
    public static final Setting<Integer> VOXY_OVERLAY_SCALE;
    public static final Setting<LodViewLegendSide> VOXY_VIEW_LEGEND_SIDE;
@@ -282,6 +285,20 @@ public final class Config {
       TOP_RIGHT,
       BOTTOM_LEFT,
       BOTTOM_RIGHT
+   }
+
+   public enum VoxyOverlayRingScale {
+      AREA,
+      LOG,
+      LINEAR,
+      VIEW
+   }
+
+   /** Whether Gackle the Grackle visits WGAccel screens and panels. */
+   public enum GackleMode {
+      DEFAULT,
+      ALWAYS_ON,
+      OFF
    }
 
    /** How much the mod logs (LevelLogger). */
@@ -1265,9 +1282,20 @@ public final class Config {
          .comment("Hide the panel 10 seconds after the rings are done (it comes back when there is work again, as the player moves).")
          .define("voxyOverlayHideWhenDone", true));
       VOXY_OVERLAY_CIRCLES = Setting.custom(builder
-         .comment("Circles beside the panel's ring lines: you in the middle, one circle per ring around (the nearest innermost, the",
-            "horizon outermost; not to scale), each filling up as its ring is made, in its line's colour.")
+         .comment("Isometric ring radar beside the panel's ring lines: you in the middle, each ring sized by its chunk limit (the nearest",
+            "innermost, the horizon outermost), filling radially from the inside out in its line's colour.")
          .define("voxyOverlayCircles", true));
+      VOXY_OVERLAY_VIEW_STRIP = Setting.custom(builder
+         .comment("Vertical perspective view strip below the ring radar when there is spare height (4+ rings): detail bands filling",
+            "bottom to top, and the horizon filling inside a 3-peak mountain silhouette.")
+         .define("voxyOverlayViewStrip", true));
+      VOXY_OVERLAY_RING_SCALE = Setting.custom(builder
+         .comment("How the ring radar sizes rings from their chunk limits: VIEW (camera perspective, atan — default), AREA (square root,",
+            "keeps near rings readable even with a huge horizon), LOG (logarithmic, spreads every ring out evenly) or LINEAR (true world radius).")
+         .defineEnum("voxyOverlayRingScale", VoxyOverlayRingScale.VIEW));
+      GACKLE_MODE = Setting.custom(builder
+         .comment("Gackle the Grackle mascot: DEFAULT (10% chance per screen/panel), ALWAYS_ON or OFF.")
+         .defineEnum("gackleMode", GackleMode.DEFAULT));
       VOXY_OVERLAY_COMPACT = Setting.custom(builder
          .comment("A small panel: only the circles (voxyOverlayCircles on or off), the chunks/s, the time left (or why the generator",
             "is paused or waits) and the CPU and GPU use.")

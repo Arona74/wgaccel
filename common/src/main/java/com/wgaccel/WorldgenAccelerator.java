@@ -70,8 +70,8 @@ public final class WorldgenAccelerator {
 
    /** With the mod off: why, to each player joining. */
    public static void offMessage(Player player) {
-      player.sendSystemMessage(net.minecraft.network.chat.Component.literal("[Worldgen Accelerator] Off: C2ME's OpenCL module is installed too. "
-         + "The two do the same work in different ways; remove one of them.").withStyle(net.minecraft.ChatFormatting.YELLOW));
+      player.sendSystemMessage(WgaChat.line(WgaChat.Kind.ERROR, "Off: C2ME's OpenCL module is installed too. "
+         + "The two do the same work in different ways; remove one of them."));
    }
 
    /** The running server, or null between worlds. */
@@ -202,7 +202,7 @@ public final class WorldgenAccelerator {
       String text = unusable != null ? unusable : !running || missing != null && !com.wgaccel.gpu.GpuBackend.OPENCL
          ? "no GPU in use (" + (missing == null ? "" : missing + "; ") + "the CPU improvements only; see Options, the WGA button)"
          : "GPU: " + name + ", through " + com.wgaccel.gpu.GpuBackend.name() + (missing == null ? "" : " (" + missing + ")");
-      player.sendSystemMessage(net.minecraft.network.chat.Component.literal("[Worldgen Accelerator] " + text).withStyle(net.minecraft.ChatFormatting.GRAY));
+      player.sendSystemMessage(WgaChat.line(WgaChat.Kind.INFO, text));
    }
 
    public static void onServerStarted(MinecraftServer started) {

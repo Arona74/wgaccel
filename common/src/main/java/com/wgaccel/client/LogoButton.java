@@ -7,7 +7,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /**
- * The button with the mod's logo (logo.png simplified, 20 x 20) in Options that opens the settings screen; a white outline
+ * The button with the mod's logo (logo.png simplified, 20 x 20) in Options that opens the settings screen; a gold outline
  * when hovered. Placed left of the field of view's slider (OptionsScreenMixin, again after each re-layout); when next
  * drawn (every mod's buttons made by then) it moves under another mod's small button found there (Distant Horizons') and
  * takes its size.
@@ -59,7 +59,7 @@ public final class LogoButton extends CanvasButton {
       // The 20 x 20 icon drawn at the button's size (the button it lines up with may be smaller).
       canvas.texture(ICON, this.getX(), this.getY(), this.width, this.height, 20, 20);
       if (this.isHoveredOrFocused()) {
-         canvas.outline(this.getX(), this.getY(), this.width, this.height, 0xFFFFFFFF);
+         canvas.outline(this.getX(), this.getY(), this.width, this.height, WgaTheme.GOLD);
       }
    }
 }
