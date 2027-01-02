@@ -148,15 +148,14 @@ final class AfaicsProgress {
          }
 
          VoxyProgress.State state = waiting ? VoxyProgress.State.WAITING : complete ? VoxyProgress.State.DONE : VoxyProgress.State.RUNNING;
-         // While most places are of a kind of ground not met before, the far land comes slowly and its time left says nothing.
-         boolean unfinished = far.stream().anyMatch(ring -> !ring.finished());
+         // While kinds of ground are learnt the far land has stand-ins for them, and the near land comes slowly.
          int known = com.wgaccel.gen.AfaicsLand.learning();
          if (known >= 0) {
             learnt = known;
             learntAt = now;
          }
 
-         if (state == VoxyProgress.State.RUNNING && unfinished && learntAt != 0L && now - learntAt < 2_000_000_000L) {
+         if (state == VoxyProgress.State.RUNNING && learntAt != 0L && now - learntAt < 2_000_000_000L) {
             return new VoxyProgress(VoxyProgress.AFAICS, state, VoxyProgress.LEARNING, rings, far, sum, 0, now,
                String.format(Locale.ROOT, "Learning the land: %,d kinds of ground", learnt));
          }

@@ -54,6 +54,12 @@ public final class AfaicsLand implements FarLand, BlockLand {
    /** From so many kinds not known yet the panel says that the land is being learnt. */
    private static final int LEARNING = 4;
    private static final long SAVED_EVERY = 20_000_000_000L;
+   /** What was learnt while tiles show stand-ins comes in waves this far apart: each has all tiles with it painted again. */
+   private static final long WAVE = 4_000_000_000L;
+   /** A piece of near land made while kinds are still unknown helps with those first, for so long at most: threads must come by for new colours. */
+   private static final long HELPS = 3_000_000_000L;
+   /** Kinds that show a stand-in, and whose they are. AFAICS must not keep tiles with them on disk: nobody would learn them there. */
+   private static final Map<GroundKind, java.lang.ref.WeakReference<AfaicsLand>> STAND_INS = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
    private static volatile AfaicsLand current;
 
    private record Mixed(BlockState top, BlockState side) {
@@ -82,8 +88,17 @@ public final class AfaicsLand implements FarLand, BlockLand {
       /** Places asked and not voted yet; votes not shown. */
       private int open;
       private boolean hidden;
+      /** Its parts are a stand-in, from a known kind this far away ({@link #apart}). */
+      private boolean guessed;
+      private int far = Integer.MAX_VALUE;
+      /** Learnt, to be shown with the next wave. */
+      private boolean pending;
 
-      Look(Holder<Biome> biome, int rest) {
+      /** What is learnt later waits for the next wave. */
+      private final boolean waves;
+
+      Look(Holder<Biome> biome, int rest, boolean waves) {
+         this.waves = waves;
          this.rest = rest;
          this.steep = rest >> 1 & 7;
          this.biome = biome;
@@ -97,10 +112,66 @@ public final class AfaicsLand implements FarLand, BlockLand {
       /** One place asked has been looked at, or could not be. */
       synchronized void asked() {
          this.open--;
-         if (this.kind.parts().isEmpty()) {
+         if (this.done == 0) {
             this.asked.decrementAndGet();
          } else if (this.open == 0 && this.hidden) {
+            this.reveal();
+         }
+      }
+
+      private void reveal() {
+         if (this.waves) {
+            this.pending = true;
+         } else {
             this.show();
+         }
+      }
+
+      /** The next wave: whether its own look shows from now on and did not before. */
+      synchronized boolean wave() {
+         if (!this.pending) {
+            return false;
+         }
+
+         boolean first = this.guessed;
+         this.show();
+         return first;
+      }
+
+      /** Whether its own look shows. */
+      synchronized boolean shown() {
+         return !this.guessed && !this.kind.parts().isEmpty();
+      }
+
+      synchronized boolean guessed() {
+         return this.guessed;
+      }
+
+      /** How unlike another kind of the same biome is, MAX_VALUE: no stand-in for it. Cliffs are rock: only another one will do. */
+      int apart(Look other) {
+         return other.wet != this.wet || (other.steep == 2) != (this.steep == 2) ? Integer.MAX_VALUE : Math.abs((other.rest >> 4) - (this.rest >> 4)) + 2 * Math.abs(other.steep - this.steep);
+      }
+
+      /** Shows the look of the nearest of these until its own is known, or simply; only if that is nearer than what it shows. */
+      synchronized void guess(List<Look> known, java.util.function.Function<Look, List<GroundKind.Part>> simple) {
+         if (!this.guessed && !this.kind.parts().isEmpty()) {
+            return;
+         }
+
+         Look nearest = null;
+         int least = this.far;
+         for (Look one : known) {
+            int apart = this.apart(one);
+            if (apart < least) {
+               least = apart;
+               nearest = one;
+            }
+         }
+
+         if (nearest != null || this.kind.parts().isEmpty()) {
+            this.guessed = true;
+            this.far = least;
+            this.kind.parts(nearest != null ? nearest.kind.parts() : simple.apply(this));
          }
       }
 
@@ -123,11 +194,15 @@ public final class AfaicsLand implements FarLand, BlockLand {
          this.hidden = true;
          if (this.kind.parts().isEmpty()) {
             this.show();
+         } else if (this.guessed) {
+            this.reveal();
          }
       }
 
       private void show() {
          this.hidden = false;
+         this.pending = false;
+         this.guessed = false;
          // (The wood was counted on soil only.)
          float all = 0;
          float soil = 0;
@@ -160,8 +235,8 @@ public final class AfaicsLand implements FarLand, BlockLand {
       }
 
       /** From such a line; most: places asked of a kind at most. */
-      static Look read(Holder<Biome> biome, String[] part, int most) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
-         Look look = new Look(biome, Integer.parseInt(part[1]));
+      static Look read(Holder<Biome> biome, String[] part, int most, boolean waves) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+         Look look = new Look(biome, Integer.parseInt(part[1]), waves);
          look.done = Integer.parseInt(part[2]);
          look.asked.set(Math.min(most, look.done));
          for (String vote : part[3].split(";")) {
@@ -224,6 +299,20 @@ public final class AfaicsLand implements FarLand, BlockLand {
    private final java.nio.file.Path regions;
    private final int sea;
    private final int asks;
+   /** Tiles show before all of their kinds are known, with the look of others meanwhile. */
+   private final boolean standIns;
+   /** Kinds whose own look shows, by biome, as of the last wave. */
+   private volatile Map<Holder<Biome>, List<Look>> shown = Map.of();
+   private volatile long waved = System.nanoTime();
+   /** Places being looked at now. */
+   private final AtomicInteger looking = new AtomicInteger();
+   private final java.util.concurrent.atomic.AtomicBoolean learner = new java.util.concurrent.atomic.AtomicBoolean();
+   /** Tiles for AFAICS's disk, by level and place, once all of their kinds show their own look. */
+   private final Map<List<Integer>, Held> held = new ConcurrentHashMap<>();
+
+   private record Held(SurfaceTile tile, Runnable write) {
+   }
+
    private final Map<Holder<Biome>, Integer> biomes = new ConcurrentHashMap<>();
    private final AtomicInteger nextBiome = new AtomicInteger();
    private final Map<Long, Look> looks = new ConcurrentHashMap<>();
@@ -246,6 +335,8 @@ public final class AfaicsLand implements FarLand, BlockLand {
       this.writer = new VoxyWriter(level, this.ids, "AFAICS");
       this.regions = RegionHeaders.folder(level);
       this.sea = level.getChunkSource().getGenerator().getSeaLevel() - 1;
+      // (A server sends a kind's blocks once; land made in a sweep forgets what the tiles were made from.)
+      this.standIns = !level.getServer().isDedicatedServer() && !land.sweep() && keepsApart();
       this.asks = land.asked() == 1 ? 1 : com.wgaccel.ftf.LifeforgedLod.available() ? ASKED_LIFEFORGED : ASKED;
    }
 
@@ -284,6 +375,9 @@ public final class AfaicsLand implements FarLand, BlockLand {
       this.working.writeLock().unlock();
       // (An interrupted thread cannot write a file.)
       boolean interrupted = Thread.interrupted();
+      this.wave();
+      this.writeHeld();
+      this.held.clear();
       this.save();
       if (interrupted) {
          Thread.currentThread().interrupt();
@@ -358,6 +452,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
             throw new IllegalStateException("no LOD worker");
          }
 
+         this.help(worker);
          // The first look at all the land is over: what it left out, a little with each tile.
          if (!this.more.isEmpty() && this.first.isEmpty()) {
             this.land.with(() -> {
@@ -711,6 +806,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
             throw new IllegalStateException("no LOD worker");
          }
 
+         this.help(worker);
          long start = System.nanoTime();
          BlockFilling filling = new BlockFilling(tile);
          this.ids.filling.set(filling);
@@ -861,7 +957,14 @@ public final class AfaicsLand implements FarLand, BlockLand {
 
       long sampled = System.nanoTime();
       this.biomeNanos.add(sampled - heights);
-      this.learnAll(worker, b, side * side);
+      if (this.standIns) {
+         if (!this.first.isEmpty() && this.learner.compareAndSet(false, true)) {
+            this.startLearner();
+         }
+      } else {
+         this.learnAll(worker, b, side * side);
+      }
+
       for (int j = 0; j < CELLS; j++) {
          for (int i = 0; i < CELLS; i++) {
             this.mix(b, tile, i, j, every, side, tile.ground[SurfaceTile.at(i, j)] < water);
@@ -942,7 +1045,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
             continue;
          }
 
-         Look look = this.looks.computeIfAbsent(this.kind(biome, slot, n, wet), key -> new Look(biome, (int)(key & 0xFFFF)));
+         Look look = this.looks.computeIfAbsent(this.kind(biome, slot, n, wet), key -> new Look(biome, (int)(key & 0xFFFF), this.standIns));
          looks[n] = look;
          // Asked where it is the main kind, or it would learn from its neighbour's ground; alone, any place will do.
          int most = shares[n] >= 0.4F ? this.asks : 1;
@@ -1000,7 +1103,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
             for (int n = 0; n < 4 && b.wet[at] == wet; n++) {
                float share = slot.share(n);
                Look look = share < 0.02F ? null : this.looks.get(this.kind(b.biomes[at], slot, n, wet));
-               if (look != null && known(look)) {
+               if (look != null && this.known(look)) {
                   b.mix.merge(look, near * share, Float::sum);
                   found += share;
                }
@@ -1009,7 +1112,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
             // (Never met at a place yet: the place's own.)
             for (int n = 0; n < 4 && found < 0.3F; n++) {
                Look look = b.looks[at][n];
-               if (look != null && known(look)) {
+               if (look != null && this.known(look)) {
                   b.mix.merge(look, near * b.shares[at][n], Float::sum);
                }
             }
@@ -1030,8 +1133,17 @@ public final class AfaicsLand implements FarLand, BlockLand {
    }
 
    /** Whether its blocks are there (another thread may be working them out). */
-   private static boolean known(Look look) {
-      if (waited(look)) {
+   private boolean known(Look look) {
+      if (this.standIns) {
+         if (look.asked.get() > 0 && look.kind.parts().isEmpty()) {
+            // (Said first: a tile must not be written in between.)
+            STAND_INS.put(look.kind, new java.lang.ref.WeakReference<>(this));
+            look.guess(this.shown.getOrDefault(look.biome, List.of()), this::simple);
+            if (look.shown()) {
+               STAND_INS.remove(look.kind);
+            }
+         }
+      } else if (waited(look)) {
          try {
             look.known.await(20L, TimeUnit.SECONDS);
          } catch (InterruptedException interrupted) {
@@ -1044,6 +1156,171 @@ public final class AfaicsLand implements FarLand, BlockLand {
 
    private static boolean waited(Look look) {
       return look.kind.parts().isEmpty() && look.asked.get() > 0 && look.known.getCount() > 0;
+   }
+
+   /** A stand-in with nothing known of the biome: what most of its kind are. */
+   private List<GroundKind.Part> simple(Look look) {
+      int y = this.writer.builder().minY + (look.rest >> 4) * BAND;
+      BlockState ground;
+      if (this.level.dimension() == net.minecraft.world.level.Level.END) {
+         ground = Blocks.END_STONE.defaultBlockState();
+      } else if (look.steep == 2) {
+         ground = Blocks.STONE.defaultBlockState();
+      } else if (look.biome.is(net.minecraft.tags.BiomeTags.IS_BADLANDS)) {
+         ground = Blocks.TERRACOTTA.defaultBlockState();
+      } else if (look.wet || look.biome.is(net.minecraft.tags.BiomeTags.IS_BEACH) || look.biome.value().getBaseTemperature() >= 2.0F && !look.biome.value().hasPrecipitation()) {
+         ground = Blocks.SAND.defaultBlockState();
+      } else if (Mc.coldEnoughToSnow(look.biome.value(), new BlockPos(0, y, 0), this.sea + 1)) {
+         ground = LodBuilder.snow();
+      } else {
+         return List.of(new GroundKind.Part(Blocks.GRASS_BLOCK.defaultBlockState(), Blocks.DIRT.defaultBlockState(), look.biome, 1));
+      }
+
+      return List.of(new GroundKind.Part(ground, ground, look.biome, 1));
+   }
+
+   /** What was learnt since the last wave shows, and stand-ins for what is still unknown get nearer. */
+   private synchronized void wave() {
+      if (!this.standIns) {
+         return;
+      }
+
+      this.waved = System.nanoTime();
+      for (Look look : this.looks.values()) {
+         if (look.wave()) {
+            STAND_INS.remove(look.kind);
+         }
+      }
+
+      this.index();
+      for (Look look : this.looks.values()) {
+         List<Look> known = look.guessed() ? this.shown.get(look.biome) : null;
+         if (known != null) {
+            look.guess(known, this::simple);
+         }
+      }
+   }
+
+   private void index() {
+      Map<Holder<Biome>, List<Look>> all = new HashMap<>();
+      for (Look look : this.looks.values()) {
+         if (look.shown()) {
+            all.computeIfAbsent(look.biome, key -> new ArrayList<>()).add(look);
+         }
+      }
+
+      this.shown = all;
+   }
+
+   /** Near land is asked for, all of the far land is there: its unknown kinds first. */
+   private void help(LodBuilder.Worker worker) {
+      long until = System.nanoTime() + HELPS;
+      for (Places next; this.standIns && !this.stopped && System.nanoTime() < until && (next = this.first.poll()) != null;) {
+         this.learnApart(worker, next, true);
+      }
+
+      if (this.stopped) {
+         throw new java.util.concurrent.CancellationException("the world is closing");
+      }
+   }
+
+   private void learnApart(LodBuilder.Worker worker, Places places, boolean isFirst) {
+      this.land.with(() -> {
+         try {
+            this.learn(worker, this.buffers.get(), places, isFirst);
+         } finally {
+            this.land.squared(null);
+         }
+      });
+   }
+
+   /** With stand-ins nobody waits for the kinds: a thread that sees to them, whatever AFAICS's do, and to what waits for them. */
+   private void startLearner() {
+      Thread thread = new Thread(() -> {
+         long looked = System.nanoTime();
+         while (!this.stopped) {
+            boolean any = false;
+            this.working.readLock().lock();
+            try {
+               LodBuilder.Worker worker = this.stopped ? null : this.writer.worker(() -> this.stopped);
+               Places next = worker == null ? null : this.first.poll();
+               boolean isFirst = next != null;
+               next = isFirst || worker == null ? next : this.more.poll();
+               if (next != null) {
+                  any = true;
+                  this.learnApart(worker, next, isFirst);
+               }
+
+               if (!this.stopped && System.nanoTime() - looked > 1_000_000_000L) {
+                  looked = System.nanoTime();
+                  this.writeHeld();
+               }
+            } catch (java.util.concurrent.CancellationException closing) {
+               // Looked at again above.
+            } catch (RuntimeException | LinkageError failure) {
+               WorldgenAccelerator.LOG.warn("WGA far land: some kinds of ground could not be learnt", failure);
+            } finally {
+               this.working.readLock().unlock();
+            }
+
+            if (!any) {
+               java.util.concurrent.locks.LockSupport.parkNanos(100_000_000L);
+            }
+         }
+      }, "WGA far land");
+      thread.setDaemon(true);
+      thread.setPriority(Thread.MIN_PRIORITY + 1);
+      thread.start();
+   }
+
+   /** Whether AFAICS's far tiles ask {@link #hold} before they are written. */
+   private static boolean keepsApart() {
+      try {
+         return Keeps.class.isAssignableFrom(Class.forName("com.afaics.near.FarTiles"));
+      } catch (ClassNotFoundException | LinkageError other) {
+         return false;
+      }
+   }
+
+   /** What a mixin makes AFAICS's far tiles. */
+   public interface Keeps {
+   }
+
+   /**
+    * AFAICS is about to keep this tile on disk. True: not yet, some of its kinds show a stand-in; write is run once they do not.
+    * A world left before that has the tile made again the next time.
+    */
+   public static boolean hold(int level, int x, int z, SurfaceTile tile, Runnable write) {
+      AfaicsLand land = null;
+      boolean waits = false;
+      for (GroundKind kind : tile.kinds()) {
+         java.lang.ref.WeakReference<AfaicsLand> of = STAND_INS.get(kind);
+         if (of != null) {
+            waits = true;
+            land = of.get();
+            break;
+         }
+      }
+
+      List<Integer> key = List.of(level, x, z);
+      if (waits) {
+         if (land != null && !land.stopped) {
+            land.held.put(key, new Held(tile, write));
+         }
+      } else if (current != null) {
+         // A better one than what waits.
+         current.held.remove(key);
+      }
+
+      return waits;
+   }
+
+   private void writeHeld() {
+      for (Map.Entry<List<Integer>, Held> one : this.held.entrySet()) {
+         if (one.getValue().tile.kinds().stream().noneMatch(STAND_INS::containsKey) && this.held.remove(one.getKey(), one.getValue())) {
+            one.getValue().write.run();
+         }
+      }
    }
 
    /** A tile's places put in the queue, a few together; the map is empty after. */
@@ -1113,6 +1390,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
          return;
       }
 
+      this.looking.incrementAndGet();
       try {
          this.land.square(places.x - 2 * places.spacing, places.z - 2 * places.spacing, places.spacing, CELLS + 4);
          b.asking = places.looks;
@@ -1129,6 +1407,11 @@ public final class AfaicsLand implements FarLand, BlockLand {
 
          if (isFirst) {
             this.unknown.addAndGet(-places.looks.size());
+         }
+
+         boolean last = this.looking.decrementAndGet() == 0 && this.first.isEmpty() && this.more.isEmpty();
+         if (this.standIns && (last || System.nanoTime() - this.waved > WAVE)) {
+            this.wave();
          }
       }
 
@@ -1167,7 +1450,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
                      String[] part = line.split("\\|", -1);
                      Holder<Biome> biome = biomes.get(part[0]);
                      if (biome != null) {
-                        Look look = Look.read(biome, part, this.asks);
+                        Look look = Look.read(biome, part, this.asks, this.standIns);
                         this.looks.put(this.key(biome, look.rest), look);
                         this.fromDisk++;
                      }
@@ -1179,6 +1462,7 @@ public final class AfaicsLand implements FarLand, BlockLand {
          } catch (RuntimeException | LinkageError failure) {
             WorldgenAccelerator.LOG.warn("WGA far land: the kinds of ground on disk could not be read, learnt again", failure);
          } finally {
+            this.index();
             this.read = true;
             WorldgenAccelerator.LOG.info("WGA far land: {} kinds of ground known from other worlds", this.fromDisk);
          }

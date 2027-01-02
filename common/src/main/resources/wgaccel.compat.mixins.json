@@ -31,7 +31,8 @@
     "VoxySectionRendererMixin",
     "AfaicsShadersMixin",
     "AfaicsSurfaceMixin",
-    "AfaicsNearMixin"
+    "AfaicsNearMixin",
+    "AfaicsFarTilesMixin"
   ],
   "injectors": {
     "defaultRequire": 0
