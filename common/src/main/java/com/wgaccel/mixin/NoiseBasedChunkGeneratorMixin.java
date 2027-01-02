@@ -73,7 +73,7 @@ public abstract class NoiseBasedChunkGeneratorMixin {
          @com.llamalad7.mixinextras.sugar.Local(argsOnly = true) RandomState random) {
       BiomeFill.begin(random, !com.wgaccel.gen.BiomeTap.active() && !com.wgaccel.gen.GpuBiomes.checking() && !com.wgaccel.gen.GpuBiomes.decorationChecking());
       try {
-         original.call(chunk, resolver, sampler);
+         original.call(chunk, com.wgaccel.gen.LodCpu.biomes(chunk, resolver), sampler);
       } finally {
          BiomeFill.end();
       }

@@ -527,6 +527,9 @@ public final class AfaicsLand implements FarLand, BlockLand {
       return kind;
    }
 
+   /** This much air under something: it floats. */
+   private static final int GAP = 40;
+
    /** Sections written for a finest tile, a chunk at a time, and what each square of 4 x 4 columns comes to. */
    private final class Columns implements Filling {
       private final SurfaceTile tile;
@@ -590,10 +593,11 @@ public final class AfaicsLand implements FarLand, BlockLand {
             int crown = Integer.MIN_VALUE;
             float height = Float.NaN;
             float level = Float.NaN;
+            int from = this.land(x, z);
             find:
             for (Map.Entry<Integer, long[]> section : this.sections.entrySet()) {
                long[] data = section.getValue();
-               for (int y = 15; y >= 0; y--) {
+               for (int y = Math.min(15, from - section.getKey() * 16); y >= 0; y--) {
                   long id = data[y << 8 | z << 4 | x];
                   int block = (int)(id >>> 27) & 0xFFFFF;
                   if (block == 0) {
@@ -697,6 +701,46 @@ public final class AfaicsLand implements FarLand, BlockLand {
             BlockState water = Block.BLOCK_STATE_REGISTRY.byId((int)(liquid >>> 27) & 0xFFFFF);
             this.tile.liquid(i, j, AfaicsLand.this.grounds.computeIfAbsent(new Ground(water, water, biome), key -> made(key, 0)));
          }
+      }
+
+      /**
+       * From where down a column is land: under what floats there, like an island in the sky. The surface has one height a
+       * place, so an island would be a spike on it; the blocks have it. The air under it reaches down to land no lower
+       * than the shore (caves are smaller, or deeper); giant trees do not float.
+       */
+      private int land(int x, int z) {
+         int from = Integer.MAX_VALUE / 2;
+         if (this.sections.isEmpty() || (this.sections.firstKey() - this.sections.lastKey() + 1) * 16 <= GAP) {
+            return from;
+         }
+
+         int last = Integer.MAX_VALUE;
+         boolean tree = true;
+         for (Map.Entry<Integer, long[]> section : this.sections.entrySet()) {
+            long[] data = section.getValue();
+            for (int y = 15; y >= 0; y--) {
+               int block = (int)(data[y << 8 | z << 4 | x] >>> 27) & 0xFFFFF;
+               byte kind = block == 0 ? NOTHING : AfaicsLand.this.kind(block);
+               if (kind == NOTHING) {
+                  continue;
+               }
+
+               int at = section.getKey() * 16 + y;
+               if (at < AfaicsLand.this.sea - 8) {
+                  return from;
+               }
+
+               if (last != Integer.MAX_VALUE && last - at > (tree ? 2 * GAP : GAP)) {
+                  from = at;
+                  tree = true;
+               }
+
+               tree &= kind == TREE;
+               last = at;
+            }
+         }
+
+         return from;
       }
 
       private long block(int x, int y, int z) {

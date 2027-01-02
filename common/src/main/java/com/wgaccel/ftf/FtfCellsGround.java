@@ -65,6 +65,28 @@ public final class FtfCellsGround {
       return Math.max((int)Math.ceil(256.0 * max), context.levels.scale(max));
    }
 
+   /** The lowest ground of the chunk's cells (rivers other mods carve are not in it), or {@link FtfGround#UNKNOWN}. */
+   public static int lowest(RandomState random, ChunkAccess chunk) {
+      if (!available(chunk) || !((Object)random instanceof FTFRandomState ftf) || !ftf.isTerraForged() || ftf.generatorContext() == null) {
+         return FtfGround.UNKNOWN;
+      }
+
+      try {
+         if (!(method(chunk).invoke(chunk, ftf.generatorContext()) instanceof Cell[] cells) || cells.length < 256) {
+            return FtfGround.UNKNOWN;
+         }
+
+         float min = Float.POSITIVE_INFINITY;
+         for (Cell cell : cells) {
+            min = Math.min(min, cell.height);
+         }
+
+         return Float.isFinite(min) ? ftf.generatorContext().levels.scale(min) : FtfGround.UNKNOWN;
+      } catch (ReflectiveOperationException failed) {
+         return FtfGround.UNKNOWN;
+      }
+   }
+
    /** Exact effective {@code cellCountY} trimmed by FTF's {@code wrapDoFill}, or {@code Integer.MAX_VALUE} if unavailable. */
    public static int ftfWrapCells(RandomState random, ChunkAccess chunk, int seaLevel, int minY, int cellHeight, int fullCells) {
       if (!((Object)random instanceof FTFRandomState ftf) || !ftf.isTerraForged()) {

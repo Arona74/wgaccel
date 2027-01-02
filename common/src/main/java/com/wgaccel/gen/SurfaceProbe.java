@@ -57,12 +57,20 @@ public final class SurfaceProbe {
    /** Just before the rule tree is made: everything since begin was the head hooks (FreeTerraForged's river water). */
    public static long beforeRules() {
       long now = System.nanoTime();
-      Stats.record(Stage.SURFACE_BEFORE, now - STATE.get().start);
+      long start = STATE.get().start;
+      // (Not begun: a LOD stand-in's surface, which is not counted.)
+      if (start == 0L) {
+         return 0L;
+      }
+
+      Stats.record(Stage.SURFACE_BEFORE, now - start);
       return now;
    }
 
    public static void rulesMade(long start) {
-      Stats.record(Stage.SURFACE_RULE_TREE, System.nanoTime() - start);
+      if (start != 0L) {
+         Stats.record(Stage.SURFACE_RULE_TREE, System.nanoTime() - start);
+      }
    }
 
    public static void ruleStart() {
@@ -88,6 +96,9 @@ public final class SurfaceProbe {
          RULE_CALLS.add(state.calls);
          SAMPLED_CHUNKS.increment();
       }
+
+      state.start = 0L;
+      state.sampled = false;
    }
 
    private static void dump(Object root) {

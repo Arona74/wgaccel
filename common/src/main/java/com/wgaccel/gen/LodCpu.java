@@ -38,7 +38,65 @@ public final class LodCpu {
    private static final String FTF_GENERATOR = "etcodehome.freeterraforged.world.worldgen.runtime.TerraForgedChunkGenerator";
    private static final AtomicInteger FAILURES = new AtomicInteger();
 
+   /** Blocks filled under a chunk's lowest ground: the columns' layers, room for a cave that opens there, and for rules that look for the open under a block. */
+   private static final int UNDER = LodBuilder.GROUND_DEPTH + 32;
+   /** The stand-in being made on this thread and how far down it is filled; null: whole. */
+   private static final ThreadLocal<Cut> CUT = new ThreadLocal<>();
+   /** Stand-ins filled only near the ground, and those of them made again whole. */
+   static final java.util.concurrent.atomic.LongAdder CUTS = new java.util.concurrent.atomic.LongAdder();
+   static final java.util.concurrent.atomic.LongAdder AGAIN = new java.util.concurrent.atomic.LongAdder();
+
+   private static final class Cut {
+      final ChunkAccess chunk;
+      final int bottom;
+      /** The noise chunk's top: nothing of the land is over it. */
+      int top;
+      boolean deeper;
+
+      Cut(ChunkAccess chunk, int bottom) {
+         this.chunk = chunk;
+         this.bottom = bottom;
+      }
+   }
+
    private LodCpu() {
+   }
+
+   /** The y from which up the chunk is filled, or Integer.MIN_VALUE: all of it. */
+   static int bottom(ChunkAccess chunk) {
+      Cut cut = CUT.get();
+      return cut == null || cut.chunk != chunk ? Integer.MIN_VALUE : cut.bottom;
+   }
+
+   /** The biomes only where the chunk is filled, and a little around it; what is asked outside gets any of them (a cell is dear in some worlds). */
+   public static net.minecraft.world.level.biome.BiomeResolver biomes(ChunkAccess chunk, net.minecraft.world.level.biome.BiomeResolver resolver) {
+      Cut cut = CUT.get();
+      if (cut == null || cut.chunk != chunk) {
+         return resolver;
+      }
+
+      int low = QuartPos.fromBlock(cut.bottom) - 4;
+      int high = QuartPos.fromBlock(cut.top) + 4;
+      net.minecraft.core.Holder<?>[] any = new net.minecraft.core.Holder<?>[1];
+      return (x, y, z, sampler) -> {
+         if ((y < low || y > high) && any[0] != null) {
+            @SuppressWarnings("unchecked")
+            net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> known = (net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome>)any[0];
+            return known;
+         }
+
+         net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> biome = resolver.getNoiseBiome(x, Mth.clamp(y, low, high), z, sampler);
+         any[0] = biome;
+         return biome;
+      };
+   }
+
+   /** Something of the chunk being made on this thread lies deeper than it is filled. */
+   public static void deeper() {
+      Cut cut = CUT.get();
+      if (cut != null) {
+         cut.deeper = true;
+      }
    }
 
    /** Whether the chunk is a CPU-mode stand-in being made (the mod's GPU steps leave it alone). */
@@ -68,6 +126,31 @@ public final class LodCpu {
     * times).
     */
    static ProtoChunk make(ServerLevel level, ChunkPos pos) {
+      try {
+         ProtoChunk chunk = make(level, pos, true);
+         Cut cut = CUT.get();
+         if (cut == null) {
+            return chunk;
+         }
+
+         CUTS.increment();
+         if (chunk != null && !cut.deeper) {
+            return chunk;
+         }
+
+         AGAIN.increment();
+      } finally {
+         CUT.remove();
+      }
+
+      return make(level, pos, false);
+   }
+
+   /**
+    * cut: filled from a little under the chunk's lowest ground up, where FreeTerraForged says how high that is: the columns
+    * show nothing deeper, and it is half the work and more. What turns out to lie deeper is noted ({@link #deeper}).
+    */
+   static ProtoChunk make(ServerLevel level, ChunkPos pos, boolean cut) {
       ChunkGenerator generator = level.getChunkSource().getGenerator();
       if (!(generator instanceof NoiseBasedChunkGenerator noise)) {
          return null;
@@ -85,8 +168,22 @@ public final class LodCpu {
          com.wgaccel.ftf.FtfRegionsAhead.ensureAround(random, Mc.x(pos), Mc.z(pos));
          net.minecraft.world.level.levelgen.NoiseGeneratorSettings noiseSettings = noise.generatorSettings().value();
          java.util.function.Supplier<net.minecraft.world.level.levelgen.Aquifer.FluidPicker> fluids = fluidPicker(noise);
-         chunk.getOrCreateNoiseChunk(c -> net.minecraft.world.level.levelgen.NoiseChunk.forChunk(c, random, Mc.noStructures(), noiseSettings, fluids.get(),
+         NoiseSettings settings = noiseSettings.noiseSettings().clampToHeightAccessor(chunk.getHeightAccessorForGeneration());
+         int cellHeight = settings.getCellHeight();
+         int lowest = cut ? com.wgaccel.ftf.FtfCellsGround.lowest(random, chunk) : com.wgaccel.ftf.FtfGround.UNKNOWN;
+         int skipped = lowest == com.wgaccel.ftf.FtfGround.UNKNOWN ? 0 : Math.floorDiv(lowest - UNDER - settings.minY(), cellHeight);
+         if (skipped > 0) {
+            CUT.set(new Cut(chunk, settings.minY() + skipped * cellHeight));
+         } else {
+            skipped = 0;
+         }
+
+         net.minecraft.world.level.levelgen.NoiseChunk made = chunk.getOrCreateNoiseChunk(c -> net.minecraft.world.level.levelgen.NoiseChunk.forChunk(c, random, Mc.noStructures(), noiseSettings, fluids.get(),
             Blender.empty()));
+         if (skipped > 0) {
+            com.wgaccel.mixin.access.NoiseChunkAccessor size = (com.wgaccel.mixin.access.NoiseChunkAccessor)made;
+            CUT.get().top = (size.wgaccel$cellNoiseMinY() + size.wgaccel$cellCountY()) * cellHeight;
+         }
 
          // On this thread (the generator's voxyPerformance threads and priority) for vanilla's generator and FreeTerraForged's
          // (whose overrides only check its plan; its own steps are mixins into doCreateBiomes and doFill); another mod's
@@ -107,10 +204,8 @@ public final class LodCpu {
          chunk.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.BIOMES);
 
          // As fillFromNoise works out the cells (without its section locks: nobody else holds this chunk).
-         NoiseSettings settings = noise.generatorSettings().value().noiseSettings().clampToHeightAccessor(chunk.getHeightAccessorForGeneration());
-         int cellHeight = settings.getCellHeight();
-         int minCellY = Mth.floorDiv(settings.minY(), cellHeight);
-         int cellCountY = Mth.floorDiv(settings.height(), cellHeight);
+         int minCellY = Mth.floorDiv(settings.minY(), cellHeight) + skipped;
+         int cellCountY = Mth.floorDiv(settings.height(), cellHeight) - skipped;
          if (cellCountY > 0) {
             if (here) {
                self.wgaccel$doFill(Blender.empty(), structures, random, chunk, minCellY, cellCountY);
@@ -120,6 +215,12 @@ public final class LodCpu {
          }
 
          chunk.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.NOISE);
+         for (int column = 0; column < 256 && skipped > 0; column++) {
+            if (chunk.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG, column & 15, column >> 4) - LodBuilder.GROUND_DEPTH < CUT.get().bottom) {
+               deeper();
+               return chunk;
+            }
+         }
 
          // The surface as buildSurface(WorldGenRegion...) runs it, the region's biomes from the chunk itself and the biome
          // source around it (a region's neighbours have the same ones).

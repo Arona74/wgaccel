@@ -64,8 +64,20 @@ public final class FillToGround {
       return full == null ? new int[] {minY, height} : new int[] {full.minY(), full.height()};
    }
 
-   /** The noise settings for this chunk's noise chunk: the cut height, or the full one when cutting is not safe. */
+   /** The noise settings for this chunk's noise chunk: cut at its top ({@link #top}) and, for a LOD stand-in, under its ground. */
    public static NoiseSettings trim(NoiseSettings full, ChunkAccess chunk, RandomState random, DensityFunctions.BeardifierOrMarker beardifier,
+         NoiseGeneratorSettings settings, Blender blender) {
+      NoiseSettings cut = top(full, chunk, random, beardifier, settings, blender);
+      int bottom = LodCpu.bottom(chunk);
+      if (bottom <= cut.minY() || bottom >= cut.minY() + cut.height()) {
+         return cut;
+      }
+
+      FULL.set(full);
+      return new NoiseSettings(bottom, cut.minY() + cut.height() - bottom, cut.noiseSizeHorizontal(), cut.noiseSizeVertical());
+   }
+
+   private static NoiseSettings top(NoiseSettings full, ChunkAccess chunk, RandomState random, DensityFunctions.BeardifierOrMarker beardifier,
          NoiseGeneratorSettings settings, Blender blender) {
       if (!FTF || !Config.FILL_TO_GROUND.getAsBoolean() || blender != Blender.empty()) {
          return full;

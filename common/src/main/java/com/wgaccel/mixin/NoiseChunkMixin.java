@@ -168,6 +168,17 @@ public abstract class NoiseChunkMixin {
       return original.call(noise, pos, router, random, range[0], range[1], picker);
    }
 
+   /** No surface down to the bottom of a noise chunk that was cut there ({@link com.wgaccel.gen.LodCpu}): it is deeper. */
+   @WrapMethod(method = "computePreliminarySurfaceLevel", require = 0)
+   private int wgaccel$surfaceLevel(long column, Operation<Integer> original) {
+      int level = original.call(column);
+      if (level == Integer.MAX_VALUE) {
+         com.wgaccel.gen.LodCpu.deeper();
+      }
+
+      return level;
+   }
+
    /** The chunk's climate sampler, noted for its per-column temperature and humidity ({@link com.wgaccel.gen.ClimateColumns}). */
    @Inject(method = "cachedClimateSampler", at = @At("RETURN"))
    private void wgaccel$sampler(NoiseRouter router, java.util.List<net.minecraft.world.level.biome.Climate.ParameterPoint> spawnTarget,
