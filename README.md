@@ -162,6 +162,7 @@ Generating a chunk runs through several stages: biomes, 3D noise fill (stone, aq
 - **`0.77.7`:** Ores with many blobs on the same spot (Terralith's caldera rock: 256 a chunk) skip the blocks an earlier blob has been through: 2 to 3 times faster there, the same blocks. The LODs show that rock too.
 - **`0.77.7`:** LODs: a chunk is made again when another mod's feature fails because two threads ran it at once (seen with Streams Reflowing), instead of missing that feature.
 - **`0.77.7`:** FreeTerraForged `1.0.0104` supported: its new north-south climate types (cold on one side of the world, hot on the other) are worked out on the GPU too.
+- **`0.77.7`:** AFAICS: leaving a world no longer hangs on "Saving world" when a swamp hut was being made for the far land at that moment (its cat asked the real world for a chunk). The LODs also no longer make real chunks far away that way.
 - **`0.74.15`:** Voxy LODs: floating mountain tops fixed. The far rings no longer write over the finer rings' chunks, and lower terrain clears the taller LOD terrain left above it. LODs made before keep them until `/wgaccel lod voxy reset`.
 - **`0.74.15`:** Voxy LODs: `voxyCoarseFar` (experimental, off by default) writes the far rings straight at Voxy's coarse levels. Measured on one world (FreeTerraForged `1.0.0081`, default rings, one run each): 3 min 28 s to 1 min 33 s, Voxy folder 3,014 MB to 320 MB.
 

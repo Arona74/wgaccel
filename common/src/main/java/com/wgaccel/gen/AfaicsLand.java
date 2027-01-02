@@ -368,11 +368,37 @@ public final class AfaicsLand implements FarLand, BlockLand {
       }
    }
 
+   /**
+    * Waits until no thread of AFAICS's is in here. Should one wait for a chunk of the real world (another mod's code in a
+    * feature), only the server thread can hand it out: it goes on doing so meanwhile, or both would wait for ever.
+    */
+   private void quiet() {
+      boolean server = this.level.getServer().isSameThread();
+      boolean interrupted = false;
+      while (true) {
+         try {
+            if (this.working.writeLock().tryLock(server ? 5L : 1000L, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+               this.working.writeLock().unlock();
+               break;
+            }
+         } catch (InterruptedException asked) {
+            interrupted = true;
+         }
+
+         while (server && this.level.getChunkSource().pollTask()) {
+            // The next one.
+         }
+      }
+
+      if (interrupted) {
+         Thread.currentThread().interrupt();
+      }
+   }
+
    @Override
    public void close() {
       this.stopped = true;
-      this.working.writeLock().lock();
-      this.working.writeLock().unlock();
+      this.quiet();
       // (An interrupted thread cannot write a file.)
       boolean interrupted = Thread.interrupted();
       this.wave();

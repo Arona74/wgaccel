@@ -23,6 +23,7 @@
     "PlacedFeatureMixin",
     "StructureTemplateEntitiesMixin",
     "StructureStartMixin",
+    "ServerChunkCacheMixin",
     "ChunkGeneratorStructureStateMixin",
     "ConcentricRingsStructurePlacementMixin",
     "LevelChunkMixin",
