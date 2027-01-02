@@ -444,6 +444,14 @@ public final class GpuBiomes {
       }
 
       java.util.Arrays.fill(current.made, 0, n, null);
+      // The surface heights it was made from, for compareSample: without them any depth difference looked like
+      // FreeTerraForged's answer having changed (unknown: no difference is excused).
+      if (result.minimumSurface() != null) {
+         System.arraycopy(result.minimumSurface(), 0, current.inputs.minimumSurface, 0, 16);
+      } else {
+         java.util.Arrays.fill(current.inputs.minimumSurface, Integer.MIN_VALUE);
+      }
+
       if (result.provider() != null) {
          System.arraycopy(result.provider(), 0, current.provider, 0, 16);
       }
@@ -586,6 +594,10 @@ public final class GpuBiomes {
                WorldgenAccelerator.LOG.info("WGA GPU biomes check: chunk {}: depth at quart ({}, {}, {}) game {}, gpu {}: FreeTerraForged's surface envelope gave the column {} now, {} when the GPU's inputs were read (its own answer changed; not counted as a difference)",
                   current.chunk == null ? "?" : current.chunk.getPos(), quartX, quartY, quartZ, game.depth(), c[at + 4], now, read);
             }
+
+            // The GPU searched with the other depth: that cell's search is not compared either (it turned the GPU biomes off).
+            current.made[cell] = null;
+            return;
          } else {
             difference(current, String.format(Locale.ROOT, "climate at quart (%d, %d, %d): game %s, gpu [%d, %d, %d, %d, %d, %d] (envelope minimum %d read, %d now)", quartX, quartY,
                quartZ, game, c[at], c[at + 1], c[at + 2], c[at + 3], c[at + 4], c[at + 5], read, now));

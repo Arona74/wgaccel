@@ -163,6 +163,7 @@ Generating a chunk runs through several stages: biomes, 3D noise fill (stone, aq
 - **`0.77.7`:** LODs: a chunk is made again when another mod's feature fails because two threads ran it at once (seen with Streams Reflowing), instead of missing that feature.
 - **`0.77.7`:** FreeTerraForged `1.0.0104` supported: its new north-south climate types (cold on one side of the world, hot on the other) are worked out on the GPU too.
 - **`0.77.7`:** AFAICS: leaving a world no longer hangs on "Saving world" when a swamp hut was being made for the far land at that moment (its cat asked the real world for a chunk). The LODs also no longer make real chunks far away that way.
+- **`0.77.7`:** GPU biomes no longer turn themselves off when FreeTerraForged changes a column's height between the look-ahead and the biome step (seen once by a river with Streams Reflowing). A real difference still turns them off.
 - **`0.74.15`:** Voxy LODs: floating mountain tops fixed. The far rings no longer write over the finer rings' chunks, and lower terrain clears the taller LOD terrain left above it. LODs made before keep them until `/wgaccel lod voxy reset`.
 - **`0.74.15`:** Voxy LODs: `voxyCoarseFar` (experimental, off by default) writes the far rings straight at Voxy's coarse levels. Measured on one world (FreeTerraForged `1.0.0081`, default rings, one run each): 3 min 28 s to 1 min 33 s, Voxy folder 3,014 MB to 320 MB.
 
