@@ -12,6 +12,9 @@ import java.lang.invoke.MethodType;
  * height too: how far each column of a chunk is moved comes from the mod's API ({@code Hooks.landShift}, by name: the mod is
  * optional), in the job's cells after the CellSampler values ({@link #cells}).
  *
+ * <p>Used from 3.0.0-pre388 on: before, landShift could answer the same chunk differently from one call to the next, and not
+ * as the game's own fill moved it (one wrong block in a river chunk, which turned the GPU fill off).
+ *
  * <p>With a version that does not tell that, only which chunks are moved ({@code Hooks.movesLand}), the GPU works out the
  * input alone and those chunks are filled on the CPU. Without that answer either, the kind stays unknown to the GPU, and the
  * fill of such a world on the CPU, as before.
@@ -21,6 +24,9 @@ public final class ReflowingRivers {
    public static final String ID = "streamsreflowing:river_warp";
    /** Its kind's name (its class's own says nothing: the mod is obfuscated). */
    public static final String KIND = "ReflowingRiverWarp";
+   /** The first 3.0.0 pre-release whose answers stay the same. */
+   private static final int FIRST_PRE = 388;
+   private static final boolean STEADY = steady(com.wgaccel.platform.Platform.get().modVersion("reflowing"));
    /** (int chunkX, int chunkZ) -> boolean, or null without the mod or with one too old to say. */
    private static final MethodHandle MOVES = find("movesLand", MethodType.methodType(boolean.class, int.class, int.class));
    /** (int chunkX, int chunkZ, double[] slides) -> int[] walls, or null as above. */
@@ -33,7 +39,32 @@ public final class ReflowingRivers {
    private ReflowingRivers() {
    }
 
+   /** Whether this version of Reflowing Core (null: not installed) is 3.0.0-pre388 or later; its number compared as one, so pre1000 is later too. */
+   static boolean steady(String version) {
+      if (version == null) {
+         return false;
+      }
+
+      java.util.regex.Matcher parts = java.util.regex.Pattern.compile("(\\d+)\\.(\\d+)\\.(\\d+)(?:-pre\\.?(\\d+))?.*").matcher(version);
+      if (!parts.matches()) {
+         return false;
+      }
+
+      int major = Integer.parseInt(parts.group(1));
+      boolean first = major == 3 && Integer.parseInt(parts.group(2)) == 0 && Integer.parseInt(parts.group(3)) == 0;
+      boolean steady = first && parts.group(4) != null ? Integer.parseInt(parts.group(4)) >= FIRST_PRE : major >= 3;
+      if (!steady) {
+         WorldgenAccelerator.LOG.info("WGA GPU noise fill: Reflowing Core {} is older than 3.0.0-pre{}; with its rivers in the terrain the noise fill stays on the CPU", version, FIRST_PRE);
+      }
+
+      return steady;
+   }
+
    private static MethodHandle find(String name, MethodType type) {
+      if (!STEADY) {
+         return null;
+      }
+
       try {
          Object api = Class.forName("dev.reflowing.api.v1.Reflowing").getMethod("api").invoke(null);
          Class<?> hooks = Class.forName("dev.reflowing.api.v1.Hooks");

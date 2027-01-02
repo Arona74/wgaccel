@@ -147,6 +147,10 @@ public final class GpuSurface {
    private static final LongAdder SKIP_TOP_AIR = new LongAdder();
    /** Chunks left to the CPU because Streams Reflowing hides a river biome in their reach from the surface rules ({@link #HIDES_RIVERS}). */
    private static final LongAdder SKIP_RIVERS = new LongAdder();
+   /** Of them, those whose biomes around changed while the GPU worked (Streams Reflowing puts a river into the chunk beside). */
+   private static final LongAdder RIVERS_LATE = new LongAdder();
+   /** Checked chunks that differ only where a biome in reach changed between the GPU's reading and the game's: no verdict. */
+   private static final LongAdder CHECKED_LATE = new LongAdder();
    /**
     * Whether the surface rules see another biome than the chunk's in river biomes: Streams Reflowing (3.0.0) gives them the
     * land's around, so stream banks keep its blocks (28 Dec 2026, by comparing the rules' biome with the biome manager's in
@@ -917,6 +921,14 @@ public final class GpuSurface {
          }
 
          if (badOut(current, p, "its batch") || topBecomesAir(current, p)) {
+            return;
+         }
+
+         if (HIDES_RIVERS && !changedColumns(job, p, current.biomeManager).isEmpty()) {
+            // A river put into the chunk beside since inputs looked for one (2 Jan 2027: 2 and 37 blocks at such an edge).
+            SKIP_RIVERS.increment();
+            RIVERS_LATE.increment();
+            report();
             return;
          }
 
@@ -2057,6 +2069,38 @@ public final class GpuSurface {
       }
    }
 
+   /** The chunk's columns (x * 16 + z) that can take a biome from a noise biome changed since the GPU was given them. */
+   private static java.util.BitSet changedColumns(SurfaceGpu.Job job, Program p, BiomeManager biomeManager) throws ReflectiveOperationException {
+      BiomeManager.NoiseBiomeSource biomes = (BiomeManager.NoiseBiomeSource)noiseBiomeSource.get(biomeManager);
+      java.util.BitSet columns = new java.util.BitSet(256);
+      int sy = job.grid[4];
+      Holder<Biome> last = null;
+      int lastId = 0;
+      for (int qx = 0; qx < 6; qx++) {
+         for (int qz = 0; qz < 6; qz++) {
+            int at = (qx * 6 + qz) * sy;
+            for (int qy = 0; qy < sy; qy++) {
+               Holder<Biome> now = biomes.getNoiseBiome(job.grid[0] + qx, job.grid[1] + qy, job.grid[2] + qz);
+               if (now != last) {
+                  last = now;
+                  lastId = p.biomes.getId(now.value());
+               }
+
+               if (lastId != job.quarts[at + qy]) {
+                  // BiomeManager.getBiome: a block takes the biome of quart (x - 2) >> 2 or the next one; this one is qx - 1 in the chunk.
+                  for (int x = Math.max(0, qx * 4 - 6); x < Math.min(16, qx * 4 + 2); x++) {
+                     columns.set(x * 16 + Math.max(0, qz * 4 - 6), x * 16 + Math.min(16, qz * 4 + 2));
+                  }
+
+                  break;
+               }
+            }
+         }
+      }
+
+      return columns;
+   }
+
    /** As {@link #skipping}, for the chunk whose surface this thread is making. */
    public static boolean skippingNow() {
       return CURRENT.get().skipLoop;
@@ -2137,6 +2181,20 @@ public final class GpuSurface {
                      }
                   }
                }
+            }
+         }
+
+         if (differ > 0) {
+            java.util.BitSet unexplained = (java.util.BitSet)columns.clone();
+            unexplained.andNot(changedColumns(job, p, biomeManager));
+            if (unexplained.isEmpty()) {
+               // The game read other biomes than the GPU was given: nothing to compare (a written chunk: see RIVERS_LATE).
+               CHECKED_LATE.increment();
+               WorldgenAccelerator.LOG.info("WGA GPU surface check: chunk {} not judged: {} blocks differ, {}; {}; {}", chunk.getPos(), differ, first,
+                  where(columns, lowest, highest), biomesNow(job, p, biomeManager));
+
+               report();
+               return;
             }
          }
 
@@ -2440,11 +2498,13 @@ public final class GpuSurface {
             + " waking up after %.2f)", batchHost[0], batchHost[1], batchHost[2], batchHost[3], batchHost[4]);
       }
       WorldgenAccelerator.LOG.info(String.format(Locale.ROOT,
-         "WGA GPU surface: %,d chunks (%,d written from the GPU, %,d checked: %s, %,d blocks; %,d blocks set by the rules); on the CPU: %,d with eroded badlands, frozen ocean or unsure strata%s, %,d where a rule takes a column's top block away, %,d with Biolith's surface builders, %,d by a river with Streams Reflowing, %,d other, %,d while the GPU was busy; per chunk: CPU inputs %.2f ms, GPU %.2f ms%s, writing %.2f ms%s",
+         "WGA GPU surface: %,d chunks (%,d written from the GPU, %,d checked: %s, %,d blocks; %,d blocks set by the rules); on the CPU: %,d with eroded badlands, frozen ocean or unsure strata%s, %,d where a rule takes a column's top block away, %,d with Biolith's surface builders, %,d by a river with Streams Reflowing%s, %,d other, %,d while the GPU was busy; per chunk: CPU inputs %.2f ms, GPU %.2f ms%s, writing %.2f ms%s",
          done, WRITTEN.sum(), checked, DIFFERENT.sum() == 0 ? "IDENTICAL" : String.format(Locale.ROOT, "%,d DIFFER", DIFFERENT.sum()), CHECKED_BLOCKS.sum(),
          SET_BLOCKS.sum(), SKIP_SPECIAL.sum(),
          com.wgaccel.gpu.SurfaceGpu.UNSETTLED.sum() == 0 ? "" : String.format(Locale.ROOT, " (%,d of them with heights that did not settle)", com.wgaccel.gpu.SurfaceGpu.UNSETTLED.sum()),
-         SKIP_TOP_AIR.sum(), SKIP_BUILDERS.sum(), SKIP_RIVERS.sum(), SKIP_OTHER.sum(), SKIP_BUSY.sum(), PREP_NANOS.sum() / 1.0e6 / gpuChunks, GPU_NANOS.sum() / 1.0e6 / gpuChunks, split,
+         SKIP_TOP_AIR.sum(), SKIP_BUILDERS.sum(), SKIP_RIVERS.sum(),
+         RIVERS_LATE.sum() + CHECKED_LATE.sum() == 0 ? "" : String.format(Locale.ROOT, " (%,d of them as biomes changed while the GPU worked; %,d checked chunks not judged for that)", RIVERS_LATE.sum(), CHECKED_LATE.sum()),
+         SKIP_OTHER.sum(), SKIP_BUSY.sum(), PREP_NANOS.sum() / 1.0e6 / gpuChunks, GPU_NANOS.sum() / 1.0e6 / gpuChunks, split,
          WRITE_NANOS.sum() / 1.0e6 / Math.max(1, WRITTEN.sum()), checked == 0 ? "" : String.format(Locale.ROOT, ", the whole surface step of checked chunks %.2f ms",
             CPU_NANOS.sum() / 1.0e6 / checked)) + (p != null && p.batcher() != null ? p.batcher().summary() : "") + SurfaceAhead.summary()
             + com.wgaccel.gpu.GpuQueue.summary()
